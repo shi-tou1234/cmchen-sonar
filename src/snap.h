@@ -12,5 +12,7 @@ int snap_save(const Scanner *s, const char *path_utf8);
 Scanner *snap_load(const char *path_utf8, int *err);
 /* a→b 的 diff 报告 JSON：added/removed 带 size，changed 带 delta（含根 ""），路径升序 */
 int snap_diff_json(const Scanner *a, const Scanner *b, const char *path_utf8);
+/* 直接对两个快照文件做 diff（GUI/CLI 便捷入口）；读失败返回 SNAP_CRC/SNAP_FORMAT */
+int snap_diff_files(const char *a_path_utf8, const char *b_path_utf8, const char *out_json_utf8);
 
 #endif

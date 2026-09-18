@@ -190,6 +190,18 @@ static void json_arr(FILE *f, const char *key, DEntry *items, int n, int delta_m
     fputs("]", f);
 }
 
+int snap_diff_files(const char *a_path_utf8, const char *b_path_utf8, const char *out_json_utf8)
+{
+    int e1 = 0, e2 = 0;
+    Scanner *a = snap_load(a_path_utf8, &e1);
+    if (!a) return e1;
+    Scanner *b = snap_load(b_path_utf8, &e2);
+    if (!b) { scan_free(a); return e2; }
+    int r = snap_diff_json(a, b, out_json_utf8);
+    scan_free(a); scan_free(b);
+    return r;
+}
+
 int snap_diff_json(const Scanner *a, const Scanner *b, const char *path_utf8)
 {
     DArr A; A.v = NULL; A.n = A.cap = 0;

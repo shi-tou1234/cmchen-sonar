@@ -57,7 +57,21 @@
 - tests/test_treemap.c sha256=2cede696293ac1cc351f3554312f3b366b8ec1f820757cac2afee7ddaf821fd5（T2）
 - tests/test_dedup_check.py sha256=03d81930983a0734d9f8f73928436a8d689d9ffa9bb8156b480cf27fafa680c3（T4）
 - tests/test_tiers_check.py sha256=d4424b127554639c3ee77389f117f88927cc3a29c7c4b2f3d09b033542b354d6（T5）
-- tests/test_snap_check.py sha256=0a0c4dd19a31937ea3a4a14818183e21c83b0521526107699d0e9d70459d6c72（T7）
+- tests/test_snap_check.py sha256=2d0d7f5e3c3960fbbb07ed3f83ff369da16d7827b6119d7514b9c24bb164986f（T7）
+  更正记录：T7 登记时此值曾写错（0a0c4dd1…，未实测照抄）；2026-09-18 T8 终检用 sha256sum 实测为 2d0d7f5e…，
+  且 `git diff HEAD -- tests/test_snap_check.py`=0 证明文件自 T7 提交后未动过（改的是登记簿，不是卷子）。
+- tools/font_cover.py sha256=448aa3c795f875730daddf6e851d511ce296742c7b7c074d0d7b1219b3bfa493（T8）
+- tools/run_tests.sh sha256=397769513836f205f86fa05181ccc3f54f41c3874c6288821749a7adc5f28cf3（T8）
+
+## T8 记录（2026-09-18 ✅）
+- 字体：Deng.ttf 整表 21096 字形（ASCII+全角区+CJK 基本区+顿号/句号/·/×/—），8192×4096 图集；
+  tools/font_cover.py 源码字面量差集闸门（自测：全角逗号放行、"→" 拦截）；非覆盖码点全部换掉（▸→>，…→...）。
+- GUI：四视图（嵌套树图/重复组+白框定位预览/三灯+分段容量条/快照保存+对比）；删除一律弹应用内确认；
+  单线程每帧 4ms 分帧扫描；windows.h 与 raylib.h 分 TU 规矩。
+- 无头验收：DS_FRAMES=600 退出码 0、日志 ERROR=0；DS_SHOTS 三屏（main/tree/dup）RT 截图判图
+  unique_colors 7749/7204/5321 全 ≥3000。
+- tools/run_tests.sh：ALL PASS assertions=52 skipped=0（build2+font1+fixture15+treemap9+bad1+top2+dedup4+tiers5+
+  trash4+snap5+shots4+gui3；含反向验证：treemap --bad、CRC 拒读）。
 
 ## T7 记录（2026-09-18 ✅）
 - snap.c 二进制格式（DSNK magic+version+count+root+pool+stats 头 + 定长节点表 + 名字池 + 尾 CRC32 自建表）。

@@ -7,4 +7,8 @@ int  ds_glctx_begin(void);   /* 隐藏窗口，成功 0 */
 void ds_glctx_end(void);
 /* 用 treemap 布局渲染扫描结果整树并导出 PNG。返回 0=成功 */
 int ds_render_treemap_png(const Scanner *s, const char *png_path);
+typedef struct { float x, y, w, h } TMRect2D;
+/* 屏幕版嵌套树视图（BeginDrawing 内调用）：从 node 出发逐层 squarify，每格唯一色。
+ * hl/hn：高亮节点（白色描边），可空。供 GUI 树图与重复定位预览复用。 */
+void ds_tree_view(const Scanner *s, int node, TMRect2D area, const int *hl, int hn);
 #endif

@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include "raylib.h"
 #include "render.h"
+#include "font.h"
 #include "treemap.h"
 #include "scan.h"
 #include <stdlib.h>
@@ -41,6 +42,72 @@ void ds_glctx_end(void)
     if (!ctx_open) return;
     CloseWindow();
     ctx_open = 0;
+}
+
+/* ---- 屏幕版嵌套树视图 ---- */
+static Color hash_color(int idx)
+{
+    unsigned c = (unsigned)idx * 2654435761u;
+    return (Color){ (unsigned char)(c & 255u), (unsigned char)((c >> 8) & 255u),
+                    (unsigned char)(64u + ((c >> 16) & 127u)), 255 };
+}
+static int in_hl(const int *hl, int hn, int node)
+{
+    for (int i = 0; i < hn; i++) if (hl[i] == node) return 1;
+    return 0;
+}
+static void tv_recur(const Scanner *s, int node, TMRect area, const int *hl, int hn, int depth)
+{
+    const Node *nd = scan_node(s, node);
+    int n = nd->nchild;
+    if (n <= 0) return;
+    TMItem *items = (TMItem *)calloc((size_t)n, sizeof(TMItem));
+    if (!items) return;
+    int t = 0;
+    for (int c = nd->first_child; c >= 0; c = scan_node(s, c)->next_sib) {
+        const Node *cn = scan_node(s, c);
+        items[t].size = cn->size ? cn->size : 1;
+        items[t].id = (void *)(intptr_t)c;
+        t++;
+    }
+    tm_squarify(items, n, area);
+    for (int i = 0; i < n; i++) {
+        Rectangle r = { (float)items[i].rect.x, (float)items[i].rect.y, (float)items[i].rect.w, (float)items[i].rect.h };
+        if (r.width <= 0 || r.height <= 0) continue;
+        int child = (int)(intptr_t)items[i].id;
+        const Node *cn = scan_node(s, child);
+        DrawRectangleRec(r, hash_color(child));
+        if (in_hl(hl, hn, child)) DrawRectangleLinesEx(r, 2.0f, WHITE);
+        else {
+            Color e = hash_color(child);
+            e.r ^= 0x3C; e.g ^= 0x5A; e.b ^= 0x66;
+            DrawRectangleLinesEx(r, 1.0f, e);
+        }
+        if (cn->is_dir && cn->nchild > 0 && r.width >= 3 && r.height >= 3 && depth < 40) {
+            TMRect inner = { items[i].rect.x + 1, items[i].rect.y + 1, items[i].rect.w - 2, items[i].rect.h - 2 };
+            tv_recur(s, child, inner, hl, hn, depth + 1);
+            /* 目录标签：叠在子层之上，够大才画 */
+            if (r.width >= 64 && r.height >= 22) {
+                const char *nm = scan_name(s, child);
+                size_t l = strlen(nm);
+                char lab[48];
+                snprintf(lab, sizeof(lab), "%s", l > 28 ? nm + l - 28 : nm);
+                DrawTextEx(ds_font, lab, (Vector2){r.x + 3, r.y + 2}, 12, 0, Fade(BLACK, 0.25f));
+            }
+        }
+    }
+    free(items);
+}
+void ds_tree_view(const Scanner *s, int node, TMRect2D a, const int *hl, int hn)
+{
+    TMRect area = { (int)a.x, (int)a.y, (int)a.w, (int)a.h };
+    if (area.w <= 0 || area.h <= 0) return;
+    const Node *nd = scan_node(s, node);
+    if (nd->nchild > 0) tv_recur(s, node, area, hl, hn, 0);
+    else {
+        DrawRectangleRec((Rectangle){a.x, a.y, a.w, a.h}, hash_color(node));
+        DrawTextEx(ds_font, scan_name(s, node), (Vector2){a.x + 3, a.y + 3}, 14, 0, Fade(BLACK, 0.25f));
+    }
 }
 
 static void draw_children(Image *im, const Scanner *s, int node, TMRect area, int depth, uint64_t total, int *painted)
