@@ -19,27 +19,29 @@ struct Node {
     unsigned is_dir : 1, is_denied : 1, is_trunc : 1;
 };
 
-typedef struct {
-    Node *nodes; int nnodes, cap_nodes;
-    char *pool; int pool_used, pool_cap;   /* 文件名池（UTF-8, NUL 结尾） */
-    /* 迭代栈：每层一个目录句柄 */
-    struct { void *handle; int node; wchar_t *pattern; } *stack;
-    int sp, stack_cap;
-    int done;
-    uint64_t files, dirs, denied, truncated;
-    int root;
-    const char *err;    /* 根不可读等终态错误 */
-} Scanner;
+typedef struct Scanner Scanner; /* 不透明；实现见 scan.c */
 
 Scanner *scan_begin(const char *root_path_utf8);
-/* 推进扫描直到预算毫秒耗尽或完成；返回本次新处理的目录数 */
+/* 推进扫描直到预算毫秒耗尽或完成；返回本次完成枚举的目录数 */
 int scan_step_ms(Scanner *s, int budget_ms);
 int scan_done(const Scanner *s);
 const char *scan_name(const Scanner *s, int node);
-/* 完整路径（拼 parent 链，malloc 返回，调用方 free） */
+/* 完整路径（含根名段，malloc，调用方 free） */
 char *scan_full_path(const Scanner *s, int node);
+/* 相对根的路径（不含根名，根自身返回 ""；malloc） */
+char *scan_rel_path(const Scanner *s, int node);
+/* 节点数组只读访问（Top-K/快照/diff 用） */
+int scan_node_count(const Scanner *s);
+const Node *scan_node(const Scanner *s, int i);
+int scan_root(const Scanner *s);
 void scan_free(Scanner *s);
-/* JSON 落盘（--dump-json 验收格式 v1） */
-int scan_dump_json(const Scanner *s, const char *path_utf8);
+/* JSON 落盘（--dump-json 验收格式 v1）：top_* 为降序表（tie 路径升序），tree_digest 为摘要 hex */
+typedef struct { char *path; uint64_t size; } DSPair;
+int scan_dump_json(const Scanner *s, const char *path_utf8,
+                   const DSPair *top_files, int ntf,
+                   const DSPair *top_dirs, int ntd,
+                   const char *tree_digest);
+/* 树摘要：DFS 子节点按名升序，每行 "relpath\\tsize\\n" 的 sha256 hex（malloc） */
+char *scan_tree_digest_hex(const Scanner *s);
 
 #endif

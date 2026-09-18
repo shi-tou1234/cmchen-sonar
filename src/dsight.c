@@ -1,0 +1,73 @@
+/* DiskSight CLI（验收/无头入口）。GUI 入口在 gui_main.c（T8）。 */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "cli_wargs.h"
+#include "scan.h"
+#include "topk.h"
+
+/* 定长 K 堆收集 Top-K：want_dir=0 只文件；=1 只目录（排除根与 trunc）。
+ * 选择算法=src/topk.c 自建小顶堆；输出排序用 tk_sorted（堆排+小规模稳定 tie 排序）。 */
+static int collect_top(const Scanner *s, int want_dir, int K, DSPair **out)
+{
+    int n = scan_node_count(s), root = scan_root(s);
+    TKItem *heap = (TKItem *)malloc((size_t)K * sizeof(TKItem));
+    if (!heap) return -1;
+    TopK t; tk_init(&t, heap, K);
+    for (int i = 0; i < n; i++) {
+        const Node *nd = scan_node(s, i);
+        if (!nd || i == root || nd->is_trunc) continue;
+        if (nd->is_dir != (unsigned)want_dir) continue;
+        char *path = scan_rel_path(s, i);
+        if (!path) continue;
+        TKItem ev;
+        int acc = tk_push_ex(&t, nd->size, path, &ev);
+        if (acc == 0) free(path);
+        else if (acc == 2) free((void *)ev.path);
+    }
+    TKItem *sorted = (TKItem *)malloc((size_t)(t.n ? t.n : 1) * sizeof(TKItem));
+    if (!sorted) { for (int i = 0; i < t.n; i++) free((void *)t.buf[i].path); free(heap); return -1; }
+    int cnt = tk_sorted(&t, sorted, t.n);
+    DSPair *res = (DSPair *)malloc((size_t)(cnt ? cnt : 1) * sizeof(DSPair));
+    if (!res) { free(sorted); for (int i = 0; i < t.n; i++) free((void *)t.buf[i].path); free(heap); return -1; }
+    for (int i = 0; i < cnt; i++) { res[i].size = sorted[i].size; res[i].path = (char *)sorted[i].path; }
+    free(sorted);
+    free(heap); /* path 已随 item 移交 res（不 free） */
+    *out = res;
+    return cnt;
+}
+
+static void free_top(DSPair *p, int n) { for (int i = 0; i < n; i++) free(p[i].path); free(p); }
+
+int main(void)
+{
+    Args a;
+    if (!args_parse(&a)) { printf("args fail\n"); return 3; }
+    int rc = 0;
+    if (a.argc >= 4 && strcmp(a.argv[1], "--dump-json") == 0) {
+        Scanner *s = scan_begin(a.argv[2]);
+        if (!s) { printf("SCAN_FAIL oom\n"); rc = 1; }
+        else {
+            while (!scan_done(s)) scan_step_ms(s, 5000);
+            DSPair *tf = NULL, *td = NULL;
+            int ntf = collect_top(s, 0, 20, &tf);
+            int ntd = collect_top(s, 1, 20, &td);
+            char *dig = scan_tree_digest_hex(s);
+            if (ntf < 0 || ntd < 0 || !dig) { rc = 1; printf("OOM\n"); }
+            else {
+                if (scan_dump_json(s, a.argv[3], tf, ntf, td, ntd, dig) != 0) { rc = 1; printf("DUMP_WRITE_FAIL\n"); }
+                else printf("DUMP_OK %llu bytes total\n", (unsigned long long)(scan_node(s, scan_root(s))->size));
+            }
+            free(dig);
+            if (tf) free_top(tf, ntf);
+            if (td) free_top(td, ntd);
+            scan_free(s);
+        }
+    } else {
+        printf("usage: dsight_cli --dump-json <root> <out.json>\n");
+        rc = 2;
+    }
+    fflush(stdout);
+    args_free(&a);
+    return rc;
+}

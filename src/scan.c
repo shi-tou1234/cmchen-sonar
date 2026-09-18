@@ -3,6 +3,7 @@
 #include "scan.h"
 #include "fsutil.h"
 #include <windows.h>
+#include <bcrypt.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -20,12 +21,12 @@ typedef struct {
     char *pool; int pool_used, pool_cap;
     Frame *stack; int sp, stack_cap;
     int done, root;
+    char *abspath;   /* 根绝对路径（UTF-8，反斜杠风格，去尾部分隔符） */
     uint64_t files, dirs, denied, truncated;
     const char *err;
 } ScanImpl;
 
-/* Scanner 与 ScanImpl 同布局（不透明句柄） */
-_Static_assert(sizeof(Scanner) >= 0, "");
+/* Scanner 是 scan.h 中的不透明前向声明；本文件内以 ScanImpl 为真实布局 */
 
 static void grow_nodes(ScanImpl *s)
 {
@@ -58,6 +59,8 @@ static int new_node(ScanImpl *s, int parent, const char *name, int is_dir)
     Node *nd = &s->nodes[s->nnodes];
     memset(nd, 0, sizeof(*nd));
     nd->parent = parent;
+    nd->first_child = -1;
+    nd->next_sib = -1;
     nd->is_dir = (unsigned)is_dir;
     nd->name_off = pool_add(s, name);
     if (nd->name_off < 0) return -1;
@@ -142,13 +145,17 @@ static void handle_entry(ScanImpl *s, int dir_node, WIN32_FIND_DATAW *fd)
     int is_rep = fs_fd_is_reparse(fd);
     if (is_dir && is_rep) {
         int ch = new_node(s, dir_node, nm, 1);
-        if (ch >= 0) { s->nodes[ch].is_trunc = 1; s->truncated++; }
+        if (ch >= 0) { s->nodes[ch].is_trunc = 1; s->truncated++; } /* 不计入 dirs（口径同 manifest） */
     } else if (is_dir) {
         int ch = new_node(s, dir_node, nm, 1);
         if (ch >= 0) {
-            s->dirs++;
-            char *par = scan_full_path_impl(s, ch);
-            if (par) { push_dir(s, ch, par); free(par); }
+            s->dirs++; /* 目录节点计数与能否打开无关；denied ⊆ dirs */
+            char *rel = scan_rel_path((Scanner *)s, ch);
+            if (rel) {
+                char *par = fs_path_join(s->abspath, rel);
+                free(rel);
+                if (par) { push_dir(s, ch, par); free(par); }
+            }
         }
     } else {
         if (is_rep) { /* 符号链接文件：计入 truncated，不计大小 */
@@ -170,8 +177,20 @@ Scanner *scan_begin(const char *root_path_utf8)
 {
     ScanImpl *s = (ScanImpl *)calloc(1, sizeof(ScanImpl));
     if (!s) return NULL;
+    /* 先绝对化：\\?\ 前缀要求绝对路径，相对路径/中文 cwd 都走 W API 处理 */
+    char *rp = NULL;
+    {
+        wchar_t *w0 = fs_utf8_to_utf16(root_path_utf8, -1);
+        if (!w0) { s->err = "path conv"; s->done = 1; return (Scanner *)s; }
+        size_t need = GetFullPathNameW(w0, 0, NULL, NULL);
+        wchar_t *wa = (wchar_t *)malloc((need + 2) * sizeof(wchar_t));
+        if (wa && GetFullPathNameW(w0, (DWORD)need + 2, wa, NULL)) {
+            rp = fs_utf16_to_utf8(wa);
+        }
+        free(wa); free(w0);
+    }
+    if (!rp) { s->err = "abspath fail"; s->done = 1; return (Scanner *)s; }
     /* 根节点名 = 末段 */
-    char *rp = strdup(root_path_utf8);
     size_t l = strlen(rp);
     while (l > 1 && (rp[l - 1] == '/' || rp[l - 1] == '\\')) rp[--l] = 0;
     char *base = rp + l;
@@ -179,9 +198,11 @@ Scanner *scan_begin(const char *root_path_utf8)
     int root = new_node(s, -1, base, 1);
     s->root = root;
     if (root < 0) { s->err = "OOM"; s->done = 1; free(rp); return (Scanner *)s; }
-    s->dirs = 1; /* 根也算一个目录 */
+    /* 根在 new_node 时 is_dir；dirs 计数：push_dir 成功或 denied 都算 1 个目录节点 */
+    s->dirs = 1;
+    for (size_t k = 0; rp[k]; k++) if (rp[k] == '\\') rp[k] = '/'; /* 统一内部风格 */
+    s->abspath = rp; /* 所有权入 s */
     push_dir(s, root, rp);
-    free(rp);
     if (s->sp == 0) { s->done = 1; s->err = "root not enumerable"; }
     return (Scanner *)s;
 }
@@ -221,6 +242,38 @@ int scan_done(const Scanner *hs) { return ((const ScanImpl *)hs)->done; }
 const char *scan_name(const Scanner *hs, int node) { return name_of((const ScanImpl *)hs, node); }
 char *scan_full_path(const Scanner *hs, int node) { return scan_full_path_impl((ScanImpl *)hs, node); }
 
+char *scan_rel_path(const Scanner *hs, int node)
+{
+    ScanImpl *s = (ScanImpl *)hs;
+    if (node == s->root) return calloc(1, 1);
+    int depth = 0, t = node;
+    while (t >= 0 && t != s->root) { depth++; t = s->nodes[t].parent; }
+    int *chain = (int *)malloc((size_t)(depth > 0 ? depth : 1) * sizeof(int));
+    if (!chain) return NULL;
+    t = node;
+    for (int i = depth - 1; i >= 0; i--) { chain[i] = t; t = s->nodes[t].parent; }
+    size_t need = 1;
+    for (int i = 0; i < depth; i++) need += strlen(name_of(s, chain[i])) + 2;
+    char *out = (char *)malloc(need);
+    if (out) {
+        out[0] = 0;
+        for (int i = 0; i < depth; i++) {
+            if (i) strcat(out, "/");
+            strcat(out, name_of(s, chain[i]));
+        }
+    }
+    free(chain);
+    return out;
+}
+
+int scan_node_count(const Scanner *hs) { return ((const ScanImpl *)hs)->nnodes; }
+const Node *scan_node(const Scanner *hs, int i)
+{
+    const ScanImpl *s = (const ScanImpl *)hs;
+    return (i >= 0 && i < s->nnodes) ? &s->nodes[i] : NULL;
+}
+int scan_root(const Scanner *hs) { return ((const ScanImpl *)hs)->root; }
+
 static void dump_node(FILE *f, const ScanImpl *s, int node)
 {
     const Node *nd = &s->nodes[node];
@@ -232,7 +285,7 @@ static void dump_node(FILE *f, const ScanImpl *s, int node)
         if ((unsigned char)*nm >= 0x20) fputc(*nm, f);
     }
     fprintf(f, "\",\"size\":%llu", (unsigned long long)nd->size);
-    if (nd->is_dir) fprintf(f, ",\"self\":%llu", (unsigned long long)nd->self);
+    if (nd->is_dir) { fprintf(f, ",\"dir\":1,\"self\":%llu", (unsigned long long)nd->self); }
     if (nd->is_denied) fputs(",\"denied\":1", f);
     if (nd->is_trunc) fputs(",\"trunc\":1", f);
     fputs(",\"children\":[", f);
@@ -243,7 +296,10 @@ static void dump_node(FILE *f, const ScanImpl *s, int node)
     fputs("]}", f);
 }
 
-int scan_dump_json(const Scanner *hs, const char *path_utf8)
+int scan_dump_json(const Scanner *hs, const char *path_utf8,
+                   const DSPair *top_files, int ntf,
+                   const DSPair *top_dirs, int ntd,
+                   const char *tree_digest)
 {
     const ScanImpl *s = (const ScanImpl *)hs;
     wchar_t *wp = fs_utf8_to_utf16(path_utf8, -1);
@@ -258,9 +314,103 @@ int scan_dump_json(const Scanner *hs, const char *path_utf8)
     fprintf(f, "%llu},\"root\":", (unsigned long long)(s->root >= 0 ? s->nodes[s->root].size : 0));
     if (s->root >= 0) dump_node(f, s, s->root);
     else fputs("null", f);
-    fputs("}\n", f);
+    fputs(",\"top_files\":[", f);
+    for (int i = 0; i < ntf; i++) {
+        fprintf(f, "%s{\"path\":\"", i ? "," : "");
+        const char *p = top_files[i].path;
+        for (; *p; p++) { if (*p == '"' || *p == '\\') fputc('\\', f); fputc(*p, f); }
+        fprintf(f, "\",\"size\":%llu}", (unsigned long long)top_files[i].size);
+    }
+    fputs("],\"top_dirs\":[", f);
+    for (int i = 0; i < ntd; i++) {
+        fprintf(f, "%s{\"path\":\"", i ? "," : "");
+        const char *p = top_dirs[i].path;
+        for (; *p; p++) { if (*p == '"' || *p == '\\') fputc('\\', f); fputc(*p, f); }
+        fprintf(f, "\",\"size\":%llu}", (unsigned long long)top_dirs[i].size);
+    }
+    fputs("],\"tree_digest\":\"", f);
+    fputs(tree_digest ? tree_digest : "", f);
+    fputs("\"}\n", f);
     fclose(f);
     return 0;
+}
+
+/* ---- 树摘要：DFS（子节点按名升序）行 "relpath\tsize\n"，bcrypt SHA-256 hex ---- */
+
+typedef struct { const char *k; int v; } KV;
+static int cmp_kv(const void *a, const void *b)
+{
+    const KV *x = (const KV *)a, *y = (const KV *)b;
+    return strcmp(x->k, y->k);
+}
+
+typedef struct { char *buf; size_t len, cap; } SB;
+static void sb_add(SB *s, const char *str)
+{
+    size_t l = strlen(str);
+    while (s->len + l + 1 > s->cap) {
+        size_t nc = s->cap ? s->cap * 2 : 65536;
+        char *p = (char *)realloc(s->buf, nc);
+        if (!p) return;
+        s->buf = p; s->cap = nc;
+    }
+    memcpy(s->buf + s->len, str, l + 1);
+    s->len += l;
+}
+
+static void dig_node(SB *sb, const ScanImpl *s, int node, const char *prefix)
+{
+    char line[8192];
+    sprintf(line, "%s\t%llu\n", prefix, (unsigned long long)s->nodes[node].size);
+    sb_add(sb, line);
+    const Node *nd = &s->nodes[node];
+    int n = nd->nchild;
+    if (n <= 0) return;
+    KV *kvs = (KV *)malloc((size_t)n * sizeof(KV));
+    if (!kvs) return;
+    int t = 0;
+    for (int c = nd->first_child; c >= 0; c = s->nodes[c].next_sib)
+        kvs[t++].k = name_of(s, c);
+    t = 0;
+    for (int c = nd->first_child; c >= 0; c = s->nodes[c].next_sib)
+        kvs[t++].v = c;
+    qsort(kvs, (size_t)n, sizeof(KV), cmp_kv);
+    size_t pl = strlen(prefix);
+    for (int i = 0; i < n; i++) {
+        const char *cn = kvs[i].k;
+        size_t need = pl + strlen(cn) + 2;
+        char *cp = (char *)malloc(need);
+        if (!cp) continue;
+        if (pl) sprintf(cp, "%s/%s", prefix, cn);
+        else strcpy(cp, cn);
+        dig_node(sb, s, kvs[i].v, cp);
+        free(cp);
+    }
+    free(kvs);
+}
+
+char *scan_tree_digest_hex(const Scanner *hs)
+{
+    const ScanImpl *s = (const ScanImpl *)hs;
+    SB sb; sb.buf = NULL; sb.len = sb.cap = 0;
+    if (s->root >= 0) dig_node(&sb, s, s->root, "");
+    if (!sb.buf) sb.buf = (char *)calloc(1, 1);
+    unsigned char hash[32];
+    BCRYPT_ALG_HANDLE alg = NULL;
+    BCRYPT_HASH_HANDLE hh = NULL;
+    NTSTATUS st = BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, NULL, 0);
+    if (st >= 0) st = BCryptCreateHash(alg, &hh, NULL, 0, NULL, 0, 0);
+    if (st >= 0) st = BCryptHashData(hh, (PUCHAR)sb.buf, (ULONG)sb.len, 0);
+    if (st >= 0) st = BCryptFinishHash(hh, hash, sizeof(hash), 0);
+    if (hh) BCryptDestroyHash(hh);
+    if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+    free(sb.buf);
+    if (st < 0) return NULL;
+    char *hex = (char *)malloc(65);
+    if (!hex) return NULL;
+    for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", hash[i]);
+    hex[64] = 0;
+    return hex;
 }
 
 void scan_free(Scanner *hs)
@@ -268,5 +418,5 @@ void scan_free(Scanner *hs)
     ScanImpl *s = (ScanImpl *)hs;
     if (!s) return;
     for (int i = 0; i < s->sp; i++) if (s->stack[i].handle) FindClose((HANDLE)s->stack[i].handle);
-    free(s->stack); free(s->nodes); free(s->pool); free(s);
+    free(s->stack); free(s->nodes); free(s->pool); free(s->abspath); free(s);
 }

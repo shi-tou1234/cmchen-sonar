@@ -26,4 +26,15 @@
 - 源包 raylib-5.5 tag zip sha256=00e8a7c85f7a5221e56ee8e4e1c6642b773eae73d29379a91c8ac5149e803f42；官方 win64 mingw 预编译包（仅取头文件参考）sha256=fe8feda1b92fc02826e2d19c631d648fd0563b93b144893fe18140e9fe4fb6fd
 
 ## 判卷脚本冻结登记（定稿后追加，此后 git diff 必须为空）
-- （待 T1 写入）
+- tools/make_fixture.py sha256=65ffede5aac1739c47d87a6db4c56724f262dbd990f3f2845ae254906b447e8d（2026-09-18 T1 定稿）
+- tools/fixture_check.py sha256=e0106958da869f400d2bdb4a025557b111c0d27ac80d9a3079e4c0ecfd987be3（2026-09-18 T1 定稿）
+- 备注：tests/fixture_data/ 是生成物（.gitignore 排除），期望值全部由冻结的 make_fixture.py 现场重算。
+
+## T1 记录（2026-09-18 ✅）
+- fixture：files=3014 dirs=95 denied=1 truncated=1 nodes=3110 total_size=17158140，digest=5b8256178764…
+- 正卷：fixture_check 15/15 PASS（stats 6 项、root==total、双实现 digest、3 标记、top20 双表、逐文件大小对文件系统）。
+- 反向验证 ✅：sed 注掉 reparse 过滤 → junction 自环使扫描失控，`timeout 8` 退出码 124；还原重编 → 15/15 全绿。
+- 修过的真 bug：兄弟链表空位默认 0 回环、相对路径进不了 \\?\、min-heap 堆排方向、trunc 目录计数口径。
+
+## 后续任务进度
+（T2 起在下面追加）
