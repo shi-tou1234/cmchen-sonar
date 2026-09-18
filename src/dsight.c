@@ -5,6 +5,8 @@
 #include "cli_wargs.h"
 #include "scan.h"
 #include "topk.h"
+#include "render.h"
+#include "raylib.h"
 
 /* 定长 K 堆收集 Top-K：want_dir=0 只文件；=1 只目录（排除根与 trunc）。
  * 选择算法=src/topk.c 自建小顶堆；输出排序用 tk_sorted（堆排+小规模稳定 tie 排序）。 */
@@ -63,8 +65,20 @@ int main(void)
             if (td) free_top(td, ntd);
             scan_free(s);
         }
+    } else if (a.argc >= 4 && strcmp(a.argv[1], "--shot") == 0) {
+        SetConfigFlags(FLAG_WINDOW_HIDDEN);
+        InitWindow(64, 64, "dsight-shot"); /* ImageDrawText 需要默认字体的 GL 上下文（隐藏窗口即可） */
+        Scanner *s = scan_begin(a.argv[2]);
+        if (!s) { printf("SCAN_FAIL oom\n"); rc = 1; }
+        else {
+            while (!scan_done(s)) scan_step_ms(s, 5000);
+            rc = ds_render_treemap_png(s, a.argv[3]) == 0 ? 0 : 1;
+            printf("%s\n", rc ? "SHOT_FAIL" : "SHOT_OK");
+            scan_free(s);
+        }
+        CloseWindow();
     } else {
-        printf("usage: dsight_cli --dump-json <root> <out.json>\n");
+        printf("usage: dsight_cli --dump-json <root> <out.json> | --shot <root> <out.png>\n");
         rc = 2;
     }
     fflush(stdout);

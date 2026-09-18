@@ -37,4 +37,11 @@
 - 修过的真 bug：兄弟链表空位默认 0 回环、相对路径进不了 \\?\、min-heap 堆排方向、trunc 目录计数口径。
 
 ## 后续任务进度
-（T2 起在下面追加）
+- T2 ✅（2026-09-18）：tm_squarify 在像素面积域跑经典分支（沿短边铺条），整数铺满由"末格/末行吸收剩余"构造保证。
+  单测 tests/test_treemap.c：caseA {6,6,4,3,3,2}@100×60 与 caseB {9,9,6,6,4,4,3,3}@150×90 面积和+逐像素覆盖+长宽比<2 全 PASS；
+  tiny_exact 手算 2×1→两 1×1 PASS。--bad 反向验证：几何长尾 {512..1} 判据抓到红（geom_tail_red PASS）+注入畸形抓到红，bad 模式 exit 0。
+  踩过的坑（都修了）：分行判据方向写反；横竖条方向与经典相反；ImageDrawText 需 GL 上下文→--shot 用隐藏窗口；
+  判图颜色唯一性改由奇数乘子 mod 2^24 单射着色 → unique_colors=5560 ≥3000 PASS。
+- T3 ✅（2026-09-18）：Top-20 逐位一致已由 fixture_check 的 top_files/top_dirs 两项覆盖（降序、tie 路径升序，与小顶堆 tk_sorted 同规则）。
+  扰动红→绿：f00.dat 追加 5MB → 判卷 4 项 FAIL（top_files 首位=扰动文件、父链 's' 同步+5MB、total、digest 全对）→ make_fixture 重建 → 15/15 PASS。
+- T4 进行中：去重流水线（大小分桶→xxh64 头尾抽样→全量），tests/test_dedup_check.py 判卷。
