@@ -10,6 +10,7 @@
 #include "dedup.h"
 #include "rules.h"
 #include "trash.h"
+#include "snap.h"
 
 /* 定长 K 堆收集 Top-K：want_dir=0 只文件；=1 只目录（排除根与 trunc）。
  * 选择算法=src/topk.c 自建小顶堆；输出排序用 tk_sorted（堆排+小规模稳定 tie 排序）。 */
@@ -100,6 +101,36 @@ int main(void)
                        (unsigned long long)t.red, (unsigned long long)t.other);
             }
             scan_free(s);
+        }
+    } else if (a.argc >= 4 && strcmp(a.argv[1], "--snap-save") == 0) {
+        Scanner *s = scan_begin(a.argv[2]);
+        if (!s) { printf("SCAN_FAIL oom\n"); rc = 1; }
+        else {
+            while (!scan_done(s)) scan_step_ms(s, 5000);
+            rc = snap_save(s, a.argv[3]) == SNAP_OK ? 0 : 1;
+            printf("%s\n", rc ? "SNAP_SAVE_FAIL" : "SNAP_SAVE_OK");
+            scan_free(s);
+        }
+    } else if (a.argc >= 3 && strcmp(a.argv[1], "--snap-info") == 0) {
+        int err = 0;
+        Scanner *s = snap_load(a.argv[2], &err);
+        if (!s) {
+            printf("SNAP_LOAD_FAIL err=%d (%s)\n", err, err == SNAP_CRC ? "CRC" : err == SNAP_FORMAT ? "FORMAT" : "IO");
+            rc = 5;
+        } else {
+            printf("SNAP_OK nodes=%d files=%llu total=%llu\n", scan_node_count(s),
+                   (unsigned long long)0, (unsigned long long)scan_node(s, scan_root(s))->size);
+            scan_free(s);
+        }
+    } else if (a.argc >= 5 && strcmp(a.argv[1], "--snap-diff") == 0) {
+        int e1 = 0, e2 = 0;
+        Scanner *s1 = snap_load(a.argv[2], &e1);
+        Scanner *s2 = s1 ? snap_load(a.argv[3], &e2) : NULL;
+        if (!s1 || !s2) { printf("SNAP_LOAD_FAIL %d %d\n", e1, e2); rc = 5; }
+        else {
+            rc = snap_diff_json(s1, s2, a.argv[4]) == SNAP_OK ? 0 : 1;
+            printf("%s\n", rc ? "DIFF_FAIL" : "DIFF_OK");
+            scan_free(s1); scan_free(s2);
         }
     } else if (a.argc >= 3 && strcmp(a.argv[1], "--trash") == 0) {
         int r = ds_trash_path(a.argv[2]);

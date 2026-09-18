@@ -57,3 +57,9 @@
 - tests/test_treemap.c sha256=2cede696293ac1cc351f3554312f3b366b8ec1f820757cac2afee7ddaf821fd5（T2）
 - tests/test_dedup_check.py sha256=03d81930983a0734d9f8f73928436a8d689d9ffa9bb8156b480cf27fafa680c3（T4）
 - tests/test_tiers_check.py sha256=d4424b127554639c3ee77389f117f88927cc3a29c7c4b2f3d09b033542b354d6（T5）
+- tests/test_snap_check.py sha256=0a0c4dd19a31937ea3a4a14818183e21c83b0521526107699d0e9d70459d6c72（T7）
+
+## T7 记录（2026-09-18 ✅）
+- snap.c 二进制格式（DSNK magic+version+count+root+pool+stats 头 + 定长节点表 + 名字池 + 尾 CRC32 自建表）。
+- 正卷：A→加 g/00/extra10m.bin(10485760B)→B→diff 恰为 added 1 条 + changed 3 条（""/g/g/00 各 delta=10485760）+ removed 0，test_snap_check 4/4 PASS。
+- 反向验证：snapA 中间翻 1 字节 → --snap-info exit 5 报 CRC；无变化重扫 → diff 全空。

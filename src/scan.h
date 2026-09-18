@@ -42,7 +42,17 @@ int scan_dump_json(const Scanner *s, const char *path_utf8,
                    const DSPair *top_files, int ntf,
                    const DSPair *top_dirs, int ntd,
                    const char *tree_digest);
-/* 树摘要：DFS 子节点按名升序，每行 "relpath\\tsize\\n" 的 sha256 hex（malloc） */
+/* 快照桥接口（供 snap.c 用，不依赖内部布局） */
+/* 树摘要：DFS 子节点按名升序，每行 "relpath\tsize\n" 的 sha256 hex（malloc） */
 char *scan_tree_digest_hex(const Scanner *s);
+typedef struct {
+    uint64_t size, self;
+    int parent, first_child, next_sib, nchild;
+    unsigned flags; /* 1=dir 2=denied 4=trunc */
+} SnapNode;
+Scanner *scan_build(int n, const SnapNode *nodes, const char *const *names, int root,
+                    uint64_t files, uint64_t dirs, uint64_t denied, uint64_t truncated);
+int scan_export(const Scanner *s, SnapNode **out_nodes, char ***out_names, int *out_root,
+                uint64_t out_stats[4]); /* 返回节点数；两个数组 malloc，free 责任在调用方 */
 
 #endif
