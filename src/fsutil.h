@@ -3,6 +3,9 @@
 #ifndef FSUTIL_H
 #define FSUTIL_H
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN 1 /* 必须：winuser 的 CloseWindow/ShowCursor 宏与 raylib 同名函数冲突 */
+#endif
 #include <windows.h>
 #include <stddef.h>
 #include <stdint.h>

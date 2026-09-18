@@ -27,6 +27,22 @@ static Color cell_edge(uint64_t size, uint64_t total, int idx)
     return c;
 }
 
+static int ctx_open = 0;
+int ds_glctx_begin(void)
+{
+    if (ctx_open) return 0;
+    SetConfigFlags(FLAG_WINDOW_HIDDEN);
+    InitWindow(64, 64, "dsight-ctx");
+    ctx_open = 1;
+    return 0;
+}
+void ds_glctx_end(void)
+{
+    if (!ctx_open) return;
+    CloseWindow();
+    ctx_open = 0;
+}
+
 static void draw_children(Image *im, const Scanner *s, int node, TMRect area, int depth, uint64_t total, int *painted)
 {
     const Node *nd = scan_node(s, node);

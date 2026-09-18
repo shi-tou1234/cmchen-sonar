@@ -273,6 +273,7 @@ const Node *scan_node(const Scanner *hs, int i)
     return (i >= 0 && i < s->nnodes) ? &s->nodes[i] : NULL;
 }
 int scan_root(const Scanner *hs) { return ((const ScanImpl *)hs)->root; }
+const char *scan_abspath(const Scanner *hs) { return ((const ScanImpl *)hs)->abspath; }
 
 static void dump_node(FILE *f, const ScanImpl *s, int node)
 {

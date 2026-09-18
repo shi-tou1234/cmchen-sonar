@@ -44,4 +44,16 @@
   判图颜色唯一性改由奇数乘子 mod 2^24 单射着色 → unique_colors=5560 ≥3000 PASS。
 - T3 ✅（2026-09-18）：Top-20 逐位一致已由 fixture_check 的 top_files/top_dirs 两项覆盖（降序、tie 路径升序，与小顶堆 tk_sorted 同规则）。
   扰动红→绿：f00.dat 追加 5MB → 判卷 4 项 FAIL（top_files 首位=扰动文件、父链 's' 同步+5MB、total、digest 全对）→ make_fixture 重建 → 15/15 PASS。
-- T4 进行中：去重流水线（大小分桶→xxh64 头尾抽样→全量），tests/test_dedup_check.py 判卷。
+- T4 ✅（2026-09-18）：dup_run 三级流水线。首版抓到真 bug：哈希槽链当同组（219 组假阳性，不同键冲突串一起），改"槽内精确键分组"后
+  恰好 1 组 5 成员、陷阱不成组。反向验证：trap_a:=trap_b 内容 → 陷阱成组判卷必红（exit 1）→ make_fixture 重建 → DUP_CHECK PASS。
+- T5 ✅（2026-09-18）：规则表=小写子串、取最深匹配；文件按路径命中归灯。fixture g=12288 y=30720 r=30720 other+三档=total 守恒。
+  反向验证：把 green/npm-cache 改名 plainbox → green 少 4096 判卷红（exit 1）→ 还原 → PASS。
+- T6 ✅（2026-09-18）：ds_trash_path 唯一删除入口（FOF_ALLOWUNDO 硬编码在 trash.c）；--trash 实测：原位消失+回收站 powershell 列到；
+  不存在路径 exit 3 不崩；grep 'DeleteFileW|remove(|_unlink' 全 src/ 0 命中。
+- 规矩（写进代码注释）：windows.h 与 raylib.h 永不同时包含（wingdi 的 Rectangle/GDI 函数与 raylib 类型冲突），GL 上下文经
+  render.c 的 ds_glctx_begin/end 桥接；fsutil.h 强制 WIN32_LEAN_AND_MEAN；.bat 只许 ASCII 注释（cmd 按 GBK 读 UTF-8 会吞行）。
+
+## 判卷脚本冻结登记 · 追加
+- tests/test_treemap.c sha256=2cede696293ac1cc351f3554312f3b366b8ec1f820757cac2afee7ddaf821fd5（T2）
+- tests/test_dedup_check.py sha256=03d81930983a0734d9f8f73928436a8d689d9ffa9bb8156b480cf27fafa680c3（T4）
+- tests/test_tiers_check.py sha256=d4424b127554639c3ee77389f117f88927cc3a29c7c4b2f3d09b033542b354d6（T5）

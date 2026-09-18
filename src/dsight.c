@@ -3,10 +3,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include "cli_wargs.h"
+#include "fsutil.h"
 #include "scan.h"
 #include "topk.h"
 #include "render.h"
-#include "raylib.h"
+#include "dedup.h"
+#include "rules.h"
+#include "trash.h"
 
 /* 定长 K 堆收集 Top-K：want_dir=0 只文件；=1 只目录（排除根与 trunc）。
  * 选择算法=src/topk.c 自建小顶堆；输出排序用 tk_sorted（堆排+小规模稳定 tie 排序）。 */
@@ -66,19 +69,57 @@ int main(void)
             scan_free(s);
         }
     } else if (a.argc >= 4 && strcmp(a.argv[1], "--shot") == 0) {
-        SetConfigFlags(FLAG_WINDOW_HIDDEN);
-        InitWindow(64, 64, "dsight-shot"); /* ImageDrawText 需要默认字体的 GL 上下文（隐藏窗口即可） */
         Scanner *s = scan_begin(a.argv[2]);
         if (!s) { printf("SCAN_FAIL oom\n"); rc = 1; }
         else {
             while (!scan_done(s)) scan_step_ms(s, 5000);
+            ds_glctx_begin();
             rc = ds_render_treemap_png(s, a.argv[3]) == 0 ? 0 : 1;
+            ds_glctx_end();
             printf("%s\n", rc ? "SHOT_FAIL" : "SHOT_OK");
             scan_free(s);
         }
-        CloseWindow();
+    } else if (a.argc >= 4 && strcmp(a.argv[1], "--tiers-json") == 0) {
+        Scanner *s = scan_begin(a.argv[2]);
+        if (!s) { printf("SCAN_FAIL oom\n"); rc = 1; }
+        else {
+            while (!scan_done(s)) scan_step_ms(s, 5000);
+            TierTotals t = rules_scan_totals(s);
+            wchar_t *wp = fs_utf8_to_utf16(a.argv[3], -1);
+            FILE *f = wp ? _wfopen(wp, L"wb") : NULL;
+            free(wp);
+            if (!f) { rc = 1; printf("TIERS_WRITE_FAIL\n"); }
+            else {
+                fprintf(f, "{\"v\":1,\"green\":%llu,\"yellow\":%llu,\"red\":%llu,\"other\":%llu,\"total\":%llu}\n",
+                        (unsigned long long)t.green, (unsigned long long)t.yellow,
+                        (unsigned long long)t.red, (unsigned long long)t.other,
+                        (unsigned long long)scan_node(s, scan_root(s))->size);
+                fclose(f);
+                printf("TIERS_OK g=%llu y=%llu r=%llu o=%llu\n",
+                       (unsigned long long)t.green, (unsigned long long)t.yellow,
+                       (unsigned long long)t.red, (unsigned long long)t.other);
+            }
+            scan_free(s);
+        }
+    } else if (a.argc >= 3 && strcmp(a.argv[1], "--trash") == 0) {
+        int r = ds_trash_path(a.argv[2]);
+        if (r == 0) { printf("TRASHED %s\n", a.argv[2]); rc = 0; }
+        else if (r == -1) { printf("TRASH_NOTFOUND %s\n", a.argv[2]); rc = 3; }
+        else { printf("TRASH_FAIL\n"); rc = 4; }
+    } else if (a.argc >= 4 && strcmp(a.argv[1], "--dup-json") == 0) {
+        Scanner *s = scan_begin(a.argv[2]);
+        if (!s) { printf("SCAN_FAIL oom\n"); rc = 1; }
+        else {
+            while (!scan_done(s)) scan_step_ms(s, 5000);
+            DupGroup *gs = NULL;
+            int ng = dup_run(s, &gs);
+            rc = dup_report_json(s, gs, ng, a.argv[3]) == 0 ? 0 : 1;
+            printf("DUP_OK groups=%d\n", ng);
+            dup_free(gs, ng);
+            scan_free(s);
+        }
     } else {
-        printf("usage: dsight_cli --dump-json <root> <out.json> | --shot <root> <out.png>\n");
+        printf("usage: dsight_cli --dump-json|--shot|--dup-json <root> <out>\n");
         rc = 2;
     }
     fflush(stdout);

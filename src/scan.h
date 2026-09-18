@@ -34,6 +34,7 @@ char *scan_rel_path(const Scanner *s, int node);
 int scan_node_count(const Scanner *s);
 const Node *scan_node(const Scanner *s, int i);
 int scan_root(const Scanner *s);
+const char *scan_abspath(const Scanner *s); /* 根绝对路径 UTF-8（'/' 风格） */
 void scan_free(Scanner *s);
 /* JSON 落盘（--dump-json 验收格式 v1）：top_* 为降序表（tie 路径升序），tree_digest 为摘要 hex */
 typedef struct { char *path; uint64_t size; } DSPair;
