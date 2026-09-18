@@ -1,0 +1,29 @@
+# PROGRESS — DiskSight
+
+## 开工回执（2026-09-18，任务 0 过后）
+- 目标：纯 C + raylib 单进程磁盘分析器：扫描树→矩形树图下钻→Top-K→去重→三级建议→回收站→快照 diff→GUI 交付；验收全部走 fixture 期望值比对 + 反向验证红→绿。
+- 顺序：T0 → T1(树，一切的地基) → T2/T3 → T4 → T5 → T6 → T7 → T8。
+- 让步顺序：算得对 > 不误删 > 全 > 好看 > 快。
+- 最大风险：①raygui 5.0 中文字体与图标烘焙的冲突（T8 前验证）；②treemap 整数铺满的边角 case（T2 单测盯死）；③判卷脚本一旦定稿就冻结，写之前要想透格式。
+
+## 任务 0 记录（全部实测通过 2026-09-18）
+- 0-1 ✅ raylib 5.5 静态库：回收站原库不存在（见 BLOCKED.md），改从官方源码 tag 5.5 用本机 mingw 自编：
+  `build/rlsrc/raylib-5.5/src` 裸 `mingw32-make -j8`（注意：`PLATFORM=PLATFORM_WINDOWS` 老传法会生成悬空 `-D`，勿用）。
+  产物 third_party/raylib/lib/libraylib.a（2,116,190B，sha256 见下）。空 main 0 警告、30 帧运行、Deng.ttf 加载正常、exit 0。
+- 0-2 ✅ 头文件字节数与任务书一致并入库：
+  - third_party/raygui.h 311,372B  sha256=9428525eef081eaec45f8fedbb68199bcbe876f2ce927d5e2a69e811a01ae3a9
+  - third_party/xxhash.h 280,084B  sha256=b1726cff30e9371219737f41f558d2f722105bcf52050745b282bbf22ade8984
+- 0-3 ✅ raygui 5.0 × raylib 5.5 试验：编得过、跑得通、RT 出图。**结论：UI 用 raygui，树图/容量条自绘。**
+  已验证差异：v5.0 无 GuiBeginContainer/GuiEndContainer；GuiProgressBar 为 6 参 (bounds,textL,textR,*value,min,max)；
+  默认字体只有 ASCII，中文需 GuiSetStyle(DEFAULT, TEXT_FONT, ...) 换 Deng（T8 实测）；编译加 -Wno-unused-parameter 保持 0 警告。
+- 0-4 ✅ 回收站探针：SHFileOperationW(FO_DELETE|FOF_ALLOWUNDO)，需 CoInitializeEx + 全程宽字符路径
+  （**cwd 含中文时 GetFullPathNameA 出来的 GBK 串再按 CP_UTF8 转会毁路径**——这是 T8 的硬约束）。
+  实测输出 TRASHED ok / exit 0；powershell NameSpace(0xA) 列到 ds_probe_49460250.txt。
+- 0-5 ✅ 本回执。
+
+## 第三方指纹
+- third_party/raylib/lib/libraylib.a（本机源码构建产物）sha256=8c62ae5c9b870ea21392bb6469e651052663533c383b6bb870aa656a893b5b98
+- 源包 raylib-5.5 tag zip sha256=00e8a7c85f7a5221e56ee8e4e1c6642b773eae73d29379a91c8ac5149e803f42；官方 win64 mingw 预编译包（仅取头文件参考）sha256=fe8feda1b92fc02826e2d19c631d648fd0563b93b144893fe18140e9fe4fb6fd
+
+## 判卷脚本冻结登记（定稿后追加，此后 git diff 必须为空）
+- （待 T1 写入）
