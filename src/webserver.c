@@ -20,6 +20,7 @@
 #include <shellapi.h>
 #include <bcrypt.h>
 #include <stdint.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
