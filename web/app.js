@@ -54,7 +54,7 @@ function countup(el, target, fmt) {
 
 /* 界面版本：页脚会印出来。用户报问题时让 TA 念一下这行，
  * 就能立刻判断"是不是旧页面 / 旧 exe"——省掉一轮猜谜。 */
-const UI_VERSION = "1.1.2";
+const UI_VERSION = "1.2.0";
 
 /* 醒目横幅：页面和程序对不上（令牌失效 / 旧页面）时必须一眼看见下一步怎么办 */
 function showTopAlert(text) {
@@ -373,9 +373,14 @@ async function browse(path) {
   let html = data.items.length ? `<table class="top-table">` : `<p class="muted" style="font-size:13px">这个文件夹是空的（或内容都被上面的规则归了灯）。</p>`;
   data.items.forEach((it) => {
     const icon = it.dir ? "📁" : it.trunc ? "🔗" : "📄";
+    /* 已经在回收站里的东西，不该再给"移到回收站"按钮（它本来就在那儿） */
+    const inBin = /\$recycle\.bin/i.test(it.path);
     const dn = it.dir
       ? ` <button class="ghost-btn mini" data-p="${esc(it.path)}">打开</button>`
-      : ` <button class="primary-btn mini" data-p="${esc(it.path)}">移到回收站</button>`;
+      : inBin
+        ? ` <span class="sys-tag">已在回收站里</span>`
+        : ` <button class="primary-btn mini" data-p="${esc(it.path)}">移到回收站</button>`
+          + (it.tier === "green" ? ` <button class="danger-btn mini" data-danger="1" data-p="${esc(it.path)}">永久删除</button>` : "");
     html += `<tr class="rowlink" data-p="${esc(it.dir ? it.path : "")}">` +
       `<td class="sz">${human(it.size)}</td>` +
       `<td class="pt"><span class="ic">${icon}</span> ${esc(it.name)}${it.denied ? ` <span class="sys-tag">无权限</span>` : ""}${it.trunc && !it.dir ? ` <span class="sys-tag">联接</span>` : ""}</td>` +
@@ -397,7 +402,14 @@ async function browse(path) {
       if (b.classList.contains("ghost-btn")) { browse(b.dataset.p); return; }
       if (!b.dataset.armed) { arm(b); return; }   /* 行内二次确认，不用原生弹窗 */
       disarm(b);
-      trashPath(b.dataset.p, b);
+      if (b.dataset.danger === "1") {
+        const tr = b.closest("tr");
+        const row = tr ? tr.nextElementSibling && tr.nextElementSibling.classList.contains("row-note-row")
+                         ? tr : tr : tr;   /* 提示挂在表格行的下一行 */
+        purgeRow(row, b, b.dataset.p, b.parentElement);
+      } else {
+        trashPath(b.dataset.p, b);
+      }
     };
   });
   if (up) {
@@ -496,6 +508,15 @@ function arm(btn) {
   const row = btn.closest(".sub-row, tr");
   /* 大目录先说清楚：回收站是按文件搬的，几万个文件要搬很久。
    * 这时候"只清没被占用的文件"往往又快又够用，直接把这条路摆出来。 */
+  if (btn.dataset.danger === "1") {
+    /* 永久删除：把"不可恢复"这四个字写在按钮旁边，不能只靠按钮颜色 */
+    rowNote(row, "bad", `永久删除【不走回收站，删了就找不回来了】。这里约 `
+      + `${(parseInt((row && row.dataset.files) || "0", 10) || 0).toLocaleString()} 个文件，`
+      + `点下去直接释放空间。想反悔只能趁现在——再点一次这个按钮才真的删。`);
+    clearTimeout(btn._disarmTimer);
+    btn._disarmTimer = setTimeout(() => disarm(btn), 8000);
+    return;
+  }
   const files = parseInt((row && row.dataset.files) || "0", 10);
   if (files > BIG_DIR_FILES) {
     rowNote(row, "arm", `再点一次就删除（几秒内有效）。这里约 ${files.toLocaleString()} 个文件，`
@@ -730,6 +751,58 @@ function markRowDone(row, btn, actBox) {
   return chip;
 }
 
+/* 永久删除：唯一不进回收站的动作，只在绿灯上给。
+ * 服务端还有一道白名单（按扫描结果判灯），前端这个按钮只是"把入口摆在看得见的地方"。 */
+async function doPurge(path, onTick) {
+  let r, t;
+  try {
+    [r, t] = await api("/api/purge", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path }),
+    });
+  } catch (err) {
+    toast("bad", "请求没能发出去", "黑窗可能被关掉了。");
+    return { ok: false };
+  }
+  let d = {};
+  try { d = JSON.parse(t); } catch (e) { d = {}; }
+  if (r.status === 202) d = await waitTrashJob(onTick);
+  if (d.code === "ok") {
+    toast("ok", `已永久删除 ${d.moved} 个文件 · 释放约 ${human(d.bytes)}`,
+      "这部分空间已经真正释放（不经过回收站，无法找回）。点「↻ 重新扫描」刷新数字。", 6000);
+  } else {
+    toast("bad", d.code === "partial" ? "删掉了一部分" : "没能永久删除",
+      d.error || "里面的内容正被程序占用。", 6000);
+  }
+  return Object.assign({ ok: d.code === "ok" || d.code === "partial" }, d);
+}
+
+async function purgeRow(row, btn, path, actBox) {
+  rowNote(row, "arm", "正在永久删除…（直接释放空间，不经过回收站）");
+  const res = await doPurge(path, (sec) => rowNote(row, "arm", `正在永久删除…已等 ${sec} 秒`));
+  const box = actBox || row.querySelector(".t-actions") || row;
+  if (res.ok) {
+    if (btn) btn.remove();
+    row.classList.add("done", "settling");
+    if (!box.querySelector(".act-done")) {
+      const chip = document.createElement("span");
+      chip.className = "act-done";
+      chip.textContent = `已永久删除 · 释放 ${human(res.bytes || 0)}`;
+      box.appendChild(chip);
+    }
+    rowNote(row, "ok", "已永久删除，空间已释放（不经回收站、无法找回）。点「↻ 重新扫描」刷新数字。");
+    setTimeout(() => row.classList.remove("settling"), 760);
+    if (row.dataset.path) sweepNested(row.dataset.path);
+  } else if (res.code === "gone") {
+    if (btn) btn.remove();
+    row.classList.add("done");
+    rowNote(row, "muted", "它已经不在了。");
+  } else if (res.code !== "cancel") {
+    addRecovery(row, box, path, res);
+  }
+  return res;
+}
+
 /* 兼容旧调用（下钻面板里的文件行） */
 async function trashPath(path, btn) {
   const row = btn.closest("tr") || btn.parentElement;
@@ -874,6 +947,14 @@ function tierCard(tier, item, autoOpen) {
     if (tier === "green") {
       act.appendChild(trashBtn);
       twoStep(trashBtn, () => deleteRow(row, trashBtn, sub.path, act));
+      /* 绿灯才给"永久删除"：不经过回收站、立刻释放空间（服务端按扫描结果二次把关） */
+      const purgeBtn = document.createElement("button");
+      purgeBtn.className = "danger-btn act-purge";
+      purgeBtn.dataset.danger = "1";
+      purgeBtn.textContent = "永久删除";
+      purgeBtn.title = "不走回收站，直接释放空间；不可恢复。只对绿灯（可再生的缓存/临时文件）开放。";
+      act.appendChild(purgeBtn);
+      twoStep(purgeBtn, () => purgeRow(row, purgeBtn, sub.path, act));
     } else if (tier === "yellow") {
       act.appendChild(openBtn);
       openBtn.onclick = () => api("/api/open?path=" + encodeURIComponent(sub.path));

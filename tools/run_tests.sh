@@ -44,8 +44,18 @@ if ./build/cmchen-sonar.exe --trash "build/ds_rt_probe.txt" >/dev/null 2>&1; the
 if [ ! -f build/ds_rt_probe.txt ]; then ok trash_gone; else bad trash_gone; fi
 ./build/cmchen-sonar.exe --trash "build/definitely_missing_xyz.bin" >/dev/null 2>&1
 [ $? -ne 0 ] && ok trash_missing_nonzero || bad trash_missing_nonzero
-GH=$(grep -rcE "DeleteFileW|remove\(|_unlink" src/ | awk -F: '{s+=$2} END{print s+0}')
-[ "$GH" = "0" ] && ok no_permanent_delete_api || bad "no_permanent_delete_api($GH)"
+# 红线从"全工程不存在物理删除"改成"物理删除只许出现在 purge.c 一个文件里，且只对绿灯开放"：
+# 用户明确要求给绿灯项加永久删除按钮，但闸门必须收在一处，不许散落到别的删除路径上。
+if python - <<'PYEOF'
+import pathlib
+# 只认"删文件"的 API。webserver 里那处 RemoveDirectoryW 是收尾时删自己建的空临时目录，
+# 不碰用户数据，所以不算越界。
+hits = sorted(p.name for p in pathlib.Path("src").glob("*.c")
+              if "DeleteFileW" in p.read_text(encoding="utf-8", errors="replace"))
+assert hits == ["purge.c"], hits
+PYEOF
+then ok purge_confined; else bad purge_confined; fi
+if grep -qE "DeleteFileW|RemoveDirectoryW" src/trash.c; then bad trash_only_recycles; else ok trash_only_recycles; fi
 
 say "T7 snapshot diff"
 ./build/cmchen-sonar.exe --snap-save "tests/fixture_data/fixture" build/rtA.dsnk >/dev/null || bad snapA
@@ -64,7 +74,7 @@ PYEOF
 rm -f tests/fixture_data/fixture/g/00/extra10m.bin
 
 say "T9 web accept"
-if bash tools/accept_web.sh >/dev/null 2>&1; then ok web_accept 40; else bad web_accept; fi
+if bash tools/accept_web.sh >/dev/null 2>&1; then ok web_accept 46; else bad web_accept; fi
 
 say "T9b real click accept (真点一遍删除按钮)"
 if bash tools/accept_ui.sh >/dev/null 2>&1; then ok ui_accept; else bad ui_accept; fi

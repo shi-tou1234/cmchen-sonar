@@ -16,6 +16,17 @@ PROBE2="tests/fixture_data/fixture/_idle_probe"
 rm -rf "$PROBE2"; mkdir -p "$PROBE2/sub"
 printf 'idle-a' > "$PROBE2/a.bin"
 printf 'idle-bb' > "$PROBE2/sub/b.bin"
+# 第三个探针：永久删除的白名单（绿灯放行 / 非绿灯必须被拒）
+PROBE3="tests/fixture_data/fixture/_purge_probe"
+rm -rf "$PROBE3"; mkdir -p "$PROBE3/pip-cache" "$PROBE3/plain_dir"
+printf 'purge-p' > "$PROBE3/pip-cache/a.tmp"
+printf 'purge-q' > "$PROBE3/plain_dir/b.bin"
+# 第四个探针：伪造一个回收站（里面放个名字带 Temp 的东西）。
+# 这曾经是个真 bug：回收站里的内容被重新归类进"临时文件"绿灯，用户看到"删了重扫还在"。
+PROBE4="tests/fixture_data/fixture/_rb_probe"
+rm -rf "$PROBE4"
+mkdir -p "$PROBE4/\$Recycle.Bin/S-1-5-21-1-1/\$RABCDEF/Temp"
+printf 'rb' > "$PROBE4/\$Recycle.Bin/S-1-5-21-1-1/\$RABCDEF/Temp/x.tmp"
 
 # 1. 起服务（端口自动挑空闲；DS_NO_OPEN 防弹浏览器）
 DS_NO_OPEN=1 ./build/cmchen-sonar.exe --serve --port 0 > build/rt_serve.log 2>&1 &
@@ -138,6 +149,30 @@ assert d["moved"] >= 2 and d["bytes"] > 0, d
 PY2
 [ ! -f "$PROBE2/a.bin" ] && [ ! -f "$PROBE2/sub/b.bin" ] && ok idle_files_gone || bad idle_files_gone
 rm -rf "$PROBE2" 2>/dev/null
+
+# 7c. 永久删除：唯一不进回收站的动作，只在绿灯上开放（白名单在服务端算，不靠前端藏按钮）
+PG=$(curl -s -o build/rt_purge_bad.json -w "%{http_code}" -H "$AUTH" -X POST "$B/api/purge" -d "{\"path\":\"$PROBE3/plain_dir\"}")
+[ "$PG" = "403" ] && ok purge_non_green_refused || bad "purge_non_green_refused($PG)"
+[ -f "$PROBE3/plain_dir/b.bin" ] && ok purge_non_green_intact || bad purge_non_green_intact
+P2=$(curl -s -o /dev/null -w "%{http_code}" -H "$AUTH" -X POST "$B/api/purge" -d "{\"path\":\"$PROBE3/pip-cache\"}")
+[ "$P2" = "202" ] && ok purge_green_202 || bad "purge_green_202($P2)"
+PC=$(wait_job)
+[ "$PC" = "ok" ] && ok purge_green_ok || bad "purge_green_ok($PC)"
+[ ! -f "$PROBE3/pip-cache/a.tmp" ] && ok purge_files_gone || bad purge_files_gone
+rm -rf "$PROBE3" 2>/dev/null
+
+# 7d. 回收站里的内容不许再被归类成"可清理"（否则就是"删了重扫还在"那个 bug）
+python - <<'PY2' && ok recycle_not_classified || bad recycle_not_classified
+import json
+r = json.load(open("build/rt_web_report.json", encoding="utf-8"))
+n = 0
+for k in ("green", "yellow", "red"):
+    for it in r["tiers"][k]["items"]:
+        for sub in it.get("top", []):
+            assert "$recycle.bin" not in sub["path"].lower(), sub["path"]
+            n += 1
+print("  检查了 %d 个位置" % n)
+PY2
 
 # 8. /api/list 下钻：根与子目录
 curl -sf -H "$AUTH" "$B/api/list?path=tests/fixture_data/fixture" -o build/rt_list_root.json

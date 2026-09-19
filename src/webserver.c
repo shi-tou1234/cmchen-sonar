@@ -14,6 +14,7 @@
 #include "topk.h"
 #include "dedup.h"
 #include "trash.h"
+#include "purge.h"
 #include "treemap.h"
 #include "webassets.h"
 #include "webcrypt.h"
@@ -315,7 +316,8 @@ static DWORD WINAPI trash_thread(LPVOID arg)
     int r = DS_TRASH_FAIL;
     if (path) {
         if (kind == 0) r = ds_trash_ex(path, msg, sizeof msg);
-        else r = ds_trash_idle(path, &mv, &by, &sk, msg, sizeof msg);
+        else if (kind == 1) r = ds_trash_idle(path, &mv, &by, &sk, msg, sizeof msg);
+        else r = ds_purge_ex(path, &mv, &by, msg, sizeof msg);
         free(path);
     } else {
         snprintf(msg, sizeof msg, "内存不够，作业没跑起来。");
@@ -954,6 +956,30 @@ static void emit_tiers_locked(SB *out, uint64_t *recycle_bytes, uint64_t *recycl
 
 static void send_json_sb(SOCKET c, int code, SB *sb);   /* 定义在下方 */
 static int under_scanned_root(const char *path_utf8, int allow_root);   /* 定义在下方 */
+static int find_node_by_abs(const Scanner *s, const char *abs_utf8, int *out_node);   /* 定义在下方 */
+
+/* 这个路径在扫描树里属于哪一档灯（找不到节点就返回 TIER_NONE）。
+ * 永久删除的白名单判定用它——"可不可删"必须由扫描结果说了算，不能信前端传来的东西。 */
+static int tier_of_path(const char *path_utf8)
+{
+    /* 必须先绝对化：树里的路径是绝对路径，拿 "build/x" 这种相对路径来比一定比不中
+     * （表现就是"明明是绿灯却说不属于绿灯"）。 */
+    char *abs = abs_path(path_utf8);
+    if (!abs) return TIER_NONE;
+    int tier = TIER_NONE;
+    for (int r = 0; r < g_srv.nscanners; r++) {
+        int node = -1;
+        if (!find_node_by_abs(g_srv.scanners[r], abs, &node)) continue;
+        char *rel = scan_rel_path(g_srv.scanners[r], node);
+        if (rel) {
+            tier = (int)rules_tier_for_path(rel);
+            free(rel);
+        }
+        break;
+    }
+    free(abs);
+    return tier;
+}
 
 /* 在已扫描树中按绝对路径定位节点（逐段大小写不敏感下行） */
 static int find_node_by_abs(const Scanner *s, const char *abs_utf8, int *out_node)
@@ -1758,6 +1784,35 @@ int web_serve(int port, const char *autostart_root_utf8)
                         sb_add(&out, "{\"code\":\"outside\",\"error\":\"这个路径不在本次扫描范围内\"}");
                         send_json_sb(cs, 400, &out);
                     } else if (!trash_submit(1, pathj)) {
+                        sb_add(&out, "{\"code\":\"busy_job\",\"error\":\"上一条删除还在进行中，等它跑完再试\"}");
+                        send_json_sb(cs, 409, &out);
+                    } else {
+                        sb_add(&out, "{\"started\":1}");
+                        send_json_sb(cs, 202, &out);
+                    }
+                    free(pathj);
+                } else if (!strcmp(path, "/api/purge") && is_post) {
+                    /* 永久删除：唯一一条不进回收站的路，用户要求只在"绿灯项"上开放。
+                     * 白名单在服务端算（tier_of_path）——前端藏按钮只是礼貌，
+                     * 真正的闸门必须在这儿，否则任何拿到令牌的人都能提一个任意路径来永久删。 */
+                    char *pathj = json_get_string(body, "path");
+                    SB out; out.buf = NULL; out.len = out.cap = 0;
+                    if (!pathj || !pathj[0]) {
+                        sb_add(&out, "{\"code\":\"badpath\",\"error\":\"没指定路径\"}");
+                        send_json_sb(cs, 400, &out);
+                    } else if (strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0) {
+                        sb_add(&out, "{\"code\":\"noready\",\"error\":\"先扫一次再删\"}");
+                        send_json_sb(cs, 409, &out);
+                    } else if (!under_scanned_root(pathj, 0)) {
+                        sb_add(&out, "{\"code\":\"outside\",\"error\":\"这个路径不在本次扫描范围内\"}");
+                        send_json_sb(cs, 400, &out);
+                    } else if (ci_contains(pathj, "$recycle.bin")) {
+                        sb_add(&out, "{\"code\":\"inrecycle\",\"error\":\"这是回收站里的内容，不能在页面里再删一次\"}");
+                        send_json_sb(cs, 400, &out);
+                    } else if (tier_of_path(pathj) != TIER_GREEN) {
+                        sb_add(&out, "{\"code\":\"notgreen\",\"error\":\"只有绿灯（可再生的缓存/临时文件）才开放永久删除；这一项不属于绿灯，请走「移到回收站」。\"}");
+                        send_json_sb(cs, 403, &out);
+                    } else if (!trash_submit(2, pathj)) {
                         sb_add(&out, "{\"code\":\"busy_job\",\"error\":\"上一条删除还在进行中，等它跑完再试\"}");
                         send_json_sb(cs, 409, &out);
                     } else {

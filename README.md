@@ -81,13 +81,13 @@
 ```bat
 forge.bat cli          :: 产出 build\cmchen-sonar.exe（图标+加密内嵌界面已打进 exe）
 forge.bat clean        :: 清理中间产物
-bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=98 skipped=0
-bash tools/accept_web.sh    :: 网页端 40 项断言（token/Host/安全头/删除作业/加密资源往返）
+bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=105 skipped=0
+bash tools/accept_web.sh    :: 网页端 46 项断言（token/Host/安全头/删除作业/永久删除白名单/加密资源往返）
 bash tools/accept_ui.sh     :: 真实点击验收：headless Edge + CDP 真的点两下「移到回收站」，断言按钮拉栓、
                                行标掉、回执弹出、父子行联动、磁盘上真的没了（收尾用 Browser.close，不动你的浏览器）
 ```
 
-需要：MinGW-w64（gcc/windres）、Python 3（重新生成内嵌资源与判卷）、Git Bash。接口一览：`/api/disks`、`/api/list?path=`、`/api/recycle(/open)`、`POST /api/scan`（支持 `skipDup`）、`/api/status`（含 `recent` 文件流）、`/api/report`、`POST /api/trash`（后台作业，回 202）、`GET /api/trash-status`（作业状态）、`POST /api/trash-idle`（只清没被占用的文件）、`/api/open`；全部要求随机令牌（Cookie / `X-Ds-Token` 头 / query `t=` 任一），无令牌 403。另有两个自检入口：`--plan <mode>` 打印扫描计划、`--assets-info` 把内嵌资源当场解密并报长度与指纹（本地验收与 CI 都用它对账）。
+需要：MinGW-w64（gcc/windres）、Python 3（重新生成内嵌资源与判卷）、Git Bash。接口一览：`/api/disks`、`/api/list?path=`、`/api/recycle(/open)`、`POST /api/scan`（支持 `skipDup`）、`/api/status`（含 `recent` 文件流）、`/api/report`、`POST /api/trash`（后台作业，回 202）、`GET /api/trash-status`（作业状态）、`POST /api/trash-idle`（只清没被占用的文件）、`POST /api/purge`（永久删除，仅绿灯）、`/api/open`；全部要求随机令牌（Cookie / `X-Ds-Token` 头 / query `t=` 任一），无令牌 403。另有两个自检入口：`--plan <mode>` 打印扫描计划、`--assets-info` 把内嵌资源当场解密并报长度与指纹（本地验收与 CI 都用它对账）。
 
 ## 目录
 
@@ -108,7 +108,8 @@ forge.bat   cli | clean
 - 整盘扫描的"找重复文件"要读文件内容，第一次较慢（页面会明示）；着急可勾掉它。
 - 快速扫描固定为"C 盘减 C:\Windows\"；其他盘用「自定义」或全盘。
 - 删除后需重扫才刷新数字（页面有「↻ 重新扫描」）。
-- 程序只能删进回收站；清空回收站请到系统回收站操作。
+- **删除默认只进回收站**；绿灯项额外提供「永久删除」（用户要求），它不经过回收站、不可恢复，服务端按扫描结果二次把关（非绿灯一律 403），全工程的物理删除 API 只允许出现在 `src/purge.c` 一个文件里（有断言盯着）。
+- 清空回收站请到系统回收站操作。
 - 检测到调试器时程序拒绝启动——界面代码在内存里是明文，不能一边被调试一边解密（这是刻意的，不是故障）。
 - 加密只提高门槛、不是"绝对不可破"：密钥终究要放在 exe 里，肯动手的人一定能挖出来。我们做的是把"随手一扒"变成"得专门写个工具"，再加上"被调试就不解密"这道真门。
 

@@ -656,3 +656,18 @@ html.ds-anim body { animation: ds-settle 0.36s ease-out both; }
   font-size: 11.5px; color: var(--ink-3); white-space: nowrap;
   border: 1px solid var(--line-2); border-radius: 999px; padding: 0 7px;
 }
+
+/* 永久删除按钮：红色、跟"移到回收站"明确区分开（唯一不进回收站的动作） */
+.danger-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 8px 18px; border-radius: 10px; font-size: 13.5px; cursor: pointer;
+  background: transparent; color: var(--red);
+  border: 1px solid rgba(169,50,38,.5);
+  transition: background-color .2s, color .2s, border-color .2s, transform .16s var(--eq);
+}
+.danger-btn:hover { background: var(--red-bg); border-color: var(--red); }
+.danger-btn.mini { padding: 3px 12px; font-size: 12.5px; border-radius: 8px; }
+.danger-btn.armed {
+  background: linear-gradient(160deg, #a93226, #7c1f16); color: #fbe9e4;
+  border-color: rgba(169,50,38,.6); animation: arm-pulse 1.1s var(--eq) infinite;
+}

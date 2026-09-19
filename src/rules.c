@@ -100,10 +100,39 @@ const char *rules_tier_name(Tier t)
     switch (t) { case TIER_GREEN: return "green"; case TIER_YELLOW: return "yellow"; case TIER_RED: return "red"; default: return "none"; }
 }
 
+/* 路径是否在回收站里（大小写不敏感子串）。
+ * 为什么必须单独判一次：东西被移进回收站后，物理路径变成
+ *   C:\$Recycle.Bin\<SID>\$RXXXXX\...\Temp\xxx\a.tmp
+ * 路径里**仍然带着原来的 Temp / cache 字样**，于是下一次扫描又把它归进"临时文件"绿灯——
+ * 用户看到的就是"我明明删了，重扫它还在"（其实扫到的是回收站里的那一份）。
+ * 已经在回收站里的东西不该再被"建议删除"，所以这里直接不归类。 */
+static int in_recycle_bin(const char *rel)
+{
+    static const char pat[] = "$recycle.bin";
+    const size_t pl = sizeof pat - 1;
+    size_t n = strlen(rel);
+    for (size_t i = 0; i + pl <= n; i++) {
+        size_t k = 0;
+        while (k < pl) {
+            char a = rel[i + k];
+            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+            if (a != pat[k]) break;
+            k++;
+        }
+        if (k == pl) return 1;
+    }
+    return 0;
+}
+
 /* 深度优先匹配：返回 tier；match_end_out = 命中模式在 rel 中结束的字节位置；
  * rule_out = 命中的 RULES 下标。无匹配 tier=TIER_NONE。 */
 Tier rules_match(const char *rel, int *match_end_out, int *rule_out)
 {
+    if (in_recycle_bin(rel)) {   /* 回收站里的内容一律不归类（理由见上） */
+        if (match_end_out) *match_end_out = 0;
+        if (rule_out) *rule_out = -1;
+        return TIER_NONE;
+    }
     size_t plen = strlen(rel);
     char low[1024];
     size_t n = plen < sizeof(low) - 1 ? plen : sizeof(low) - 1;
