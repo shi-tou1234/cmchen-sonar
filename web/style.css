@@ -66,14 +66,15 @@ body::after {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
 }
 .brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+/* 应用图标：源图 assets/app_256.png（tools/make_icons.py 生成 web/brand.png 与 favicon.png） */
 .brand-mark {
-  width: 50px; height: 50px; border-radius: 14px; flex: none;
-  display: grid; place-items: center;
-  font: 700 22px var(--serif); color: #f3e6c4;
-  background: linear-gradient(145deg, #3a2d1a, #241a0e);
-  border: 1px solid rgba(216,184,102,.4);
-  box-shadow: var(--shadow-1), inset 0 1px 0 rgba(216,184,102,.25);
+  width: 52px; height: 52px; flex: none; display: block;
+  border-radius: 22%;  /* 跟随源图自带的圆角比例（233/1063），免得描边和图标本体错位 */
+  box-shadow: var(--shadow-1);
+  -webkit-user-select: none; user-select: none;
+  transition: transform .5s var(--eq5), box-shadow .3s var(--eq);
 }
+.brand:hover .brand-mark { transform: rotate(-4deg) scale(1.05); box-shadow: var(--shadow-2); }
 .logo { font: 700 27px/1.1 var(--serif); letter-spacing: .04em; }
 .tagline { display: block; margin-top: 4px; font-size: 12px; letter-spacing: .14em; color: var(--ink-3); }
 #theme-btn { width: 42px; height: 42px; border-radius: 12px; font-size: 17px; padding: 0;
@@ -318,18 +319,48 @@ td.act { text-align: right; white-space: nowrap; }
 }
 .tier-item:hover { box-shadow: var(--shadow-1); }
 .tier-item[open] { box-shadow: var(--shadow-1); }
+/* 折叠行：整行可点，右侧常驻「点开看…」胶囊——老版本只有一个 ▸，用户根本不知道能展开 */
 .tier-item summary {
-  cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 10px;
-  padding: 12px 16px; font-size: 14px; user-select: none;
+  cursor: pointer; list-style: none; display: flex; align-items: center; gap: 10px;
+  padding: 11px 14px; font-size: 14px; user-select: none;
+  transition: background-color .18s var(--eq);
 }
 .tier-item summary::-webkit-details-marker { display: none; }
-.tier-item summary::before {
-  content: "▸"; color: var(--gold); font-size: 12px; flex: none;
-  transition: transform .25s var(--eq5); align-self: center;
+.tier-item summary:hover { background: rgba(169,126,36,.08); }
+.tier-item summary:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+.t-chev {
+  width: 22px; height: 22px; flex: none; border-radius: 7px;
+  display: grid; place-items: center;
+  background: rgba(169,126,36,.12); border: 1px solid rgba(169,126,36,.3);
+  transition: background-color .2s, border-color .2s, transform .3s var(--eq5);
 }
-.tier-item[open] summary::before { transform: rotate(90deg); }
+.t-chev::before {
+  content: ""; width: 0; height: 0; margin-left: 2px;
+  border-left: 5px solid var(--gold);
+  border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent;
+  transition: transform .3s var(--eq5), margin .3s var(--eq5);
+}
+.tier-item summary:hover .t-chev { background: rgba(169,126,36,.22); transform: scale(1.08); }
+.tier-item[open] .t-chev { background: rgba(169,126,36,.24); border-color: rgba(169,126,36,.5); }
+.tier-item[open] .t-chev::before { transform: rotate(90deg); margin-left: 0; margin-top: 2px; }
 .t-label { font-weight: 600; flex: 1; min-width: 0; }
 .t-size { font: 700 13px var(--serif); color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.t-hint {
+  flex: none; font-size: 11.5px; color: var(--gold); white-space: nowrap;
+  border: 1px dashed rgba(169,126,36,.5); background: rgba(169,126,36,.08);
+  border-radius: 999px; padding: 1px 10px;
+  transition: background-color .2s, color .2s, border-color .2s, transform .25s var(--eq);
+}
+.t-hint::after { content: " ▾"; }
+.tier-item summary:hover .t-hint { background: rgba(169,126,36,.18); transform: translateY(-1px); }
+.tier-item[open] .t-hint { color: var(--ink-3); border-style: solid; border-color: var(--line-2); background: transparent; }
+.tier-item[open] .t-hint::after { content: " ▴"; }
+/* 首次渲染时最大那张卡轻轻点一下，把"可以点开"演给用户看 */
+.tier-item.nudge .t-chev { animation: chev-nudge 1.5s var(--eq) 3; }
+@keyframes chev-nudge {
+  0%, 62%, 100% { transform: scale(1); }
+  22%, 44% { transform: scale(1.22); background: rgba(169,126,36,.34); }
+}
 .t-body { padding: 2px 18px 14px 30px; font-size: 13.5px; color: var(--ink-2); animation: fade-in .35s var(--eq); }
 .t-body p { margin: 4px 0; }
 .t-body b { color: var(--ink); }
@@ -345,7 +376,6 @@ td.act { text-align: right; white-space: nowrap; }
 }
 .sub-row:last-child { border-bottom: none; }
 .sub-row:hover { background: rgba(169,126,36,.06); }
-.sub-row.done { opacity: .45; }
 .sub-info { flex: 1; min-width: 0; font-size: 13px; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .sub-size { font: 700 13px var(--serif); color: var(--gold); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sub-info .p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
@@ -354,10 +384,86 @@ td.act { text-align: right; white-space: nowrap; }
   background: var(--green-bg); border-radius: 6px; padding: 1px 7px; white-space: nowrap;
 }
 .t-actions { white-space: nowrap; flex: none; }
-.act-done { color: var(--green); font-size: 12.5px; font-weight: 600; }
+.act-done {
+  display: inline-flex; align-items: center; gap: 5px;
+  color: var(--green); font-size: 12.5px; font-weight: 600;
+  background: var(--green-bg); border: 1px solid rgba(47,110,68,.32);
+  border-radius: 999px; padding: 2px 10px 2px 7px;
+  animation: chip-pop .42s var(--eq5) both;
+}
+@keyframes chip-pop { from { opacity: 0; transform: scale(.7); } 60% { transform: scale(1.08); } to { opacity: 1; transform: none; } }
+/* 行被删掉之后：整行压暗 + 一条从左侧掠过的鎏金光扫，明确"这一行处理完了" */
+.sub-row.done { opacity: .5; }
+.sub-row.settling { animation: row-settle .62s var(--eq) both; }
+.sub-row.settling .sub-size { text-decoration: line-through; text-decoration-color: rgba(47,110,68,.55); }
+@keyframes row-settle {
+  0% { background: rgba(47,110,68,0); }
+  22% { background: rgba(47,110,68,.16); transform: translateX(4px); }
+  100% { background: rgba(47,110,68,0); transform: none; }
+}
+.sub-row.leaving { animation: row-leave .42s var(--eq) both; }
+@keyframes row-leave { from { opacity: 1; } to { opacity: 0; transform: translateX(34px) scale(.97); } }
+
+/* ---------- 操作回执（toast） ---------- */
+.toasts {
+  position: fixed; right: 22px; bottom: 22px; z-index: 60;
+  display: flex; flex-direction: column; gap: 10px; align-items: flex-end;
+  pointer-events: none;
+}
+.toast {
+  position: relative; overflow: hidden; pointer-events: auto;
+  display: flex; align-items: center; gap: 11px;
+  min-width: 220px; max-width: 400px;
+  padding: 12px 16px 13px 14px; border-radius: 12px;
+  background: linear-gradient(168deg, var(--paper), var(--paper-2));
+  border: 1px solid var(--line); box-shadow: var(--shadow-3);
+  font-size: 13.5px; color: var(--ink-2);
+  animation: toast-in .42s var(--ex) both;
+}
+.toast.out { animation: toast-out .28s var(--eq) both; }
+.toast::after { /* 底部倒计时条：还剩多久自动消失一眼可见 */
+  content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 100%;
+  background: currentColor; opacity: .3; transform-origin: left;
+  animation: toast-life var(--life, 3.6s) linear both;
+}
+.toast.ok { color: var(--green); border-color: rgba(47,110,68,.35); }
+.toast.warn { color: var(--yellow); border-color: rgba(150,105,11,.35); }
+.toast.bad { color: var(--red); border-color: rgba(169,50,38,.35); }
+.toast .tx { color: var(--ink); line-height: 1.5; min-width: 0; }
+.toast .tx small { display: block; color: var(--ink-3); font-size: 12px; margin-top: 1px; word-break: break-all; }
+.toast .tx b { color: inherit; }
+.tmark {
+  width: 26px; height: 26px; flex: none; border-radius: 50%;
+  display: grid; place-items: center; font-size: 15px; line-height: 1;
+  background: var(--green-bg); border: 1px solid rgba(47,110,68,.35);
+  animation: mark-pop .5s var(--eq5) both;
+}
+.toast.warn .tmark { background: var(--yellow-bg); border-color: rgba(150,105,11,.35); }
+.toast.bad .tmark { background: var(--red-bg); border-color: rgba(169,50,38,.35); }
+@keyframes mark-pop { 0% { transform: scale(.35); opacity: 0; } 55% { transform: scale(1.16); opacity: 1; } 100% { transform: scale(1); } }
+.tmark svg { width: 15px; height: 15px; display: block; }
+.tmark path {
+  fill: none; stroke: var(--green); stroke-width: 2.8;
+  stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 20; stroke-dashoffset: 20;
+  animation: tick-draw .4s var(--eq) .14s forwards; /* 对勾描出来的那一下 */
+}
+@keyframes tick-draw { to { stroke-dashoffset: 0; } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(16px) scale(.955); } to { opacity: 1; transform: none; } }
+@keyframes toast-out { to { opacity: 0; transform: translateY(10px) scale(.97); } }
 
 /* ---------- 三灯区块 ---------- */
 .light-help { font-size: 13px; color: var(--ink-2); margin: 4px 0 10px; }
+/* 折叠可发现性：先明说"每张卡都能点开"，箭头再跟着做一次展开动作 */
+.expand-tip {
+  display: flex; gap: 9px; align-items: baseline;
+  font-size: 13px; color: var(--ink-2); margin: 0 0 8px;
+  background: rgba(169,126,36,.08); border: 1px dashed rgba(169,126,36,.4);
+  border-radius: 10px; padding: 9px 14px;
+}
+.expand-tip b { color: var(--accent); }
+.tip-chev { display: inline-block; color: var(--gold); font-size: 13px; animation: tip-nudge 2.4s var(--eq) infinite; }
+@keyframes tip-nudge { 0%, 68%, 100% { transform: rotate(0); } 28%, 48% { transform: rotate(90deg); } }
 .tier-head { font: 700 15.5px/1.5 var(--serif); margin: 14px 0 2px; }
 .tier-block.green-block .tier-head { color: var(--green); }
 .tier-block.yellow-block .tier-head { color: var(--yellow); }
@@ -427,7 +533,6 @@ td.act { text-align: right; white-space: nowrap; }
     --shadow-3: 0 4px 10px rgba(0,0,0,.5), 0 22px 48px rgba(0,0,0,.5), 0 44px 96px rgba(0,0,0,.45);
   }
   body:not(.light-mode)::after { background: radial-gradient(ellipse 120% 90% at 50% 10%, transparent 55%, rgba(0,0,0,.5) 100%); }
-  body:not(.light-mode) .brand-mark { background: linear-gradient(145deg, #d8b866, #a97e24); color: #241a0e; }
   body:not(.light-mode) .primary-btn { background: linear-gradient(160deg, #d8b866, #b98f3a); color: #241a0e; }
   body:not(.light-mode) .primary-btn:hover { background: linear-gradient(160deg, #e6c87e, #c99c48); }
   /* 子卡层次：加深内衬 + 淡金描边（rim light） */
@@ -455,7 +560,6 @@ body.dark-mode {
   --shadow-3: 0 4px 10px rgba(0,0,0,.5), 0 22px 48px rgba(0,0,0,.5), 0 44px 96px rgba(0,0,0,.45);
 }
 body.dark-mode::after { background: radial-gradient(ellipse 120% 90% at 50% 10%, transparent 55%, rgba(0,0,0,.5) 100%); }
-body.dark-mode .brand-mark { background: linear-gradient(145deg, #d8b866, #a97e24); color: #241a0e; }
 body.dark-mode .primary-btn { background: linear-gradient(160deg, #d8b866, #b98f3a); color: #241a0e; }
 body.dark-mode .primary-btn:hover { background: linear-gradient(160deg, #e6c87e, #c99c48); }
 body.dark-mode .stat, body.dark-mode .advice-list li, body.dark-mode .mode-btn {

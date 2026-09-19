@@ -151,7 +151,88 @@ PY2
 NT=$(curl -s -o /dev/null -w "%{http_code}" "$B/api/status")
 [ "$NT" = "403" ] && ok token_enforced || bad "token_enforced($NT)"
 
+# 11b. 静态资源同样要令牌：没令牌连 favicon 都拿不到
+NH=$(curl -s -o /dev/null -w "%{http_code}" "$B/favicon.png")
+[ "$NH" = "403" ] && ok static_token_enforced || bad "static_token_enforced($NH)"
+
+# 11c. Host 白名单：外部域名解析到 127.0.0.1（DNS 重绑定）也带不进令牌
+HD=$(curl -s -o /dev/null -w "%{http_code}" -H "$AUTH" -H "Host: evil.example.com" "$B/api/status")
+[ "$HD" = "403" ] && ok host_rebinding_blocked || bad "host_rebinding_blocked($HD)"
+
+# 11d. 安全响应头齐全（防嗅探/防嵌套/防外链引用）
+curl -s -D build/rt_headers.txt -o /dev/null -H "$AUTH" "$B/index.html"
+grep -qi "X-Content-Type-Options: nosniff" build/rt_headers.txt \
+  && grep -qi "X-Frame-Options: DENY" build/rt_headers.txt \
+  && grep -qi "Content-Security-Policy: default-src 'none'" build/rt_headers.txt \
+  && ok security_headers || bad security_headers
+
+# 11e. 新图标就位（favicon 与页眉标各来一份）
+curl -sf -H "$AUTH" "$B/favicon.png" -o build/rt_favicon.png
+curl -sf -H "$AUTH" "$B/brand.png" -o build/rt_brand.png
+python - <<'PY2' && ok icons_served || bad icons_served
+for f in ("build/rt_favicon.png", "build/rt_brand.png"):
+    d = open(f, "rb").read()
+    assert d[:8] == b"\x89PNG\r\n\x1a\n", f
+PY2
+
+# 11f. 折叠卡提示字段：每张类别卡都要有"点开…"的胶囊文案（老版本只有一个 ▸，用户不知道能展开）
+python - <<'PY2' && ok tier_hint_markup || bad tier_hint_markup
+h = open("web/index.html", encoding="utf-8").read()
+assert 'data-field="hint"' in h and 'class="t-chev"' in h and 'expand-tip' in h, "折叠提示标记缺失"
+PY2
+
+# 11g. 删除分级：已经不存在的路径回 410/gone（不是 500 报错，前端据此说"这条不用再删了"）
+GP=$(curl -s -o build/rt_trash_gone.json -w "%{http_code}" -H "$AUTH" -X POST "$B/api/trash" \
+     -d '{"path":"tests/fixture_data/fixture/__no_such_file_xyz.bin"}')
+[ "$GP" = "410" ] && ok trash_gone_410 || bad "trash_gone_410($GP)"
+python - <<'PY2' && ok trash_gone_code || bad trash_gone_code
+import json
+d = json.load(open("build/rt_trash_gone.json", encoding="utf-8"))
+assert d["code"] == "gone", d
+PY2
+
+# 11h. 盘根拒绝：删"整个 D:" 这种事必须被挡下（清理工具不该有这种权限）
+DR=$(curl -s -o /dev/null -w "%{http_code}" -H "$AUTH" -X POST "$B/api/trash" -d '{"path":"D:/"}')
+[ "$DR" = "400" ] && ok trash_drive_root_refused || bad "trash_drive_root_refused($DR)"
+
+# 11i. 单 exe 分发路径：把 exe 放进没有 web/ 的目录里跑，界面只能来自"解密出来的内嵌资源"，
+#      且解出来的字节必须和 web/ 源文件一模一样（加解密往返的端到端验证）
+ISO=build/isolated
+mkdir -p "$ISO"
+cp -f build/cmchen-sonar.exe "$ISO/"
+rm -f "$ISO/iso.log"
+# 注意：这里不能写成 `exec env ...` —— 子 shell 里 exec 换进程在 Git Bash 下起不来（实测空日志）。
+# 代价是 $! 拿到的是外壳 PID，所以收尾按端口找真身杀（netstat → PID → taskkill）。
+( cd "$ISO" && DS_NO_OPEN=1 ./cmchen-sonar.exe --serve --port 0 > iso.log 2>&1 ) &
+ISRV=$!
+IPORT=""
+for i in $(seq 1 50); do
+  IPORT=$(grep -o "127.0.0.1:[0-9]*" "$ISO/iso.log" 2>/dev/null | head -1 | cut -d: -f2)
+  [ -n "$IPORT" ] && break
+  sleep 0.2
+done
+ITOK=$(grep -o "t=[0-9a-f]*" "$ISO/iso.log" 2>/dev/null | head -1 | cut -d= -f2)
+if [ -n "$IPORT" ] && [ -n "$ITOK" ]; then
+  IB="http://127.0.0.1:$IPORT"
+  IAUTH="X-Ds-Token: $ITOK"
+  curl -sf --compressed -H "$IAUTH" "$IB/index.html" -o build/rt_iso_index.html \
+    && cmp -s build/rt_iso_index.html web/index.html && ok iso_index_roundtrip || bad iso_index_roundtrip
+  curl -sf --compressed -H "$IAUTH" "$IB/style.css" -o build/rt_iso_style.css \
+    && cmp -s build/rt_iso_style.css web/style.css && ok iso_style_roundtrip || bad iso_style_roundtrip
+  curl -sf --compressed -H "$IAUTH" "$IB/app.js" -o build/rt_iso_app.js \
+    && cmp -s build/rt_iso_app.js web/app.js && ok iso_app_roundtrip || bad iso_app_roundtrip
+  curl -sf --compressed -H "$IAUTH" "$IB/brand.png" -o build/rt_iso_brand.png \
+    && cmp -s build/rt_iso_brand.png web/brand.png && ok iso_brand_roundtrip || bad iso_brand_roundtrip
+else
+  bad "iso_serve_up(port=$IPORT)"
+fi
+# 按端口找到 exe 真身杀掉（$ISRV 只是外层子 shell）
+[ -n "$IPORT" ] && IPID=$(netstat -ano 2>/dev/null | grep -i listening | grep ":$IPORT " | awk '{print $NF}' | head -1)
+[ -n "${IPID:-}" ] && taskkill //F //PID "$IPID" >/dev/null 2>&1
+kill $ISRV 2>/dev/null
+
 kill $SRV 2>/dev/null
+sleep 1
 echo
 if [ "$FAIL" = "0" ]; then
   echo "WEB ACCEPT PASS ($PASS)"

@@ -362,19 +362,80 @@ async function browse(path) {
 }
 $("brow-close").onclick = () => $("browser").classList.add("hidden");
 
-/* 回收站安全网之外的所有删除都走这里：确认 → API → 视觉反馈 */
-async function trashPath(path, btn) {
-  if (!confirm(`把这个移到回收站？\n${path}\n\n后悔了可以去回收站还原。`)) return;
+/* ---------- 操作回执：右下角弹条，成功那条带"描出来"的对勾 ---------- */
+const TICK_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12.6l5 5 10-10.4"/></svg>`;
+function toast(kind, title, sub, life) {
+  const box = $("toasts");
+  if (!box) return null;
+  const el = document.createElement("div");
+  el.className = "toast " + kind;
+  el.style.setProperty("--life", (life || 3600) + "ms");
+  const mark = kind === "ok" ? TICK_SVG : kind === "warn" ? "!" : "✕";
+  el.innerHTML = `<span class="tmark">${mark}</span><span class="tx">${title}${sub ? `<small>${esc(sub)}</small>` : ""}</span>`;
+  box.appendChild(el);
+  while (box.children.length > 4) box.firstElementChild.remove(); /* 连点也不会糊一屏 */
+  const kill = () => {
+    if (el.dataset.out) return;
+    el.dataset.out = "1";
+    el.classList.add("out");
+    setTimeout(() => el.remove(), 320);
+  };
+  const timer = setTimeout(kill, life || 3600);
+  el.onclick = () => { clearTimeout(timer); kill(); };
+  return el;
+}
+
+/* 删除唯一入口：确认 → 请求 → 按服务端给的 code 分流回执。
+ * 关键：**路径已经不在了不算错误**——那是"这条不用再删了"，弹红框骂人纯属添堵。 */
+async function doTrash(path, confirmText) {
+  if (confirmText && !confirm(confirmText)) return { ok: false, code: "cancel" };
   const [r, t] = await api("/api/trash", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path }),
   });
-  if (r.ok && btn) {
-    btn.textContent = "已进回收站 ✓";
+  let d = {};
+  try { d = JSON.parse(t); } catch (e) { d = {}; }
+  const code = d.code || (r.ok ? "ok" : "fail");
+  const name = String(path).split("/").pop() || path;
+  if (r.ok) {
+    toast("ok", `已移入回收站 · <b>${esc(name)}</b>`,
+      "需要还原就去系统回收站；清空回收站才真正释放空间。", 4200);
+  } else if (code === "gone") {
+    toast("warn", "这条已经不用删了", "它已经不在了——可能刚才删过，或已被移走。点「↻ 重新扫描」刷新数字。");
+  } else if (code !== "cancel") {
+    const bad = code === "busy" || code === "norecycle";
+    const title = code === "busy" ? "没能删除：它正被占用"
+      : code === "norecycle" ? "这块盘上的回收站用不了"
+      : code === "toolong" ? "路径太长，系统接口删不动"
+      : code === "noready" ? "先扫一次再删"
+      : code === "outside" ? "这个路径不在本次扫描范围内"
+      : "没能移到回收站";
+    toast(bad ? "bad" : "warn", title, `${d.error || "未知原因"}（${name}）`, 5600);
+  }
+  return { ok: !!r.ok, code, status: r.status };
+}
+
+/* 删除成功后的统一收尾：按钮换成对勾胶囊、整行压暗、一道绿光扫过 */
+function markRowDone(row, btn, actBox) {
+  if (btn) btn.remove();
+  row.classList.add("done", "settling");
+  const chip = document.createElement("span");
+  chip.className = "act-done";
+  chip.innerHTML = `<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="M4.5 12.6l5 5 10-10.4" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>已进回收站`;
+  (actBox || row).appendChild(chip);
+  setTimeout(() => row.classList.remove("settling"), 760);
+  return chip;
+}
+
+/* 兼容旧调用（下钻面板里的文件行） */
+async function trashPath(path, btn) {
+  const res = await doTrash(path, `把这个移到回收站？\n${path}\n\n后悔了可以去回收站还原。`);
+  if (res.ok && btn) {
+    const row = btn.closest("tr") || btn.parentElement;
+    row.classList.add("done", "settling");
+    btn.textContent = "已进回收站";
     btn.disabled = true;
-  } else if (!r.ok) {
-    const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "失败"; } })();
-    alert("没能移到回收站：" + msg);
+    setTimeout(() => row.classList.remove("settling"), 760);
   }
 }
 
@@ -418,23 +479,10 @@ function renderDup(rep) {
         const btn = document.createElement("button");
         btn.className = "primary-btn";
         btn.textContent = "移到回收站";
-        btn.onclick = async () => {
-          if (!confirm(`把这个重复副本移到回收站？\n${p}\n\n组内还有别的副本，删这份不影响使用；后悔可还原。`)) return;
-          const [r, t] = await api("/api/trash", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ path: p }),
-          });
-          if (r.ok) {
-            row.classList.add("done");
-            btn.classList.add("hidden");
-            const ok = document.createElement("span");
-            ok.className = "act-done";
-            ok.textContent = "已进回收站 ✓";
-            act.appendChild(ok);
-          } else {
-            const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "失败"; } })();
-            alert("没能移到回收站：" + msg);
-          }
+        btn.onclick = async (e) => {
+          e.stopPropagation();
+          const res = await doTrash(p, `把这个重复副本移到回收站？\n${p}\n\n组内还有别的副本，删这份不影响使用；后悔可还原。`);
+          if (res.ok) markRowDone(row, btn, act);
         };
         act.appendChild(btn);
       } else {
@@ -476,7 +524,9 @@ function renderAdvice(rep) {
   } else note.classList.add("hidden");
 }
 
-function tierCard(tier, item) {
+let openedOnce = false;   /* 三盏灯里只自动展开第一张卡，免得一屏全摊开 */
+
+function tierCard(tier, item, autoOpen) {
   const tpl = $("tpl-tier-item");
   const node = tpl.content.cloneNode(true);
   const q = (f) => node.querySelector(`[data-field="${f}"]`);
@@ -488,6 +538,17 @@ function tierCard(tier, item) {
   q("how").textContent = item.how;
   const box = node.querySelector(".tier-item");
   box.classList.add("tier-" + tier);
+  /* 折叠行右侧的胶囊：把"点开能做什么"直接写在脸上，别只留一个 ▸ 让用户猜；
+   * 展开后文案跟着翻成"收起"，让用户知道再点一下能收回去 */
+  const places = (item.top || []).length;
+  const hint = q("hint");
+  const setHint = () => {
+    if (box.open) hint.textContent = places ? `收起（${places} 处）` : "收起";
+    else hint.textContent = places
+      ? (tier === "green" ? `点开 · ${places} 处可直接清理` : `点开 · ${places} 处可查看`)
+      : "点开看能不能删";
+  };
+  box.addEventListener("toggle", setHint);
 
   /* 子项：该类别下最大的具体目录，一处一行，一行一个动作 */
   const list = q("sublist");
@@ -512,23 +573,10 @@ function tierCard(tier, item) {
     openBtn.textContent = "打开位置";
     if (tier === "green") {
       act.appendChild(trashBtn);
-      trashBtn.onclick = async () => {
-        if (!confirm(`把这个文件夹移到回收站？\n${sub.path}\n\n后悔了可以去回收站还原。`)) return;
-        const [r, t] = await api("/api/trash", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ path: sub.path }),
-        });
-        if (r.ok) {
-          row.classList.add("done");
-          trashBtn.classList.add("hidden");
-          const ok = document.createElement("span");
-          ok.className = "act-done";
-          ok.textContent = "已进回收站 ✓";
-          act.appendChild(ok);
-        } else {
-          const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "失败"; } })();
-          alert("没能移到回收站：" + msg);
-        }
+      trashBtn.onclick = async (e) => {
+        e.stopPropagation();
+        const res = await doTrash(sub.path, `把这个文件夹移到回收站？\n${sub.path}\n\n后悔了可以去回收站还原。`);
+        if (res.ok) markRowDone(row, trashBtn, act);
       };
     } else if (tier === "yellow") {
       act.appendChild(openBtn);
@@ -546,10 +594,17 @@ function tierCard(tier, item) {
   if (item.more_places > 0) {
     q("more").textContent = `还有 ${item.more_places} 处更小的（合计约 ${human(item.more_size)}），都是同类东西，想清理从上面大的下手就行。`;
   }
+  if (autoOpen) {
+    box.open = true;
+    box.classList.add("nudge");
+    setTimeout(() => box.classList.remove("nudge"), 4800);
+  }
+  setHint();   /* 在 autoOpen 定下初始开合状态之后再落文案 */
   return node;
 }
 
 function renderTiers(rep) {
+  openedOnce = false;   /* 重扫后重新演示一次"第一张卡默认展开" */
   const heads = {
     green: ["🟢 可自动清理（缓存/临时文件，可再生）", "green"],
     yellow: ["🟡 需人工判断（可能是你要的东西）", "yellow"],
@@ -565,7 +620,13 @@ function renderTiers(rep) {
     }
     const total = rep.tiers[tier].total;
     box.innerHTML = `<div class="tier-head">${title} <span class="count-badge">${items.length} 项 · 约 ${human(total)}</span></div>`;
-    items.forEach((it) => box.appendChild(tierCard(tier, it)));
+    items.forEach((it, i) => {
+      /* 第一张卡默认展开：用户第一眼就看到"展开后长什么样"（下面有什么按钮、有哪些位置），
+       * 不用去猜 ▸ 能不能点。同时箭头自己跳动几下，把"这里可以点"演出来。 */
+      const first = i === 0 && !openedOnce;
+      if (first) openedOnce = true;
+      box.appendChild(tierCard(tier, it, first));
+    });
   });
 }
 

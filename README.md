@@ -10,7 +10,7 @@
 
 ## 快速开始（30 秒）
 
-1. 拿到 `cmchen-panorama.exe`，随便放哪儿，**双击**
+1. 拿到 `cmchen-sonar.exe`，随便放哪儿，**双击**
 2. 会弹出一个黑色小窗（这是程序本体，别关），浏览器自动打开页面
 3. 点 **快速扫描**（最快）或 **全盘扫描**（最全），等进度跑完
 4. 从上往下看报告，按建议清理；清理完点「↻ 重新扫描」刷新数字
@@ -29,7 +29,7 @@
 | **文件夹浏览** | 钻进去后的子项清单（从大到小） | 目录继续「打开」下钻；文件确认后「移到回收站」 |
 | **执行建议** | 编号清单：先清什么、再看什么、别碰什么 | 照着做 |
 | **重复文件** | 同一份内容存了好几遍的文件组 | 每组保留一份（已标出），多余的「移到回收站」 |
-| **清理建议 · 三盏灯** | 🟢 可自动清理 / 🟡 需人工判断 / 🔴 谨慎清理，同类合并成一张卡 | 🟢 直接删；🟡 先「打开位置」看一眼；🔴 别手动删，按卡片里的正规途径 |
+| **清理建议 · 三盏灯** | 🟢 可自动清理 / 🟡 需人工判断 / 🔴 谨慎清理，同类合并成一张卡 | **每张卡都能点开**（右侧胶囊写着「点开 · N 处可直接清理」）：🟢 展开后逐个位置「移到回收站」；🟡 先「打开位置」看一眼；🔴 别手动删，按卡里的正规途径 |
 | **长期好习惯** | 四条不打折的实话 | 收藏 |
 
 扫描过程中页面不是干等：**大百分比实时走动**（扫描中按盘计，找重复阶段固定 100%）、**最近发现的文件名逐条浮现**、鎏金进度条流动。右上角 🌓 切换深浅色（带圆形揭示动画）。
@@ -40,7 +40,15 @@
 
 **为什么删了东西数字没变？** 页面所有数字来自扫描那一刻的快照，删除后点「↻ 重新扫描」即刷新。删除的东西进了**回收站**——清空回收站才真正释放空间。
 
-**安全吗？** 服务只绑定本机 127.0.0.1，局域网里别人看不到；所有接口要求一次性随机令牌（浏览器里的恶意网页也调不动删除接口）；删除动作只能进回收站，程序里**不存在**物理删除文件的代码（有自动化断言盯着）。
+**安全吗？** 服务只绑定本机 127.0.0.1，局域网里别人看不到；所有请求（连网页代码本身）都要求一次性随机令牌，浏览器里的恶意网页调不动接口；还要过 Host 白名单（DNS 重绑定也进不来）。删除动作只能进回收站，程序里**不存在**物理删除文件的代码（有自动化断言盯着）。
+
+**为什么有时候删不掉？** 现在不再是一句"失败了"：
+
+- 文件正被别的程序占用 → 直接告诉你是占用，建议关掉那个程序（浏览器 / 编辑器 / 杀毒软件）再试；
+- 文件是只读的 → 程序会**自动去掉只读属性再试一次**，这一轮就救回来了；
+- 这块盘没有回收站（U 盘 / 网络盘 / 被策略关掉）→ 说清楚原因，并且**宁可删不掉也不做永久删除**；
+- 路径超过 260 字符 → Windows 回收站接口吃不下，会告诉你去「打开位置」里手动分批处理；
+- 刚才已经删过这条 → 算"这条不用再删了"，弹一条温和提示，不报错。
 
 ---
 
@@ -58,7 +66,9 @@
 | 三级哈希分桶去重 | 大小分桶→头尾 4KB 抽样 xxh64→全量 xxh64，硬链接识别 | 99% 文件第一级免费排除；jdupes/rmlint 同款流水线；跨盘按 (size,hash) 精确合并 |
 | 手写哈希表 | 槽链+精确键分组 | 键天然 uint64；曾有"槽链当同组"假阳性坑，陷阱对测试把关 |
 | 三级规则表 + 两级聚合 | 路径模式→绿/黄/红+四段人话；目录组→类别卡 | 只有"存在删除决策"的对象进灯；几十个 temp 目录在真盘上就是一张卡 |
-| winsock 手写 HTTP 服务 | 请求解析/路由/静态资源/JSON 全手写 | 一个 exe 自带界面；只绑 127.0.0.1；随机令牌防恶意网页驱动删除 |
+| winsock 手写 HTTP 服务 | 请求解析/路由/静态资源/JSON 全手写 | 一个 exe 自带界面；只绑 127.0.0.1；随机令牌 + Host 白名单 + CSP 三件套 |
+| AES-256 加密内嵌资源 | 界面四件套先 gzip 再 AES-CBC，密钥掩码存储、运行时还原，被调试就不解密 | 防"用十六进制工具把前端源码直接扒走"；加解密往返有端到端断言（走单 exe 分发路径验） |
+| 回收站删除流水线 | 路径规整 → 长路径安全的存在性查询 → 回收站可用性预检 → 只读清理重试 → shell 错误码翻译成人话 | "删不掉"从一句内部话变成可对症的六类诊断 |
 | 快照 DSNK + CRC32 | 魔数+定长节点表+名字池+自建 CRC32 尾 | 树能整体落盘回放；diff 双指针比对；改一字节即拒载 |
 
 更多逐文件逐函数的讲解见 [docs/代码精读手册.md](docs/代码精读手册.md)。
@@ -66,21 +76,21 @@
 ## 构建与验收
 
 ```bat
-forge.bat cli          :: 产出 build\cmchen-panorama.exe（图标+内嵌界面已打进 exe）
+forge.bat cli          :: 产出 build\cmchen-sonar.exe（图标+加密内嵌界面已打进 exe）
 forge.bat clean        :: 清理中间产物
-bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=71 skipped=0
-bash tools/accept_web.sh    :: 网页端 21 项断言（token/页面/API/删除安全）
+bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=89 skipped=0
+bash tools/accept_web.sh    :: 网页端 33 项断言（token/Host/安全头/删除分级/加密资源往返）
 ```
 
-需要：MinGW-w64（gcc/windres）、Python 3（重新生成内嵌资源与判卷）、Git Bash。接口一览：`/api/disks`、`/api/list?path=`、`/api/recycle(/open)`、`POST /api/scan`（支持 `skipDup`）、`/api/status`（含 `recent` 文件流）、`/api/report`、`POST /api/trash`、`/api/open`；全部要求随机令牌（Cookie / `X-Ds-Token` 头 / query `t=` 任一），无令牌 403。
+需要：MinGW-w64（gcc/windres）、Python 3（重新生成内嵌资源与判卷）、Git Bash。接口一览：`/api/disks`、`/api/list?path=`、`/api/recycle(/open)`、`POST /api/scan`（支持 `skipDup`）、`/api/status`（含 `recent` 文件流）、`/api/report`、`POST /api/trash`、`/api/open`；全部要求随机令牌（Cookie / `X-Ds-Token` 头 / query `t=` 任一），无令牌 403。另有两个自检入口：`--plan <mode>` 打印扫描计划、`--assets-info` 把内嵌资源当场解密并报长度与指纹（本地验收与 CI 都用它对账）。
 
 ## 目录
 
 ```
-assets/     应用图标（app.ico）与版本资源
-src/        C 源码（scan/plan/treemap/topk/dedup/rules/trash/snap/fsutil/webserver/webassets/dsight…）
-web/        界面三件套（index.html / style.css / app.js，构建时内嵌进 exe）
-tools/      embed_assets.py（资源内嵌）/ make_fixture.py / fixture_check.py / accept_web.sh / run_tests.sh
+assets/     应用图标（app.ico / app_256.png）与版本资源
+src/        C 源码（scan/plan/treemap/topk/dedup/rules/trash/snap/fsutil/webserver/webcrypt/webassets/dsight…）
+web/        界面四件套（index.html / style.css / app.js + 图标，构建时加密内嵌进 exe）
+tools/      embed_assets.py（gzip+AES 内嵌）/ make_icons.py（图标加工）/ make_fixture.py / fixture_check.py / accept_web.sh / run_tests.sh
 tests/      判卷脚本（treemap / dedup / tiers / snap / plan）
 docs/       代码精读手册（答辩用，逐文件逐函数讲解）
 third_party xxhash 单头文件
@@ -93,6 +103,8 @@ forge.bat   cli | clean
 - 快速扫描固定为"C 盘减 C:\Windows\"；其他盘用「自定义」或全盘。
 - 删除后需重扫才刷新数字（页面有「↻ 重新扫描」）。
 - 程序只能删进回收站；清空回收站请到系统回收站操作。
+- 检测到调试器时程序拒绝启动——界面代码在内存里是明文，不能一边被调试一边解密（这是刻意的，不是故障）。
+- 加密只提高门槛、不是"绝对不可破"：密钥终究要放在 exe 里，肯动手的人一定能挖出来。我们做的是把"随手一扒"变成"得专门写个工具"，再加上"被调试就不解密"这道真门。
 
 ---
 

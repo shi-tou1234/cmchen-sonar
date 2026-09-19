@@ -16,6 +16,7 @@
 #include "trash.h"
 #include "treemap.h"
 #include "webassets.h"
+#include "webcrypt.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <bcrypt.h>
@@ -307,19 +308,86 @@ static void token_generate(void)
     g_token[32] = 0;
 }
 
+/* 逐行取某个头部的值（大小写不敏感的名字，值两端空白已剥）；找不到返回 NULL。
+ * 老版本用 strstr 在整个头部块里找令牌子串——那样 Referer 等别的头里带上也能蒙混过关。 */
+static const char *header_line(const char *hdr, const char *name, size_t *vlen)
+{
+    size_t nl = strlen(name);
+    for (const char *p = hdr; p && *p; ) {
+        const char *eol = strstr(p, "\r\n");
+        size_t ll = eol ? (size_t)(eol - p) : strlen(p);
+        if (ll > nl && p[nl] == ':') {
+            size_t i = 0;
+            for (; i < nl; i++) {
+                char a = p[i], b = name[i];
+                if (a >= 'A' && a <= 'Z') a += 32;
+                if (b >= 'A' && b <= 'Z') b += 32;  /* 两侧都折叠大小写：只折一侧等于永远不匹配 */
+                if (a != b) break;
+            }
+            if (i == nl) {
+                const char *v = p + nl + 1;
+                const char *end = p + ll;
+                while (v < end && (*v == ' ' || *v == '\t')) v++;
+                while (end > v && (end[-1] == ' ' || end[-1] == '\t')) end--;
+                if (vlen) *vlen = (size_t)(end - v);
+                return v;
+            }
+        }
+        p = eol ? eol + 2 : NULL;
+    }
+    return NULL;
+}
+
+/* 定长比较：长度必须正好对上（不靠 NUL，令牌是 32 位十六进制） */
+static int eq_exact(const char *v, size_t vlen, const char *want)
+{
+    return v && vlen == strlen(want) && !memcmp(v, want, vlen);
+}
+
 static int token_ok(const char *hdr, const char *query)
 {
-    char pat[80];
-    snprintf(pat, sizeof pat, "ds_token=%s", g_token);
-    if (hdr && strstr(hdr, pat)) return 1;
-    snprintf(pat, sizeof pat, "X-Ds-Token: %s", g_token);
-    if (hdr && strstr(hdr, pat)) return 1;
+    /* Cookie: ds_token=…；从 Cookie 里精确挑出键名（不是全块子串搜索） */
+    size_t clen = 0;
+    const char *cookie = header_line(hdr, "Cookie", &clen);
+    if (cookie) {
+        char pat[16] = "ds_token=";
+        const char *p = cookie, *end = cookie + clen;
+        while (p < end) {
+            if ((p == cookie || (p > cookie && (p[-1] == ';' || p[-1] == ' '))) && end - p > 9 &&
+                !memcmp(p, pat, 9)) {
+                const char *v = p + 9;
+                size_t vl = 0;
+                while (v + vl < end && v[vl] != ';') vl++;
+                if (eq_exact(v, vl, g_token)) return 1;
+            }
+            const char *semi = memchr(p, ';', (size_t)(end - p));
+            if (!semi) break;
+            p = semi + 1;
+            while (p < end && *p == ' ') p++;
+        }
+    }
+    size_t hlen = 0;
+    const char *xt = header_line(hdr, "X-Ds-Token", &hlen);
+    if (eq_exact(xt, hlen, g_token)) return 1;
     if (query) {
         const char *t = NULL;
         if (strncmp(query, "t=", 2) == 0) t = query + 2;
         else { const char *amp = strstr(query, "&t="); if (amp) t = amp + 3; }
-        if (t && strncmp(t, g_token, 32) == 0) return 1;
+        if (t && strlen(t) >= 32 && !strncmp(t, g_token, 32)) return 1;
     }
+    return 0;
+}
+
+/* Host 白名单：只认本机回环名。防 DNS 重绑定——外部域名解析到 127.0.0.1 时浏览器
+ * 会把该域名写进 Host，这里直接挡掉（配合令牌形成两道闸） */
+static int host_ok(const char *hdr)
+{
+    size_t hl = 0;
+    const char *h = header_line(hdr, "Host", &hl);
+    if (!h) return 0;
+    if (hl >= 9 && !memcmp(h, "127.0.0.1", 9) && (hl == 9 || h[9] == ':')) return 1;
+    if (hl >= 9 && !memcmp(h, "localhost", 9) && (hl == 9 || h[9] == ':')) return 1;
+    if (hl >= 5 && !memcmp(h, "[::1]", 5) && (hl == 5 || h[5] == ':')) return 1;
     return 0;
 }
 
@@ -1142,17 +1210,34 @@ static void report_build_locked(SB *out)
 
 
 /* ---------- HTTP 基础 ---------- */
+/* 统一的响应头：除业务字段外还带一整套安全头（防嗅探/防嵌套/防越权引用）。
+ * CSP 里 default-src 'none' —— 页面只允许加载自己这一份资源，外链脚本、外链图片、
+ * 内联脚本一律不许，等于把"把界面抠下来搬去别处"这条路的成本再抬高一截。 */
+static const char *SEC_HEADERS =
+    "X-Content-Type-Options: nosniff\r\n"
+    "X-Frame-Options: DENY\r\n"
+    "Referrer-Policy: no-referrer\r\n"
+    "Cross-Origin-Resource-Policy: same-origin\r\n"
+    "Cross-Origin-Opener-Policy: same-origin\r\n"
+    "Cross-Origin-Embedder-Policy: require-corp\r\n"
+    "Permissions-Policy: geolocation=(), camera=(), microphone=(), usb=()\r\n"
+    "Content-Security-Policy: default-src 'none'; img-src 'self' data:; "
+    "style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; "
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n";
+
 static void send_resp_ex(SOCKET c, int code, const char *ctype, const char *body, size_t blen, const char *extra_hdr)
 {
-    char hdr[700];
+    char hdr[1600];
     const char *reason = code == 200 ? "OK" : code == 202 ? "Accepted" : code == 400 ? "Bad Request"
-                       : code == 403 ? "Forbidden"
+                       : code == 403 ? "Forbidden" : code == 410 ? "Gone"
                        : code == 404 ? "Not Found" : code == 405 ? "Method Not Allowed"
-                       : code == 409 ? "Conflict" : code == 500 ? "Server Error" : "Error";
+                       : code == 409 ? "Conflict" : code == 503 ? "Service Unavailable"
+                       : code == 500 ? "Server Error" : "Error";
     int hl = snprintf(hdr, sizeof hdr,
                       "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %llu\r\n"
-                      "Cache-Control: no-store\r\nConnection: close\r\n%s\r\n",
-                      code, reason, ctype, (unsigned long long)blen, extra_hdr ? extra_hdr : "");
+                      "Cache-Control: no-store\r\nConnection: close\r\n%s%s\r\n",
+                      code, reason, ctype, (unsigned long long)blen, SEC_HEADERS,
+                      extra_hdr ? extra_hdr : "");
     send(c, hdr, hl, 0);
     size_t off = 0;
     while (off < blen) {
@@ -1213,9 +1298,14 @@ static void serve_static(SOCKET c, const char *urlpath, const char *set_cookie)
         free(buf);
         return;
     }
+    /* 内嵌资源：这里发出去的永远是"刚解密出来的明文"，exe 文件里躺着的始终是密文。
+     * webcrypt 会在被调试时直接拒绝解密（返回 NULL），那就连页面都别想拿到。 */
     for (const WebAsset *a = ds_web_assets; a->path; a++) {
         if (!strcmp(a->path, urlpath)) {
-            send_resp_ex(c, 200, mime, (const char *)a->data, a->len, "Content-Encoding: gzip\r\n");
+            size_t plen = 0;
+            unsigned char *plain = ds_web_asset_plain(a, &plen);
+            if (!plain) { send_json(c, 503, "{\"error\":\"assets protected\"}"); return; }
+            send_resp_ex(c, 200, mime, (const char *)plain, plen, "Content-Encoding: gzip\r\n");
             return;
         }
     }
@@ -1253,6 +1343,13 @@ int web_serve(int port, const char *autostart_root_utf8)
     WSADATA wsa;
     SetConsoleOutputCP(65001); /* 控制台按 UTF-8 显示（SERVE 行的中文路径不再乱码） */
     SetConsoleTitleW(L"cmchen Sonar");
+    /* 反调试闸门：界面代码在内存里以明文存在，被调试就等于把明文递到别人手上。
+     * 宁可不开，也不在调试器下解密（webcrypt 每次解密前还会再查一次）。 */
+    if (ds_debugger_present()) {
+        printf("SERVE_FAIL debugger detected - refusing to run\n");
+        fflush(stdout);
+        return 2;
+    }
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { printf("SERVE_FAIL wsastartup\n"); return 1; }
     InitializeCriticalSection(&g_srv.lock);
     snprintf(g_srv.phase, sizeof g_srv.phase, "idle");
@@ -1395,7 +1492,14 @@ int web_serve(int port, const char *autostart_root_utf8)
                 int is_get = strcmp(method, "GET") == 0;
                 int is_post = strcmp(method, "POST") == 0;
 
-                /* 闸门：全部请求（含静态资源）必须带 token —— 没有令牌连 app.js/style.css 都拿不到，
+                /* 闸门一：Host 必须是本机回环名（防 DNS 重绑定——外部域名指到 127.0.0.1 也没用） */
+                if (!host_ok(hdr)) {
+                    send_json(cs, 403, "{\"error\":\"host not allowed\"}");
+                    free(body);
+                    closesocket(cs);
+                    continue;
+                }
+                /* 闸门二：全部请求（含静态资源）必须带 token —— 没有令牌连 app.js/style.css 都拿不到，
                  * 别人无法通过网页链接白拿界面代码 */
                 if (!token_ok(hdr, query)) {
                     if (!strcmp(path, "/")) {
@@ -1511,31 +1615,37 @@ int web_serve(int port, const char *autostart_root_utf8)
                     if (okopen) send_json(cs, 200, "{\"ok\":1}");
                     else send_json(cs, 500, "{\"error\":\"open failed\"}");
                 } else if (!strcmp(path, "/api/trash") && is_post) {
+                    /* 删除结果带 code：前端据此分流——gone 走"这条已经不用删了"的温和提示，
+                     * busy/norecycle/toolong 各有自己的处置建议，不再一律弹"失败了" */
                     char *pathj = json_get_string(body, "path");
                     SB out; out.buf = NULL; out.len = out.cap = 0;
                     if (!pathj || !pathj[0]) {
-                        sb_add(&out, "{\"error\":\"missing path\"}");
+                        sb_add(&out, "{\"code\":\"badpath\",\"error\":\"没指定要删的路径\"}");
                         send_json_sb(cs, 400, &out);
                     } else if (strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0) {
-                        sb_add(&out, "{\"error\":\"no completed scan\"}");
+                        sb_add(&out, "{\"code\":\"noready\",\"error\":\"还没有完成的扫描结果，先扫一次再删\"}");
                         send_json_sb(cs, 409, &out);
                     } else if (!under_scanned_root(pathj, 0)) {
-                        sb_add(&out, "{\"error\":\"path not under scanned roots\"}");
+                        sb_add(&out, "{\"code\":\"outside\",\"error\":\"这个路径不在本次扫描范围内，出于安全考虑不处理\"}");
                         send_json_sb(cs, 400, &out);
                     } else {
-                        int r = ds_trash_path(pathj);
-                        if (r == 0) {
-                            sb_add(&out, "{\"ok\":1,\"trashed\":");
+                        char msg[300];
+                        int r = ds_trash_ex(pathj, msg, sizeof msg);
+                        int http = r == DS_TRASH_OK ? 200
+                                 : r == DS_TRASH_GONE ? 410
+                                 : r == DS_TRASH_BUSY || r == DS_TRASH_NORECYCLE ? 409
+                                 : r == DS_TRASH_TOOLONG || r == DS_TRASH_BADPATH ? 400 : 500;
+                        sb_add(&out, "{\"code\":");
+                        sb_json_str(&out, ds_trash_code_name(r));
+                        if (r == DS_TRASH_OK) {
+                            sb_add(&out, ",\"ok\":1,\"trashed\":");
                             sb_json_str(&out, pathj);
-                            sb_add(&out, "}");
-                            send_json_sb(cs, 200, &out);
-                        } else if (r == -1) {
-                            sb_add(&out, "{\"error\":\"path not found\"}");
-                            send_json_sb(cs, 404, &out);
                         } else {
-                            sb_add(&out, "{\"error\":\"shell trash failed\"}");
-                            send_json_sb(cs, 500, &out);
+                            sb_add(&out, ",\"ok\":0,\"error\":");
+                            sb_json_str(&out, msg[0] ? msg : "没能完成删除");
                         }
+                        sb_add(&out, "}");
+                        send_json_sb(cs, http, &out);
                     }
                     free(pathj);
                 } else if (!strcmp(path, "/api/open") && is_get) {
@@ -1549,15 +1659,21 @@ int web_serve(int port, const char *autostart_root_utf8)
                         send_json_sb(cs, 400, &out);
                     } else {
                         wchar_t *w = fs_utf8_to_utf16(pdec, -1);
-                        DWORD at = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
+                        wchar_t *wext = fs_to_extended(pdec); /* 属性查询走长路径形式：深层目录也认得出 */
+                        DWORD at = wext ? GetFileAttributesW(wext) : INVALID_FILE_ATTRIBUTES;
+                        free(wext);
                         int okopen = 0;
                         if (w && at != INVALID_FILE_ATTRIBUTES) {
                             if (at & FILE_ATTRIBUTE_DIRECTORY) {
                                 okopen = (INT_PTR)ShellExecuteW(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL) > 32;
                             } else {
-                                wchar_t *args = (wchar_t *)malloc((wcslen(w) + 16) * sizeof(wchar_t));
+                                /* 用 wcscpy/wcscat 拼，别用 swprintf：MinGW 的 %s 在宽格式化里
+                                 * 当窄字符串，路径会被截到第一个字节（/select,"D 这种残串）。 */
+                                wchar_t *args = (wchar_t *)malloc((wcslen(w) + 12) * sizeof(wchar_t));
                                 if (args) {
-                                    swprintf(args, wcslen(w) + 16, L"/select,\"%s\"", w);
+                                    wcscpy(args, L"/select,\"");
+                                    wcscat(args, w);
+                                    wcscat(args, L"\"");
                                     okopen = (INT_PTR)ShellExecuteW(NULL, L"open", L"explorer.exe", args, NULL, SW_SHOWNORMAL) > 32;
                                     free(args);
                                 }

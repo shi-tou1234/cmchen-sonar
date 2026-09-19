@@ -2,8 +2,8 @@
 1 ICON "assets/app.ico"
 
 1 VERSIONINFO
-FILEVERSION     1,0,0,0
-PRODUCTVERSION  1,0,0,0
+FILEVERSION     1,1,0,0
+PRODUCTVERSION  1,1,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -11,9 +11,9 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "cmchen Sonar - 磁盘空间管家"
       VALUE "ProductName",     "cmchen Sonar"
-      VALUE "FileVersion",     "1.0.0.0"
-      VALUE "ProductVersion",  "1.0.0.0"
-      VALUE "OriginalFilename","cmchen-panorama.exe"
+      VALUE "FileVersion",     "1.1.0.0"
+      VALUE "ProductVersion",  "1.1.0.0"
+      VALUE "OriginalFilename","cmchen-sonar.exe"
       VALUE "LegalCopyright",  "cmchen"
     END
   END

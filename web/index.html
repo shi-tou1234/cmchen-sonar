@@ -4,13 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>cmchen Sonar · 磁盘空间管家</title>
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/brand.png">
 <link rel="stylesheet" href="/style.css">
 </head>
-<link rel="icon" type="image/png" href="/favicon.png">
 <body>
 <header class="topbar">
   <div class="brand">
-    <div class="brand-mark">◈</div>
+    <img class="brand-mark" src="/brand.png" width="52" height="52" alt="cmchen Sonar" draggable="false">
     <div>
       <h1 class="logo">cmchen Sonar</h1>
       <span class="tagline">看看磁盘被什么吃掉了，哪些能放心删</span>
@@ -65,6 +67,7 @@
     <div class="kicker"><span class="no">02</span>三盏灯</div>
     <h2 class="card-title">清理建议 · 三盏灯</h2>
     <p class="light-help">🟢 可自动清理＝缓存等可再生，放心删 · 🟡 需人工判断＝先看一眼再定 · 🔴 谨慎清理＝别手动删，走正规途径</p>
+    <p class="expand-tip"><span class="tip-chev">▸</span>下面<b>每一行都是一张能点开的卡</b>：点一下展开，里面写着「能不能删 / 删了会怎样 / 怎么删」，再往下是具体位置，每处都能单独处理。</p>
     <div id="tier-green" class="tier-block green-block"></div>
     <div id="tier-yellow" class="tier-block yellow-block"></div>
     <div id="tier-red" class="tier-block red-block"></div>
@@ -117,8 +120,10 @@
   <template id="tpl-tier-item">
     <details class="tier-item">
       <summary>
+        <span class="t-chev" aria-hidden="true"></span>
         <span class="t-label" data-field="label"></span>
         <span class="t-size" data-field="size"></span>
+        <span class="t-hint" data-field="hint"></span>
       </summary>
       <div class="t-body">
         <p data-field="what"></p>
@@ -137,6 +142,9 @@
     cmchen Sonar — 数据结构课程设计 · 单进程纯 C 计算内核 + 本机网页界面 · 删除只进回收站
   </footer>
 </main>
+
+<!-- 操作回执：删除成功/跳过/失败都从这里弹一条，成功那条带对勾绘线动画 -->
+<div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 <script src="/app.js"></script>
 </body>
 </html>

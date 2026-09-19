@@ -64,7 +64,58 @@ PYEOF
 rm -f tests/fixture_data/fixture/g/00/extra10m.bin
 
 say "T9 web accept"
-if bash tools/accept_web.sh >/dev/null 2>&1; then ok web_accept 21; else bad web_accept; fi
+if bash tools/accept_web.sh >/dev/null 2>&1; then ok web_accept 32; else bad web_accept; fi
+
+say "T10 embedded assets (AES-256 round-trip)"
+./build/cmchen-sonar.exe --assets-info > build/rt_assets.txt 2>&1
+if python - <<'PYEOF'
+import json
+man = json.load(open("tools/asset_manifest.json", encoding="utf-8"))
+got = {}
+for line in open("build/rt_assets.txt", encoding="utf-8"):
+    p = line.split()
+    if p and p[0] == "ASSET":
+        got[p[1]] = (int(p[2].split("=")[1]), int(p[3].split("=")[1]))
+assert got, "没有解出任何资源"
+assert set(got) == {"/" + k for k in man}, (sorted(got), sorted(man))
+for name, v in man.items():
+    assert got["/" + name] == (v["gz_len"], v["fnv1a32"]), (name, got["/" + name], v)
+PYEOF
+then ok assets_roundtrip; else bad assets_roundtrip; fi
+
+say "T11 exe no plaintext (反爬)"
+if python - <<'PYEOF'
+d = open("build/cmchen-sonar.exe", "rb").read()
+# 界面源码特征串 / 密钥原文 / 未加密的 gzip 流，一个都不该在 exe 里出现
+# （"<!DOCTYPE html" 不算：403 拒绝页本身是 C 里的一段静态串，不是界面源码）
+for needle in (b"data-field=", b'id="toasts"', b"expand-tip", b"t-chev",
+               b"@media (prefers-color-scheme", b"cmchen-sonar/web/assets",
+               b"prefers-reduced-motion"):
+    assert needle not in d, needle
+assert b"\x1f\x8b\x08\x00" not in d, "exe 里残留未加密的 gzip 流"
+PYEOF
+then ok exe_no_plaintext; else bad exe_no_plaintext; fi
+
+say "T11b exe version info (含中文，防 windres 代码页回退)"
+if python - <<'PYEOF'
+import re
+rc = open("assets/resources.rc", encoding="utf-8").read()
+ver = re.search(r'VALUE "FileVersion",\s*"([^"]+)"', rc).group(1)
+d = open("build/cmchen-sonar.exe", "rb").read()
+# 版本串与中文描述在 PE 里都是 UTF-16LE；漏掉 --codepage=65001 时中文会被 windres 丢掉
+for s in (ver, "cmchen-sonar.exe", "cmchen Sonar - 磁盘空间管家"):
+    assert s.encode("utf-16-le") in d, s
+PYEOF
+then ok exe_version_info; else bad exe_version_info; fi
+
+say "T12 trash diagnostics"
+./build/cmchen-sonar.exe --trash "build/definitely_missing_xyz.bin" > build/rt_trash_gone.txt 2>&1
+grep -q "code=gone" build/rt_trash_gone.txt && ok trash_gone_code || bad trash_gone_code
+./build/cmchen-sonar.exe --trash "D:/" > build/rt_trash_root.txt 2>&1
+grep -q "code=badpath" build/rt_trash_root.txt && ok trash_root_refused || bad trash_root_refused
+printf 'rt probe2' > build/ds_rt_probe2.txt
+./build/cmchen-sonar.exe --trash "build/ds_rt_probe2.txt" >/dev/null 2>&1 && ok trash_ok_code || bad trash_ok_code
+[ ! -f build/ds_rt_probe2.txt ] && ok trash_probe2_gone || bad trash_probe2_gone
 
 echo
 if [ "$FAIL" = "0" ]; then

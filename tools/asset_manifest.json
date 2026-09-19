@@ -1,0 +1,27 @@
+{
+  "app.js": {
+    "fnv1a32": 2340269894,
+    "gz_len": 12369,
+    "raw_len": 33244
+  },
+  "brand.png": {
+    "fnv1a32": 2139348166,
+    "gz_len": 28237,
+    "raw_len": 28209
+  },
+  "favicon.png": {
+    "fnv1a32": 3837648869,
+    "gz_len": 9390,
+    "raw_len": 9367
+  },
+  "index.html": {
+    "fnv1a32": 361304538,
+    "gz_len": 3089,
+    "raw_len": 7918
+  },
+  "style.css": {
+    "fnv1a32": 1119205718,
+    "gz_len": 9001,
+    "raw_len": 33218
+  }
+}

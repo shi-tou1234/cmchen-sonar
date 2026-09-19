@@ -1,6 +1,7 @@
 name: build-release
 
-# 打 v* 标签或手动触发：云端用 MinGW-w64 构建，自动把 exe 挂到对应 Release
+# 打 v* 标签或手动触发：云端用 MinGW-w64 构建，自动把 exe 挂到对应 Release。
+# 构建参数与 forge.bat 逐项对齐（含加固段）——云端产物必须和本机验证过的是同一个东西。
 on:
   push:
     tags: ['v*']
@@ -19,7 +20,7 @@ jobs:
         shell: pwsh
         run: choco install mingw -y --no-progress
 
-      - name: Regenerate embedded web assets
+      - name: Regenerate embedded web assets (gzip + AES-256)
         run: python tools/embed_assets.py
 
       - name: Build (icon resource + single exe)
@@ -28,18 +29,45 @@ jobs:
           $env:Path = "C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin;" + $env:Path
           gcc --version | Select-Object -First 1
           if (-not (Test-Path build)) { New-Item -ItemType Directory build | Out-Null }
-          windres assets\resources.rc -O coff -o build\resources.o
-          gcc -std=c99 -O2 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -D_WIN32_WINNT=0x0A00 -Ithird_party `
+          # --codepage=65001：.rc 是 UTF-8，不加这个 windres 会把版本信息里的中文丢掉
+          windres --codepage=65001 assets\resources.rc -O coff -o build\resources.o
+          if ($LASTEXITCODE -ne 0) { throw "windres failed" }
+          gcc -std=c99 -O2 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -D_WIN32_WINNT=0x0A00 `
+            -fno-ident -fno-asynchronous-unwind-tables -fno-unwind-tables -ffunction-sections -fdata-sections `
+            -Ithird_party `
             src\fsutil.c src\cli_wargs.c src\plan.c src\scan.c src\topk.c src\treemap.c src\dedup.c `
-            src\xxh_impl.c src\rules.c src\trash.c src\snap.c src\webserver.c src\webassets.c src\dsight.c `
-            build\resources.o -o build\cmchen-sonar.exe -lbcrypt -lshell32 -lole32 -lws2_32
+            src\xxh_impl.c src\rules.c src\trash.c src\snap.c src\webcrypt.c src\webserver.c `
+            src\webassets.c src\dsight.c `
+            build\resources.o -static -s `
+            -Wl,--gc-sections -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va `
+            -o build\cmchen-sonar.exe -lbcrypt -lshell32 -lole32 -lws2_32
+          if ($LASTEXITCODE -ne 0) { throw "gcc failed" }
+          # .comment 里写着 GCC 版本串，对逆向者是白送的线索；抹掉（抹失败不影响产物）
+          objcopy --remove-section=.comment --remove-section=.note.gnu.gold-version build\cmchen-sonar.exe
 
-      - name: Sanity check (--plan quick)
+      - name: Sanity checks (plan + embedded assets)
         shell: pwsh
         run: |
           $env:Path = "C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin;" + $env:Path
           & .\build\cmchen-sonar.exe --plan quick
           if ($LASTEXITCODE -ne 0) { throw "plan check failed" }
+          # 内嵌资源必须能解出来且与清单一致：加密写错了不该等到用户开网页才发现
+          & .\build\cmchen-sonar.exe --assets-info | Tee-Object -Variable assets
+          if ($LASTEXITCODE -ne 0) { throw "assets check failed" }
+          $manifest = Get-Content tools\asset_manifest.json | ConvertFrom-Json
+          foreach ($p in $manifest.PSObject.Properties) {
+            $name = "/" + $p.Name
+            $want = "ASSET $name gz=$($p.Value.gz_len) fnv1a32=$($p.Value.fnv1a32)"
+            if (-not ($assets -match [regex]::Escape($want))) { throw "asset mismatch: $want" }
+          }
+          Write-Host "assets ok"
+          # 反爬自查：exe 里不该找到任何一段明文界面代码
+          $bytes = [IO.File]::ReadAllBytes("build\cmchen-sonar.exe")
+          $text = [Text.Encoding]::ASCII.GetString($bytes)
+          foreach ($needle in @("<!DOCTYPE html", "cmchen-sonar/web/assets", "--life")) {
+            if ($text.Contains($needle)) { throw "plaintext leak in exe: $needle" }
+          }
+          Write-Host "no plaintext assets in exe"
 
       - name: Attach to release
         uses: softprops/action-gh-release@v2

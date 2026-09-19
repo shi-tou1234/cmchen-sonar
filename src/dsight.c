@@ -12,6 +12,16 @@
 #include "snap.h"
 #include "plan.h"
 #include "webserver.h"
+#include "webassets.h"
+#include "webcrypt.h"
+
+/* FNV-1a 32 位指纹：内嵌资源自检用（与 tools/asset_manifest.json 里的值一致） */
+static unsigned fnv1a32(const unsigned char *d, size_t n)
+{
+    unsigned h = 0x811C9DC5u;
+    for (size_t i = 0; i < n; i++) { h ^= d[i]; h *= 0x01000193u; }
+    return h;
+}
 
 /* 定长 K 堆收集 Top-K：want_dir=0 只文件；=1 只目录（排除根与 trunc）。
  * 选择算法=src/topk.c 自建小顶堆；输出排序用 tk_sorted（堆排+小规模稳定 tie 排序）。 */
@@ -127,10 +137,20 @@ int main(void)
             scan_free(s1); scan_free(s2);
         }
     } else if (a.argc >= 3 && strcmp(a.argv[1], "--trash") == 0) {
-        int r = ds_trash_path(a.argv[2]);
-        if (r == 0) { printf("TRASHED %s\n", a.argv[2]); rc = 0; }
-        else if (r == -1) { printf("TRASH_NOTFOUND %s\n", a.argv[2]); rc = 3; }
-        else { printf("TRASH_FAIL\n"); rc = 4; }
+        char msg[300];
+        int r = ds_trash_ex(a.argv[2], msg, sizeof msg);
+        if (r == DS_TRASH_OK) { printf("TRASHED %s\n", a.argv[2]); rc = 0; }
+        else { printf("TRASH_FAIL code=%s %s\n", ds_trash_code_name(r), msg); rc = 3; }
+    } else if (a.argc >= 2 && strcmp(a.argv[1], "--assets-info") == 0) {
+        /* 自检：把内嵌资源当场解密出来（gzip 长度 + 指纹），给 run_tests 和 tools/asset_manifest.json 对账。
+         * 加解密/掩码写错了这一步立刻变红，不必开浏览器才发现"页面白屏"。 */
+        for (const WebAsset *w = ds_web_assets; w->path; w++) {
+            size_t n = 0;
+            unsigned char *p = ds_web_asset_plain(w, &n);
+            if (!p) { printf("ASSET_FAIL %s\n", w->path); rc = 6; continue; }
+            printf("ASSET %s gz=%llu fnv1a32=%u\n", w->path, (unsigned long long)n, fnv1a32(p, n));
+        }
+        printf("ASSETS_DONE\n");
     } else if (a.argc >= 3 && strcmp(a.argv[1], "--plan") == 0) {
         const char *root = NULL;
         for (int i = 2; i + 1 < a.argc; i++)
@@ -164,7 +184,7 @@ int main(void)
             scan_free(s);
         }
     } else {
-        printf("usage: --dump-json|--dup-json <root> <out> | --plan <full|quick|custom> [--root PATH] | --serve [--port N] [--root PATH] | --tiers-json|--snap-*|--trash\n");
+        printf("usage: --dump-json|--dup-json <root> <out> | --plan <full|quick|custom> [--root PATH] | --serve [--port N] [--root PATH] | --tiers-json|--snap-*|--trash <path>|--assets-info\n");
         rc = 2;
     }
     fflush(stdout);
