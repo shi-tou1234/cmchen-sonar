@@ -12,7 +12,7 @@ PROBE="tests/fixture_data/fixture/_accept_probe"
 rm -rf "$PROBE" 2>/dev/null
 
 # 1. 起服务（端口自动挑空闲；DS_NO_OPEN 防弹浏览器）
-DS_NO_OPEN=1 ./build/cmchen-panorama.exe --serve --port 0 > build/rt_serve.log 2>&1 &
+DS_NO_OPEN=1 ./build/cmchen-sonar.exe --serve --port 0 > build/rt_serve.log 2>&1 &
 SRV=$!
 trap 'kill $SRV 2>/dev/null' EXIT
 PORT=""

@@ -13,11 +13,11 @@ if cmd //c forge.bat cli 2>&1 | grep -q BUILD_OK; then ok build_cli; else bad bu
 
 say "T1 fixture scan"
 python tools/make_fixture.py >/dev/null || bad fixture_gen
-./build/cmchen-panorama.exe --dump-json "tests/fixture_data/fixture" build/rt_dump.json >/dev/null || bad dump_run
+./build/cmchen-sonar.exe --dump-json "tests/fixture_data/fixture" build/rt_dump.json >/dev/null || bad dump_run
 if python tools/fixture_check.py build/rt_dump.json >/dev/null 2>&1; then ok fixture_check 15; else bad fixture_check; fi
 
 say "T1.5 plan modes"
-if python tests/test_plan_check.py build/cmchen-panorama.exe >/dev/null 2>&1; then ok plan_check 5; else bad plan_check; fi
+if python tests/test_plan_check.py build/cmchen-sonar.exe >/dev/null 2>&1; then ok plan_check 5; else bad plan_check; fi
 
 say "T2 treemap unit"
 gcc -std=c99 -O2 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -Isrc tests/test_treemap.c src/treemap.c -o build/test_treemap.exe 2>/dev/null || bad treemap_build
@@ -31,35 +31,35 @@ TD=$(python tools/fixture_check.py build/rt_dump.json 2>/dev/null | grep -cE '^P
 if [ "$TD" = "2" ]; then ok topk_lists; else bad topk_lists; fi
 
 say "T4 dedup"
-./build/cmchen-panorama.exe --dup-json "tests/fixture_data/fixture" build/rt_dup.json >/dev/null || bad dup_run
+./build/cmchen-sonar.exe --dup-json "tests/fixture_data/fixture" build/rt_dup.json >/dev/null || bad dup_run
 if python tests/test_dedup_check.py build/rt_dup.json >/dev/null 2>&1; then ok dedup_check 4; else bad dedup_check; fi
 
 say "T5 tiers"
-./build/cmchen-panorama.exe --tiers-json "tests/fixture_data/fixture" build/rt_tiers.json >/dev/null || bad tiers_run
+./build/cmchen-sonar.exe --tiers-json "tests/fixture_data/fixture" build/rt_tiers.json >/dev/null || bad tiers_run
 if python tests/test_tiers_check.py build/rt_tiers.json >/dev/null 2>&1; then ok tiers_check 5; else bad tiers_check; fi
 
 say "T6 trash"
 printf 'rt probe' > build/ds_rt_probe.txt
-if ./build/cmchen-panorama.exe --trash "build/ds_rt_probe.txt" >/dev/null 2>&1; then ok trash_ok; else bad trash_ok; fi
+if ./build/cmchen-sonar.exe --trash "build/ds_rt_probe.txt" >/dev/null 2>&1; then ok trash_ok; else bad trash_ok; fi
 if [ ! -f build/ds_rt_probe.txt ]; then ok trash_gone; else bad trash_gone; fi
-./build/cmchen-panorama.exe --trash "build/definitely_missing_xyz.bin" >/dev/null 2>&1
+./build/cmchen-sonar.exe --trash "build/definitely_missing_xyz.bin" >/dev/null 2>&1
 [ $? -ne 0 ] && ok trash_missing_nonzero || bad trash_missing_nonzero
 GH=$(grep -rcE "DeleteFileW|remove\(|_unlink" src/ | awk -F: '{s+=$2} END{print s+0}')
 [ "$GH" = "0" ] && ok no_permanent_delete_api || bad "no_permanent_delete_api($GH)"
 
 say "T7 snapshot diff"
-./build/cmchen-panorama.exe --snap-save "tests/fixture_data/fixture" build/rtA.dsnk >/dev/null || bad snapA
+./build/cmchen-sonar.exe --snap-save "tests/fixture_data/fixture" build/rtA.dsnk >/dev/null || bad snapA
 python - <<'PYEOF' || bad extra_write
 open('tests/fixture_data/fixture/g/00/extra10m.bin','wb').write(b'E'*(10*1024*1024))
 PYEOF
-./build/cmchen-panorama.exe --snap-save "tests/fixture_data/fixture" build/rtB.dsnk >/dev/null || bad snapB
-./build/cmchen-panorama.exe --snap-diff build/rtA.dsnk build/rtB.dsnk build/rt_diff.json >/dev/null || bad snap_diff
+./build/cmchen-sonar.exe --snap-save "tests/fixture_data/fixture" build/rtB.dsnk >/dev/null || bad snapB
+./build/cmchen-sonar.exe --snap-diff build/rtA.dsnk build/rtB.dsnk build/rt_diff.json >/dev/null || bad snap_diff
 if python tests/test_snap_check.py build/rt_diff.json >/dev/null 2>&1; then ok snap_check 4; else bad snap_check; fi
 cp build/rtA.dsnk build/rtCorrupt.dsnk
 python - <<'PYEOF'
 d=bytearray(open('build/rtCorrupt.dsnk','rb').read()); d[len(d)//2]^=1; open('build/rtCorrupt.dsnk','wb').write(d)
 PYEOF
-./build/cmchen-panorama.exe --snap-info build/rtCorrupt.dsnk >/dev/null 2>&1
+./build/cmchen-sonar.exe --snap-info build/rtCorrupt.dsnk >/dev/null 2>&1
 [ $? -eq 5 ] && ok snap_crc_reject || bad snap_crc_reject
 rm -f tests/fixture_data/fixture/g/00/extra10m.bin
 

@@ -1229,7 +1229,7 @@ int web_serve(int port, const char *autostart_root_utf8)
 {
     WSADATA wsa;
     SetConsoleOutputCP(65001); /* 控制台按 UTF-8 显示（SERVE 行的中文路径不再乱码） */
-    SetConsoleTitleW(L"cmchen Panova");
+    SetConsoleTitleW(L"cmchen Sonar");
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { printf("SERVE_FAIL wsastartup\n"); return 1; }
     InitializeCriticalSection(&g_srv.lock);
     snprintf(g_srv.phase, sizeof g_srv.phase, "idle");

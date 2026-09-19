@@ -1,4 +1,4 @@
-/* cmchen Panova — 应用图标与版本信息（windres 编译） */
+/* cmchen Sonar — 应用图标与版本信息（windres 编译） */
 1 ICON "assets/app.ico"
 
 1 VERSIONINFO
@@ -9,8 +9,8 @@ BEGIN
   BEGIN
     BLOCK "080404B0"
     BEGIN
-      VALUE "FileDescription", "cmchen Panova - 磁盘空间管家"
-      VALUE "ProductName",     "cmchen Panova"
+      VALUE "FileDescription", "cmchen Sonar - 磁盘空间管家"
+      VALUE "ProductName",     "cmchen Sonar"
       VALUE "FileVersion",     "1.0.0.0"
       VALUE "ProductVersion",  "1.0.0.0"
       VALUE "OriginalFilename","cmchen-panorama.exe"
