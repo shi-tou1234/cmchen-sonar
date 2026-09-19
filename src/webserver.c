@@ -288,6 +288,90 @@ typedef struct {
 
 static Srv g_srv;
 
+/* ---------- 删除作业（跑在后台线程上） ----------
+ * 为什么必须挪到线程里：回收站操作是"按文件"的——删一个装了几万个文件的 Temp 目录
+ * 要几十秒。HTTP 服务是单线程顺序处理的，这几十秒里页面连进度都问不到、心跳也发不进，
+ * 用户看到的就是"点了删除之后整个页面死掉了、像没反应"。现在改成：
+ *   提交 → 立刻回 202 → 页面每 0.4 秒问一次 /api/trash-status（显示"已等 N 秒"）→ 出结果。 */
+typedef struct {
+    volatile LONG busy;      /* 0=空闲 1=有作业在跑 */
+    int kind;                /* 0=整体删 1=只清没被占用的文件 */
+    char path[1200];
+    int code;
+    char msg[300];
+    uint64_t moved, bytes, skipped;
+    volatile LONG started_ms;
+} TrashJob;
+static TrashJob g_tj;
+
+static DWORD WINAPI trash_thread(LPVOID arg)
+{
+    (void)arg;
+    char msg[300];
+    memset(msg, 0, sizeof msg);
+    int kind = g_tj.kind;
+    char *path = _strdup(g_tj.path);
+    uint64_t mv = 0, by = 0, sk = 0;
+    int r = DS_TRASH_FAIL;
+    if (path) {
+        if (kind == 0) r = ds_trash_ex(path, msg, sizeof msg);
+        else r = ds_trash_idle(path, &mv, &by, &sk, msg, sizeof msg);
+        free(path);
+    } else {
+        snprintf(msg, sizeof msg, "内存不够，作业没跑起来。");
+    }
+    EnterCriticalSection(&g_srv.lock);
+    g_tj.code = r;
+    snprintf(g_tj.msg, sizeof g_tj.msg, "%s", msg);
+    g_tj.moved = mv; g_tj.bytes = by; g_tj.skipped = sk;
+    LeaveCriticalSection(&g_srv.lock);
+    InterlockedExchange(&g_tj.busy, 0);   /* 最后再放行，保证读到的结果已经写完 */
+    return 0;
+}
+
+/* 提交一个删除作业；有作业在跑就返回 0（调用方回 409） */
+static int trash_submit(int kind, const char *path)
+{
+    if (InterlockedCompareExchange(&g_tj.busy, 1, 0) != 0) return 0;
+    EnterCriticalSection(&g_srv.lock);
+    g_tj.kind = kind;
+    snprintf(g_tj.path, sizeof g_tj.path, "%s", path ? path : "");
+    g_tj.code = -1;
+    g_tj.msg[0] = 0;
+    g_tj.moved = g_tj.bytes = g_tj.skipped = 0;
+    LeaveCriticalSection(&g_srv.lock);
+    InterlockedExchange(&g_tj.started_ms, (LONG)GetTickCount64());
+    HANDLE h = CreateThread(NULL, 0, trash_thread, NULL, 0, NULL);
+    if (!h) { InterlockedExchange(&g_tj.busy, 0); return 0; }
+    CloseHandle(h);
+    return 1;
+}
+
+static void emit_trash_status(SB *out)
+{
+    char num[256];
+    LONG busy = InterlockedCompareExchange(&g_tj.busy, 0, 0);
+    EnterCriticalSection(&g_srv.lock);
+    int code = g_tj.code;
+    char msg[300];
+    snprintf(msg, sizeof msg, "%s", g_tj.msg);
+    uint64_t mv = g_tj.moved, by = g_tj.bytes, sk = g_tj.skipped;
+    LeaveCriticalSection(&g_srv.lock);
+    LONG started = InterlockedCompareExchange(&g_tj.started_ms, 0, 0);
+    unsigned long elapsed = busy ? (unsigned long)(GetTickCount64() - (uint64_t)started) : 0;
+    sb_add(out, "{\"busy\":");
+    sb_add(out, busy ? "1" : "0");
+    snprintf(num, sizeof num, ",\"elapsed_ms\":%lu,\"moved\":%llu,\"bytes\":%llu,\"skipped\":%llu",
+             elapsed, (unsigned long long)mv, (unsigned long long)by, (unsigned long long)sk);
+    sb_add(out, num);
+    sb_add(out, ",\"code\":");
+    if (busy || code < 0) sb_add(out, "\"running\"");
+    else sb_json_str(out, ds_trash_code_name(code));
+    sb_add(out, ",\"error\":");
+    sb_json_str(out, msg);
+    sb_add(out, "}");
+}
+
 /* ---------- 访问令牌（防浏览器里恶意网页驱动删除接口，即 CSRF） ----------
  * 启动生成随机 token：页面经 /?t=<token> 进入时种下 HttpOnly Cookie；
  * 根路径与 /api 下全部端点，三通道任一即可：Cookie、X-Ds-Token 头、query t=。
@@ -1649,26 +1733,42 @@ int web_serve(int port, const char *autostart_root_utf8)
                     } else if (!under_scanned_root(pathj, 0)) {
                         sb_add(&out, "{\"code\":\"outside\",\"error\":\"这个路径不在本次扫描范围内，出于安全考虑不处理\"}");
                         send_json_sb(cs, 400, &out);
+                    } else if (!trash_submit(0, pathj)) {
+                        sb_add(&out, "{\"code\":\"busy_job\",\"error\":\"上一条删除还在进行中，等它跑完再试\"}");
+                        send_json_sb(cs, 409, &out);
                     } else {
-                        char msg[300];
-                        int r = ds_trash_ex(pathj, msg, sizeof msg);
-                        int http = r == DS_TRASH_OK ? 200
-                                 : r == DS_TRASH_GONE ? 410
-                                 : r == DS_TRASH_BUSY || r == DS_TRASH_NORECYCLE || r == DS_TRASH_PARTIAL ? 409
-                                 : r == DS_TRASH_TOOLONG || r == DS_TRASH_BADPATH ? 400 : 500;
-                        sb_add(&out, "{\"code\":");
-                        sb_json_str(&out, ds_trash_code_name(r));
-                        if (r == DS_TRASH_OK) {
-                            sb_add(&out, ",\"ok\":1,\"trashed\":");
-                            sb_json_str(&out, pathj);
-                        } else {
-                            sb_add(&out, ",\"ok\":0,\"error\":");
-                            sb_json_str(&out, msg[0] ? msg : "没能完成删除");
-                        }
-                        sb_add(&out, "}");
-                        send_json_sb(cs, http, &out);
+                        /* 立刻回 202：真正的删除在后台线程里跑，页面靠 /api/trash-status 拿结果。
+                         * 这样即使删一个大目录要几十秒，页面本身依然是活的。 */
+                        sb_add(&out, "{\"started\":1}");
+                        send_json_sb(cs, 202, &out);
                     }
                     free(pathj);
+                } else if (!strcmp(path, "/api/trash-idle") && is_post) {
+                    /* 整体删不掉（被占用）时的第二选择：把里面"没被占用的文件"逐个挪走。
+                     * 系统 Temp 这种目录整体永远删不掉，但里面绝大多数文件早就没人用了。 */
+                    char *pathj = json_get_string(body, "path");
+                    SB out; out.buf = NULL; out.len = out.cap = 0;
+                    if (!pathj || !pathj[0]) {
+                        sb_add(&out, "{\"code\":\"badpath\",\"error\":\"没指定路径\"}");
+                        send_json_sb(cs, 400, &out);
+                    } else if (strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0) {
+                        sb_add(&out, "{\"code\":\"noready\",\"error\":\"先扫一次再清理\"}");
+                        send_json_sb(cs, 409, &out);
+                    } else if (!under_scanned_root(pathj, 0)) {
+                        sb_add(&out, "{\"code\":\"outside\",\"error\":\"这个路径不在本次扫描范围内\"}");
+                        send_json_sb(cs, 400, &out);
+                    } else if (!trash_submit(1, pathj)) {
+                        sb_add(&out, "{\"code\":\"busy_job\",\"error\":\"上一条删除还在进行中，等它跑完再试\"}");
+                        send_json_sb(cs, 409, &out);
+                    } else {
+                        sb_add(&out, "{\"started\":1}");
+                        send_json_sb(cs, 202, &out);
+                    }
+                    free(pathj);
+                } else if (!strcmp(path, "/api/trash-status") && is_get) {
+                    SB out; out.buf = NULL; out.len = out.cap = 0;
+                    emit_trash_status(&out);
+                    send_json_sb(cs, 200, &out);
                 } else if (!strcmp(path, "/api/open") && is_get) {
                     char *pdec = query_param(query, "path");
                     SB out; out.buf = NULL; out.len = out.cap = 0;

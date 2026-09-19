@@ -3,6 +3,7 @@
 #define TRASH_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 /* 删不掉的原因分类——网页据此给不同的话术与后续动作（gone 不算失败，是"这条已经不用删了"） */
 typedef enum {
@@ -21,6 +22,14 @@ int ds_trash_ex(const char *path_utf8, char *msg, size_t msgsz);
 
 /* 只要成败的简写（0=成功，非 0 见上面枚举） */
 int ds_trash_path(const char *path_utf8);
+
+/* "只清掉里面没被占用的文件"。
+ * 为什么需要它：系统 Temp 这类目录整体删不掉——它总有几个文件被浏览器/编辑器占着，
+ * 于是 shell 直接放弃、一个都不删。可里面绝大多数文件其实早就没人用了。
+ * 做法：递归挑出最大的若干文件，逐个试；删不掉的（被占用）跳过，不影响其它的。
+ * 全部动作仍然只进回收站。返回 0 表示跑完（不等于全删成功，看统计）。 */
+int ds_trash_idle(const char *dir_utf8, uint64_t *moved, uint64_t *bytes,
+                  uint64_t *skipped, char *msg, size_t msgsz);
 
 /* 枚举 → 机器可读代号（写进 JSON 给前端分流用） */
 const char *ds_trash_code_name(int code);

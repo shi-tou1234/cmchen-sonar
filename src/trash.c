@@ -18,14 +18,11 @@
 #include <string.h>
 #include <stdio.h>
 
-static int com_ready = 0;
-
+/* COM 是"按线程"初始化的：删除现在跑在后台工作线程上，用一个全局标志会让第二个线程
+ * 误以为已经初始化过。每次都调一遍最省心（同线程重复调用只会返回 S_FALSE）。 */
 static void com_init(void)
 {
-    if (!com_ready) {
-        CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        com_ready = 1;
-    }
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 }
 
 static void set_msg(char *msg, size_t n, const char *text)
@@ -81,10 +78,12 @@ static DWORD attrs_ext(const wchar_t *full)
 }
 
 /* 递归清只读属性（只读文件是 shell 删不掉的头号原因）。
- * 带条数预算：撞上限就收手，不跟一棵巨型目录死磕。 */
-static void clear_readonly_walk(const wchar_t *full, int depth, long *budget)
+ * 预算卡两道：条数 + 墙钟。这段是"抢救"不是"扫描"，绝不能为了它让用户等在那儿——
+ * HTTP 是单线程的，这里多花几秒，页面上的进度、心跳、其它按钮就全部堵住，
+ * 表现就是"点了删除之后整个页面像死了一样"。 */
+static void clear_readonly_walk(const wchar_t *full, int depth, long *budget, uint64_t deadline)
 {
-    if (depth > 64 || *budget <= 0) return;
+    if (depth > 64 || *budget <= 0 || GetTickCount64() > deadline) return;
     DWORD a = attrs_ext(full);
     if (a == INVALID_FILE_ATTRIBUTES) return;
     if (a & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(full, a & ~(DWORD)FILE_ATTRIBUTE_READONLY);
@@ -111,7 +110,7 @@ static void clear_readonly_walk(const wchar_t *full, int depth, long *budget)
         wcscpy(child, full);
         wcscat(child, L"\\");
         wcscat(child, fd.cFileName);
-        clear_readonly_walk(child, depth + 1, budget);
+        clear_readonly_walk(child, depth + 1, budget, deadline);
         free(child);
     } while (FindNextFileW(h, &fd));
     FindClose(h);
@@ -242,8 +241,10 @@ int ds_trash_ex(const char *path_utf8, char *msg, size_t msgsz)
         return DS_TRASH_OK;
     }
 
-    long budget = 200000;            /* 只读是删不掉的头号原因：递归清掉再来一次 */
-    clear_readonly_walk(full, 0, &budget);
+    /* 只读是删不掉的头号原因，清掉再来一次；但预算给得很紧（4000 项 / 1.2 秒），
+     * 超过就带着现状往下走——宁可这次少救一点，也不能让页面卡成"点了没反应"。 */
+    long budget = 4000;
+    clear_readonly_walk(full, 0, &budget, GetTickCount64() + 1200);
     Sleep(250);                      /* 瞬时占用（刚关掉的句柄、杀软扫描）等一拍往往就放开 */
     DWORD rc2 = 0, le2 = 0;
     int reported_ok = shell_recycle(full, &rc2, &le2);
@@ -275,6 +276,142 @@ int ds_trash_ex(const char *path_utf8, char *msg, size_t msgsz)
 int ds_trash_path(const char *path_utf8)
 {
     return ds_trash_ex(path_utf8, NULL, 0);
+}
+
+/* ---------- 只清"没被占用"的文件 ----------
+ * 场景：C:\Users\x\AppData\Local\Temp 这种目录，整体删永远失败（总有几个文件被占着）。
+ * 做法：递归扫一遍，挑出最大的 IDLE_MAX_FILES 个文件，从大到小逐个试着移进回收站；
+ *       谁的删除失败（被占用）就跳过谁，不影响其余文件。全程仍然只进回收站。 */
+#define IDLE_MAX_FILES 400      /* 单次最多处理多少个文件 */
+#define IDLE_MAX_SCAN 40000     /* 扫描上限，防超大目录把时间耗光 */
+#define IDLE_BUDGET_MS 9000     /* 墙钟预算：到点就收手，把结果如实报回去 */
+
+typedef struct { char *path; uint64_t size; } IdleEnt;
+typedef struct { IdleEnt *v; int n, cap; long scanned; } IdleList;
+
+static void idle_push(IdleList *l, const wchar_t *full, uint64_t size)
+{
+    if (l->n >= IDLE_MAX_FILES && size <= l->v[l->n - 1].size) return; /* 满了且比最小的小 → 丢 */
+    char *u = fs_utf16_to_utf8(full);
+    if (!u) return;
+    if (l->n == l->cap) {
+        int nc = l->cap ? l->cap * 2 : 64;
+        IdleEnt *nv = (IdleEnt *)realloc(l->v, (size_t)nc * sizeof(IdleEnt));
+        if (!nv) { free(u); return; }
+        l->v = nv; l->cap = nc;
+    }
+    l->v[l->n].path = u;
+    l->v[l->n].size = size;
+    l->n++;
+}
+
+static int idle_cmp(const void *a, const void *b)
+{
+    const IdleEnt *x = (const IdleEnt *)a, *y = (const IdleEnt *)b;
+    if (x->size != y->size) return x->size > y->size ? -1 : 1;
+    return strcmp(x->path, y->path);
+}
+
+/* 递归收集文件（不收集目录；目录先留着，免得把还在用的东西一起端了） */
+static void idle_walk(const wchar_t *dir, IdleList *l, int depth, uint64_t deadline)
+{
+    if (depth > 32 || l->scanned >= IDLE_MAX_SCAN || GetTickCount64() > deadline) return;
+    size_t pl = wcslen(dir) + 3;
+    wchar_t *pat = (wchar_t *)malloc(pl * sizeof(wchar_t));
+    if (!pat) return;
+    wcscpy(pat, dir);
+    wcscat(pat, L"\\*");
+    wchar_t *pe = extended(pat);
+    free(pat);
+    if (!pe) return;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pe, &fd);
+    free(pe);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue; /* 联接不追，防绕圈 */
+        size_t need = wcslen(dir) + wcslen(fd.cFileName) + 2;
+        wchar_t *child = (wchar_t *)malloc(need * sizeof(wchar_t));
+        if (!child) break;
+        wcscpy(child, dir);
+        wcscat(child, L"\\");
+        wcscat(child, fd.cFileName);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            idle_walk(child, l, depth + 1, deadline);
+        } else {
+            l->scanned++;
+            idle_push(l, child, ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow);
+        }
+        free(child);
+        if (GetTickCount64() > deadline) break;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+int ds_trash_idle(const char *dir_utf8, uint64_t *moved, uint64_t *bytes,
+                  uint64_t *skipped, char *msg, size_t msgsz)
+{
+    com_init();
+    if (moved) *moved = 0;
+    if (bytes) *bytes = 0;
+    if (skipped) *skipped = 0;
+    set_msg(msg, msgsz, "");
+    IdleList l;
+    memset(&l, 0, sizeof l);
+    wchar_t *full = normalize(dir_utf8);
+    if (!full) { set_msg(msg, msgsz, "路径不合法。"); return DS_TRASH_BADPATH; }
+    if (attrs_ext(full) == INVALID_FILE_ATTRIBUTES) {
+        free(full);
+        set_msg(msg, msgsz, "它已经不在了。");
+        return DS_TRASH_GONE;
+    }
+    char why[300]; why[0] = 0;
+    if (!volume_recyclable(full, why, sizeof why)) {
+        free(full);
+        set_msg(msg, msgsz, why);
+        return DS_TRASH_NORECYCLE;
+    }
+    uint64_t deadline = GetTickCount64() + IDLE_BUDGET_MS;
+    idle_walk(full, &l, 0, deadline);
+    free(full);
+
+    if (l.n > 1) qsort(l.v, (size_t)l.n, sizeof(IdleEnt), idle_cmp);
+    int take = l.n < IDLE_MAX_FILES ? l.n : IDLE_MAX_FILES;
+    uint64_t mv = 0, by = 0, sk = 0;
+    for (int i = 0; i < take; i++) {
+        if (GetTickCount64() > deadline) { sk += (uint64_t)(take - i); break; }
+        wchar_t *w = fs_utf8_to_utf16(l.v[i].path, -1);
+        if (!w) { sk++; continue; }
+        wchar_t *e = extended(w);
+        if (e) {
+            DWORD a = GetFileAttributesW(e);
+            if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_READONLY))
+                SetFileAttributesW(e, a & ~(DWORD)FILE_ATTRIBUTE_READONLY);
+            free(e);
+        }
+        DWORD rc = 0, le = 0;
+        int ok = shell_recycle(w, &rc, &le);
+        if (ok) {
+            DWORD a2 = 0;
+            wchar_t *e2 = extended(w);
+            if (e2) { a2 = GetFileAttributesW(e2); free(e2); }
+            ok = (a2 == INVALID_FILE_ATTRIBUTES);
+        }
+        free(w);
+        if (ok) { mv++; by += l.v[i].size; }
+        else sk++;
+    }
+    for (int i = 0; i < l.n; i++) free(l.v[i].path);
+    free(l.v);
+    if (moved) *moved = mv;
+    if (bytes) *bytes = by;
+    if (skipped) *skipped = sk;
+    if (mv == 0) {
+        set_msg(msg, msgsz, "里面每个文件都正被程序占用着，一个都没能挪走。等那些程序关掉后再试。");
+        return DS_TRASH_BUSY;
+    }
+    return DS_TRASH_OK;
 }
 
 const char *ds_trash_code_name(int code)

@@ -11,6 +11,11 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL $1"; }
 
 PROBE="tests/fixture_data/fixture/_accept_probe"
 rm -rf "$PROBE" 2>/dev/null
+# 第二个探针：验证"只清没被占用的文件"（整目录删不掉时的第二选择），扫描前就要存在
+PROBE2="tests/fixture_data/fixture/_idle_probe"
+rm -rf "$PROBE2"; mkdir -p "$PROBE2/sub"
+printf 'idle-a' > "$PROBE2/a.bin"
+printf 'idle-bb' > "$PROBE2/sub/b.bin"
 
 # 1. 起服务（端口自动挑空闲；DS_NO_OPEN 防弹浏览器）
 DS_NO_OPEN=1 ./build/cmchen-sonar.exe --serve --port 0 > build/rt_serve.log 2>&1 &
@@ -27,6 +32,19 @@ B="http://127.0.0.1:$PORT"
 TOKEN=$(grep -o "t=[0-9a-f]*" build/rt_serve.log | head -1 | cut -d= -f2)
 if [ -n "$TOKEN" ]; then ok token_issued; else bad token_issued; echo "WEB ACCEPT FAILED"; exit 1; fi
 AUTH="X-Ds-Token: $TOKEN"
+
+# 删除现在是后台作业：提交立刻回 202，结果走 /api/trash-status。
+# 这条小函数等作业跑完并把最终 code 打到 stdout。
+wait_job() {
+  J=""
+  for i in $(seq 1 160); do
+    J=$(curl -s -H "$AUTH" "$B/api/trash-status" 2>/dev/null)
+    B2=$(echo "$J" | python -c "import json,sys;print(json.load(sys.stdin)['busy'])" 2>/dev/null)
+    [ "$B2" = "0" ] && break
+    sleep 0.25
+  done
+  echo "$J" | python -c "import json,sys;print(json.load(sys.stdin).get('code',''))" 2>/dev/null
+}
 
 # 2. 静态页：三灯关键词 / 四段人话渲染标记 / 三模式入口 / 明暗模式 / JS
 IDX=$(curl -sf --compressed "$B/?t=$TOKEN")
@@ -99,11 +117,27 @@ PYEOF
 mkdir -p "$PROBE"
 printf 'accept probe' > "$PROBE/probe.bin"
 CODE=$(curl -s -H "$AUTH" -o build/rt_trash.json -w "%{http_code}" -X POST "$B/api/trash" -d "{\"path\":\"$PROBE/probe.bin\"}")
-[ "$CODE" = "200" ] && ok trash_api_200 || bad "trash_api_200($CODE)"
+[ "$CODE" = "202" ] && ok trash_api_202 || bad "trash_api_202($CODE)"
+JC=$(wait_job)
+[ "$JC" = "ok" ] && ok trash_job_ok || bad "trash_job_ok($JC)"
 [ ! -f "$PROBE/probe.bin" ] && ok trash_gone || bad trash_gone
 CODE2=$(curl -s -H "$AUTH" -o /dev/null -w "%{http_code}" -X POST "$B/api/trash" -d '{"path":"README.md"}')
 [ "$CODE2" = "400" ] && ok trash_outside_rejected || bad "trash_outside_rejected($CODE2)"
 rm -rf "$PROBE" 2>/dev/null
+
+# 7b. /api/trash-idle：把目录里"没被占用的文件"逐个挪走（子目录里的也要覆盖到）
+IDLECODE=$(curl -s -H "$AUTH" -o /dev/null -w "%{http_code}" -X POST "$B/api/trash-idle" -d "{\"path\":\"$PROBE2\"}")
+[ "$IDLECODE" = "202" ] && ok idle_api_202 || bad "idle_api_202($IDLECODE)"
+IC=$(wait_job)
+[ "$IC" = "ok" ] && ok idle_job_ok || bad "idle_job_ok($IC)"
+curl -s -H "$AUTH" "$B/api/trash-status" -o build/rt_idle.json
+python - <<'PY2' && ok idle_moved_all || bad idle_moved_all
+import json
+d = json.load(open("build/rt_idle.json", encoding="utf-8"))
+assert d["moved"] >= 2 and d["bytes"] > 0, d
+PY2
+[ ! -f "$PROBE2/a.bin" ] && [ ! -f "$PROBE2/sub/b.bin" ] && ok idle_files_gone || bad idle_files_gone
+rm -rf "$PROBE2" 2>/dev/null
 
 # 8. /api/list 下钻：根与子目录
 curl -sf -H "$AUTH" "$B/api/list?path=tests/fixture_data/fixture" -o build/rt_list_root.json
@@ -183,16 +217,14 @@ assert 'data-field="hint"' in h and 'class="t-chev"' in h and 'expand-tip' in h,
 PY2
 
 # 11g. 删除分级：已经不存在的路径回 410/gone（不是 500 报错，前端据此说"这条不用再删了"）
-GP=$(curl -s -o build/rt_trash_gone.json -w "%{http_code}" -H "$AUTH" -X POST "$B/api/trash" \
+GP=$(curl -s -o /dev/null -w "%{http_code}" -H "$AUTH" -X POST "$B/api/trash" \
      -d '{"path":"tests/fixture_data/fixture/__no_such_file_xyz.bin"}')
-[ "$GP" = "410" ] && ok trash_gone_410 || bad "trash_gone_410($GP)"
-python - <<'PY2' && ok trash_gone_code || bad trash_gone_code
-import json
-d = json.load(open("build/rt_trash_gone.json", encoding="utf-8"))
-assert d["code"] == "gone", d
-PY2
+[ "$GP" = "202" ] && ok trash_gone_202 || bad "trash_gone_202($GP)"
+GC=$(wait_job)
+[ "$GC" = "gone" ] && ok trash_gone_code || bad "trash_gone_code($GC)"
 
 # 11h. 盘根拒绝：删"整个 D:" 这种事必须被挡下（清理工具不该有这种权限）
+# 盘根在"是否落在扫描范围内"这一关就被挡下（400），根本轮不到提交作业——这正是想要的效果
 DR=$(curl -s -o /dev/null -w "%{http_code}" -H "$AUTH" -X POST "$B/api/trash" -d '{"path":"D:/"}')
 [ "$DR" = "400" ] && ok trash_drive_root_refused || bad "trash_drive_root_refused($DR)"
 

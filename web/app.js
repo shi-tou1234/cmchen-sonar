@@ -52,6 +52,26 @@ function countup(el, target, fmt) {
   requestAnimationFrame(tick);
 }
 
+/* 界面版本：页脚会印出来。用户报问题时让 TA 念一下这行，
+ * 就能立刻判断"是不是旧页面 / 旧 exe"——省掉一轮猜谜。 */
+const UI_VERSION = "1.1.1";
+
+/* 醒目横幅：页面和程序对不上（令牌失效 / 旧页面）时必须一眼看见下一步怎么办 */
+function showTopAlert(text) {
+  let el = document.getElementById("top-alert");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "top-alert";
+    el.className = "top-alert";
+    const main = document.querySelector("main.page");
+    if (!main || !main.parentNode) return;
+    main.parentNode.insertBefore(el, main);
+  }
+  el.textContent = text;
+}
+const STALE_HINT = "页面和程序对不上了（多半是程序重启过，或者这个标签页是旧版本）。"
+  + "请关掉这个标签页，回到黑色小窗，或直接重新双击 cmchen Sonar —— 它会开一个新页面。";
+
 /* 调试出口：任何运行时错误写进标签页标题，一眼可见 */
 window.onerror = (m) => { document.title = "ERR:" + m; };
 window.addEventListener("unhandledrejection", (e) => {
@@ -106,6 +126,12 @@ $("theme-btn").onclick = (ev) => {
   const t = localStorage.getItem("ds-theme");
   if (t === "dark") document.body.classList.add("dark-mode");
   if (t === "light") document.body.classList.add("light-mode");
+})();
+
+/* 页脚印上界面版本：出问题时看一眼就知道是不是旧页面 */
+(() => {
+  const el = document.getElementById("build-id");
+  if (el) el.textContent = "界面 v" + UI_VERSION + "（内嵌在程序里，无外部依赖）";
 })();
 
 let lastScan = null;   /* {mode, root} 供重扫 */
@@ -414,20 +440,99 @@ function toast(kind, title, sub, life) {
  * 一旦被勾上，之后**所有** confirm 都静默返回 false —— 用户看到的就是"点删除没有任何反应"。
  * 这是真踩过的坑，所以行级删除一律改成"按钮自己变一下、再点一次才算数"。 */
 const ARM_LABEL = "再点一次确认";
+
+/* 行内就地回执：结果直接写在这一行里。
+ * 右下角的 toast 容易被忽略（用户的原话是"点了没反应"），所以关键结论必须在行内可见。 */
+function rowNote(row, kind, text) {
+  if (!row) return null;
+  if (row.tagName === "TR") {          /* 表格行里不能塞 div，另起一行放提示 */
+    let n = row.nextElementSibling;
+    if (!n || !n.classList.contains("row-note-row")) {
+      n = document.createElement("tr");
+      n.className = "row-note-row";
+      n.innerHTML = '<td colspan="3"></td>';
+      row.parentNode.insertBefore(n, row.nextSibling);
+    }
+    n.firstElementChild.className = "row-note " + kind;
+    n.firstElementChild.textContent = text;
+    return n;
+  }
+  let n = row.querySelector(".row-note");
+  if (!n) {
+    n = document.createElement("div");
+    n.className = "row-note";
+    row.appendChild(n);
+  }
+  n.className = "row-note " + kind;
+  n.textContent = text;
+  return n;
+}
+function clearRowNote(row, kind) {
+  if (!row) return;
+  if (row.tagName === "TR") {
+    const n = row.nextElementSibling;
+    if (n && n.classList.contains("row-note-row") && (!kind || n.firstElementChild.classList.contains(kind)))
+      n.remove();
+    return;
+  }
+  const n = row.querySelector(".row-note");
+  if (n && (!kind || n.classList.contains(kind))) n.remove();
+}
+
 function disarm(btn) {
   if (!btn || !btn.dataset.armed) return;
   delete btn.dataset.armed;
   btn.textContent = btn.dataset.orig || "移到回收站";
   btn.classList.remove("armed");
   clearTimeout(btn._disarmTimer);
+  const row = btn.closest(".sub-row, tr");
+  clearRowNote(row, "arm");
 }
 function arm(btn) {
   btn.dataset.armed = "1";
   btn.dataset.orig = btn.dataset.orig || btn.textContent;
   btn.textContent = ARM_LABEL;
   btn.classList.add("armed");
+  const row = btn.closest(".sub-row, tr");
+  /* 大目录先说清楚：回收站是按文件搬的，几万个文件要搬很久。
+   * 这时候"只清没被占用的文件"往往又快又够用，直接把这条路摆出来。 */
+  const files = parseInt((row && row.dataset.files) || "0", 10);
+  if (files > BIG_DIR_FILES) {
+    rowNote(row, "arm", `再点一次就删除（4 秒内有效）。注意：这里约 ${files.toLocaleString()} 个文件，`
+      + `整目录搬进回收站会慢（可能几分钟）。只想腾空间的话，「只清里面没被占用的文件」快得多。`);
+    offerIdle(row, files);
+  } else {
+    rowNote(row, "arm", "再点一次这个按钮就删除（4 秒内有效，防误点）");
+  }
   clearTimeout(btn._disarmTimer);
-  btn._disarmTimer = setTimeout(() => disarm(btn), 4500); /* 走神了就自动退回，不会一直挂着 */
+  btn._disarmTimer = setTimeout(() => disarm(btn), 6000); /* 字多了，给长一点的阅读时间 */
+}
+
+const BIG_DIR_FILES = 2000;   /* 超过这个数就算"大目录"，先提醒 */
+
+/* 在行内摆一个"只清没被占用的文件"入口（大目录提示 / 删除失败时都用它） */
+function offerIdle(row, files) {
+  if (!row || row.tagName === "TR" || row.querySelector(".row-tools")) return;
+  const path = row.dataset.path;
+  if (!path) return;
+  const tools = document.createElement("div");
+  tools.className = "row-tools";
+  const idleBtn = document.createElement("button");
+  idleBtn.className = "primary-btn mini";
+  idleBtn.textContent = "只清里面没被占用的文件";
+  idleBtn.title = "把目录里没人用的文件挪进回收站，正在用的自动跳过；比整目录删除快很多。";
+  twoStep(idleBtn, async () => {
+    const r = await doTrashIdle(path, (sec) => rowNote(row, "arm", `正在清理…已等 ${sec} 秒`));
+    if (r.ok) {
+      rowNote(row, "ok", `已清掉 ${r.moved} 个文件 · 约 ${human(r.bytes)}` +
+        (r.skipped ? `；${r.skipped} 个正被占用已跳过。` : "。") + "点「↻ 重新扫描」刷新数字。");
+      tools.remove();
+    } else {
+      rowNote(row, "bad", r.error || "里面的文件全都正被程序占用。");
+    }
+  });
+  tools.appendChild(idleBtn);
+  row.appendChild(tools);
 }
 /* 两段式点击包装：第一次点=拉栓，第二次点=执行 */
 function twoStep(btn, run) {
@@ -441,9 +546,26 @@ function twoStep(btn, run) {
   };
 }
 
-/* 删除唯一入口：请求 → 按服务端给的 code 分流回执。
- * 关键：**路径已经不在了不算错误**——那是"这条不用再删了"，弹红框骂人纯属添堵。 */
-async function doTrash(path) {
+/* 删除唯一入口：提交作业 → 轮询结果 → 按 code 分流回执。
+ * 为什么不是"一次请求拿到结果"：删大目录（AppData\Local\Temp 那种）要几十秒，
+ * 而 HTTP 是单线程的——一次请求等到底，整页在这几十秒里都是死的，用户就说"点了没反应"。
+ * 现在服务端立刻回 202，页面每 0.4 秒问一次进度，期间还能照常显示"已等 N 秒"。 */
+async function waitTrashJob(onTick) {
+  const t0 = Date.now();
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 400));
+    let d = null;
+    try {
+      const [, txt] = await api("/api/trash-status");
+      d = JSON.parse(txt);
+    } catch (e) { d = null; }
+    if (!d) { if (Date.now() - t0 > 4000) return { code: "offline", error: "程序没响应了。" }; continue; }
+    if (!d.busy) return d;
+    if (onTick) onTick(Math.round((Date.now() - t0) / 1000));
+  }
+}
+
+async function doTrash(path, onTick) {
   const name = String(path).split("/").pop() || path;
   let r, t;
   try {
@@ -457,12 +579,19 @@ async function doTrash(path) {
   }
   let d = {};
   try { d = JSON.parse(t); } catch (e) { d = {}; }
+  if (r.status === 202) d = await waitTrashJob(onTick);      /* 真正干活的是后台线程 */
   const code = d.code || (r.ok ? "ok" : "fail");
+  if (d.code === "running") return { ok: false, code: "running" };
   if (r.ok) {
     toast("ok", `已移入回收站 · <b>${esc(name)}</b>`,
       "需要还原就去系统回收站；点「↻ 重新扫描」刷新上面的数字。", 4200);
   } else if (code === "gone") {
-    toast("warn", "这条已经不用删了", "它已经不在了——可能刚才删过，或已被移走。点「↻ 重新扫描」刷新数字。");
+    toast("warn", "这条已经不用再删了", "它已经不在了——刚才删过，或已被移走。", 3600);
+  } else if (code === "noready" || code === "outside") {
+    /* 这两类说明页面和程序的状态对不上，不能只弹个小条就算了 */
+    showTopAlert(STALE_HINT);
+    toast("warn", code === "outside" ? "这个路径不在本次扫描范围内" : "先扫一次再删",
+          d.error || "", 5200);
   } else if (code !== "cancel") {
     const bad = code === "busy" || code === "norecycle";
     const title = code === "partial" ? "只删掉了一部分"
@@ -474,7 +603,78 @@ async function doTrash(path) {
       : "没能移到回收站";
     toast(bad ? "bad" : "warn", title, `${d.error || "未知原因"}（${name}）`, 5600);
   }
-  return { ok: !!r.ok, code, status: r.status };
+  return { ok: !!r.ok, code, status: r.status, msg: d.error || "" };
+}
+
+/* 整体删不掉时的第二选择：只把目录里"没被占用的文件"逐个挪走。
+ * 系统 Temp 这类目录整体永远删不掉（总有几个文件被程序占着），但里面大部分文件早就没人用了。 */
+async function doTrashIdle(path, onTick) {
+  let r, t;
+  try {
+    [r, t] = await api("/api/trash-idle", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path }),
+    });
+  } catch (err) {
+    toast("bad", "请求没能发出去", "黑窗可能被关掉了——重新打开 cmchen Sonar 即可恢复。");
+    return { ok: false };
+  }
+  let d = {};
+  try { d = JSON.parse(t); } catch (e) { d = {}; }
+  if (r.status === 202) d = await waitTrashJob(onTick);
+  if (d.code === "ok") {
+    toast("ok", `清掉 ${d.moved} 个文件 · 约 ${human(d.bytes)}`,
+      d.skipped ? `另有 ${d.skipped} 个正被程序占用、已跳过；关掉那些程序后再清一次能再腾一些。`
+                : "该目录里能挪走的都挪走了。", 6000);
+  } else {
+    toast("bad", d.error || "一个都没能挪走", "里面的文件全都正被程序占用着。", 6000);
+  }
+  return Object.assign({ ok: d.code === "ok" }, d);
+}
+
+/* 删除失败后，把"下一步能做什么"直接摆在这一行里——用户不该自己去想办法 */
+function addRecovery(row, box, path, res) {
+  const box2 = box || row.querySelector(".t-actions") || row;
+  rowNote(row, res.code === "norecycle" || res.code === "toolong" ? "warn" : "bad",
+          res.msg || "没能删除。");
+  if (row.querySelector(".row-tools")) return;
+  const tools = document.createElement("div");
+  tools.className = "row-tools";
+  const openBtn = document.createElement("button");
+  openBtn.className = "ghost-btn mini";
+  openBtn.textContent = "打开位置看一眼";
+  openBtn.onclick = (e) => { e.stopPropagation(); api("/api/open?path=" + encodeURIComponent(path)); };
+  tools.appendChild(openBtn);
+  row.appendChild(tools);
+  if (res.code === "busy" || res.code === "partial") offerIdle(row);
+}
+
+/* 删除的完整流程：拉栓 → 执行 → 结果写进这一行（行内可见）+ 右下角回执 */
+async function deleteRow(row, btn, path, actBox) {
+  /* 先立刻给一句"正在删除"，并随秒数更新——大目录的回收站操作真的很慢，
+   * 没有这句"还在动"的证据，用户只会得出"点了没反应"的结论。 */
+  rowNote(row, "arm", "正在删除…（目录大的话要等几十秒，页面不会卡，别关）");
+  const res = await doTrash(path, (sec) => rowNote(row, "arm", `正在删除…已等 ${sec} 秒（目录大的话正常，别关页面）`));
+  const box = actBox || row.querySelector(".t-actions") || row;
+  if (res.ok) {
+    clearRowNote(row);
+    markRowDone(row, btn, box);
+    rowNote(row, "ok", "已进回收站——想还原就去系统回收站；点「↻ 重新扫描」刷新数字。");
+  } else if (res.code === "gone") {
+    /* 已经不在了：这行不用再删，把按钮收掉，免得用户反复点 */
+    if (btn) btn.remove();
+    row.classList.add("done");
+    if (!box.querySelector(".act-done")) {
+      const chip = document.createElement("span");
+      chip.className = "act-done swept";
+      chip.textContent = "已经不在了";
+      box.appendChild(chip);
+    }
+    rowNote(row, "muted", "它已经不在了（刚才删过，或已被移走）。点「↻ 重新扫描」刷新清单。");
+  } else if (res.code !== "cancel" && res.code !== "offline") {
+    addRecovery(row, box, path, res);
+  }
+  return res;
 }
 
 /* 删掉一处之后，把"在它底下"的其他行也标掉。
@@ -519,17 +719,10 @@ function markRowDone(row, btn, actBox) {
 
 /* 兼容旧调用（下钻面板里的文件行） */
 async function trashPath(path, btn) {
-  const res = await doTrash(path);
-  if (res.ok && btn) {
-    const row = btn.closest("tr") || btn.parentElement;
-    row.classList.add("done", "settling");
-    btn.textContent = "已进回收站";
-    btn.disabled = true;
-    setTimeout(() => row.classList.remove("settling"), 760);
-    sweepNested(path);
-  } else if (!res.ok && res.code !== "cancel" && btn) {
-    disarm(btn);
-  }
+  const row = btn.closest("tr") || btn.parentElement;
+  const res = await deleteRow(row, btn, path);
+  if (res.ok) sweepNested(path);
+  return res;
 }
 
 /* 重复文件明细：每组一张折叠卡，首份标「建议保留」，其余可逐个移到回收站 */
@@ -574,10 +767,7 @@ function renderDup(rep) {
         btn.className = "primary-btn";
         btn.textContent = "移到回收站";
         btn.title = "组内还有别的副本，删这份不影响使用";
-        twoStep(btn, async () => {
-          const res = await doTrash(p);
-          if (res.ok) markRowDone(row, btn, act);
-        });
+        twoStep(btn, () => deleteRow(row, btn, p, act));
         act.appendChild(btn);
       } else {
         const hint = document.createElement("span");
@@ -650,6 +840,7 @@ function tierCard(tier, item, autoOpen) {
     const row = document.createElement("div");
     row.className = "sub-row";
     row.dataset.path = sub.path;   /* 删除后据此把"在它底下"的其他行一起标掉 */
+    if (sub.files) row.dataset.files = sub.files;
     const info = document.createElement("span");
     info.className = "sub-info";
     info.innerHTML = `<span class="sub-size">${human(sub.size)}</span>` +
@@ -668,10 +859,7 @@ function tierCard(tier, item, autoOpen) {
     openBtn.textContent = "打开位置";
     if (tier === "green") {
       act.appendChild(trashBtn);
-      twoStep(trashBtn, async () => {
-        const res = await doTrash(sub.path);
-        if (res.ok) markRowDone(row, trashBtn, act);
-      });
+      twoStep(trashBtn, () => deleteRow(row, trashBtn, sub.path, act));
     } else if (tier === "yellow") {
       act.appendChild(openBtn);
       openBtn.onclick = () => api("/api/open?path=" + encodeURIComponent(sub.path));
@@ -736,12 +924,12 @@ window.addEventListener("beforeunload", () => { navigator.sendBeacon(BYE); });
   try {
     const [r0, t] = await api("/api/status");
     if (r0 && r0.status === 403) {
-      /* 令牌没带上：页面自己没法修，但至少把"为什么什么都没有"说清楚 */
+      /* 令牌校验没过：页面自己修不了，但必须把"为什么什么都没有"和"怎么办"说清楚 */
       const e = document.getElementById("brow-body");
       if (e) e.innerHTML = "";
-      document.querySelector(".entry-sub").innerHTML =
-        "令牌校验没过（浏览器没带上启动时那串 ?t=…）。请回到 cmchen Sonar 的黑窗，把里面印的完整地址" +
-        "复制到地址栏重新打开——或者直接关掉黑窗重新双击程序。";
+      showTopAlert(STALE_HINT);
+      document.querySelector(".entry-sub").textContent =
+        "这个页面现在连不上程序（令牌校验没过）。回到黑色小窗重新打开地址，或重新双击程序即可。";
       return;
     }
     const st = JSON.parse(t);

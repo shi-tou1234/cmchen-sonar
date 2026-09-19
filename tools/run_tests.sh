@@ -64,7 +64,7 @@ PYEOF
 rm -f tests/fixture_data/fixture/g/00/extra10m.bin
 
 say "T9 web accept"
-if bash tools/accept_web.sh >/dev/null 2>&1; then ok web_accept 35; else bad web_accept; fi
+if bash tools/accept_web.sh >/dev/null 2>&1; then ok web_accept 40; else bad web_accept; fi
 
 say "T9b real click accept (真点一遍删除按钮)"
 if bash tools/accept_ui.sh >/dev/null 2>&1; then ok ui_accept; else bad ui_accept; fi

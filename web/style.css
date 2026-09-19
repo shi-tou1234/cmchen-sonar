@@ -382,8 +382,32 @@ td.act { text-align: right; white-space: nowrap; }
 /* 子项行（位置列表 / 重复文件成员） */
 .sub-list { margin-top: 6px; }
 .sub-row {
-  display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 9px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 9px;
   border-bottom: 1px dashed rgba(93,69,29,.14); transition: background-color .15s;
+}
+/* 行内就地回执：删除的结果必须写在这一行里，不能只在右下角弹一下（用户会以为"点了没反应"） */
+.row-note {
+  flex-basis: 100%; margin-top: 4px; font-size: 12.5px; line-height: 1.6;
+  padding: 5px 10px; border-radius: 8px; border: 1px dashed transparent;
+  animation: fade-in .3s var(--eq);
+}
+.row-note.arm   { color: var(--gold);   border-color: rgba(169,126,36,.5);  background: rgba(169,126,36,.1); }
+.row-note.ok    { color: var(--green);  border-color: rgba(47,110,68,.35);  background: var(--green-bg); }
+.row-note.warn  { color: var(--yellow); border-color: rgba(150,105,11,.35); background: var(--yellow-bg); }
+.row-note.bad   { color: var(--red);    border-color: rgba(169,50,38,.35);  background: var(--red-bg); }
+.row-note.muted { color: var(--ink-3);  border-color: var(--line-2); background: transparent; }
+/* 失败后摆在行里的"下一步"按钮 */
+.row-tools { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 7px; }
+tr.row-note-row td { padding: 0 8px 10px; }
+/* 陈旧页面 / 令牌失效的横幅：这种情况必须一眼看见，不能藏在页脚 */
+.top-alert {
+  position: sticky; top: 0; z-index: 50;
+  display: flex; align-items: center; gap: 10px;
+  width: min(1080px, calc(100% - 44px)); margin: 10px auto 0;
+  padding: 11px 16px; border-radius: 10px;
+  background: var(--red-bg); color: var(--red);
+  border: 1px solid rgba(169,50,38,.45); font-size: 13.5px; line-height: 1.65;
+  box-shadow: var(--shadow-2);
 }
 .sub-row:last-child { border-bottom: none; }
 .sub-row:hover { background: rgba(169,126,36,.06); }
@@ -517,6 +541,7 @@ td.act { text-align: right; white-space: nowrap; }
   text-align: center; color: var(--ink-3); font-size: 12.5px; margin-top: 46px; letter-spacing: .05em;
 }
 .foot .rule { display: block; width: 120px; height: 1px; margin: 0 auto 14px; background: linear-gradient(90deg, transparent, var(--line-2), transparent); }
+.foot .build-id { display: block; margin-top: 7px; font-size: 11.5px; letter-spacing: .08em; opacity: .7; }
 
 /* ---------- 滚动编排进场（JS 注入 .reveal 才隐藏；脚本失效内容照常显示） ---------- */
 .reveal { opacity: 0; transform: translateY(26px) scale(.985); }

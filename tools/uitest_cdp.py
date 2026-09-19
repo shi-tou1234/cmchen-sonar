@@ -15,11 +15,11 @@ PAGE_TIMEOUT = 120   # 页面脚本最多等 15s（下面循环），读完还�
 
 
 class WS:
-    def __init__(self, url):
+    def __init__(self, url, timeout=PAGE_TIMEOUT):
         rest = url[5:]
         hostport, path = rest.split("/", 1)
         host, port = hostport.split(":")
-        self.s = socket.create_connection((host, int(port)), timeout=PAGE_TIMEOUT)
+        self.s = socket.create_connection((host, int(port)), timeout=timeout)
         key = base64.b64encode(os.urandom(16)).decode()
         req = ("GET /%s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\n"
                "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"

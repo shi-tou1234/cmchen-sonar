@@ -44,6 +44,8 @@
 
 **为什么有时候删不掉？** 现在不再是一句"失败了"：
 
+- **点了删除要等很久？** 回收站是按文件搬的，几万个文件的大目录本来就要几十秒。删除跑在后台线程里，页面不会卡，行内会显示"已等 N 秒"；超过 2000 个文件的大目录，点第一次就会建议你改用「只清里面没被占用的文件」（快得多）；
+- **系统 Temp 整目录删不掉？** 它总有几个文件被程序占着，系统接口一撞上就整个放弃。用行内那个「只清里面没被占用的文件」——逐个文件试，被占用的自动跳过，能腾出的空间是实打实的；
 - 文件正被别的程序占用 → 直接告诉你是占用，建议关掉那个程序（浏览器 / 编辑器 / 杀毒软件）再试；
 - 文件是只读的 → 程序会**自动去掉只读属性再试一次**，这一轮就救回来了；
 - 这块盘没有回收站（U 盘 / 网络盘 / 被策略关掉）→ 说清楚原因，并且**宁可删不掉也不做永久删除**；
@@ -78,13 +80,13 @@
 ```bat
 forge.bat cli          :: 产出 build\cmchen-sonar.exe（图标+加密内嵌界面已打进 exe）
 forge.bat clean        :: 清理中间产物
-bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=93 skipped=0
-bash tools/accept_web.sh    :: 网页端 35 项断言（token/Host/安全头/删除分级/加密资源往返）
+bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=98 skipped=0
+bash tools/accept_web.sh    :: 网页端 40 项断言（token/Host/安全头/删除作业/加密资源往返）
 bash tools/accept_ui.sh     :: 真实点击验收：headless Edge + CDP 真的点两下「移到回收站」，断言按钮拉栓、
                                行标掉、回执弹出、父子行联动、磁盘上真的没了（收尾用 Browser.close，不动你的浏览器）
 ```
 
-需要：MinGW-w64（gcc/windres）、Python 3（重新生成内嵌资源与判卷）、Git Bash。接口一览：`/api/disks`、`/api/list?path=`、`/api/recycle(/open)`、`POST /api/scan`（支持 `skipDup`）、`/api/status`（含 `recent` 文件流）、`/api/report`、`POST /api/trash`、`/api/open`；全部要求随机令牌（Cookie / `X-Ds-Token` 头 / query `t=` 任一），无令牌 403。另有两个自检入口：`--plan <mode>` 打印扫描计划、`--assets-info` 把内嵌资源当场解密并报长度与指纹（本地验收与 CI 都用它对账）。
+需要：MinGW-w64（gcc/windres）、Python 3（重新生成内嵌资源与判卷）、Git Bash。接口一览：`/api/disks`、`/api/list?path=`、`/api/recycle(/open)`、`POST /api/scan`（支持 `skipDup`）、`/api/status`（含 `recent` 文件流）、`/api/report`、`POST /api/trash`（后台作业，回 202）、`GET /api/trash-status`（作业状态）、`POST /api/trash-idle`（只清没被占用的文件）、`/api/open`；全部要求随机令牌（Cookie / `X-Ds-Token` 头 / query `t=` 任一），无令牌 403。另有两个自检入口：`--plan <mode>` 打印扫描计划、`--assets-info` 把内嵌资源当场解密并报长度与指纹（本地验收与 CI 都用它对账）。
 
 ## 目录
 
