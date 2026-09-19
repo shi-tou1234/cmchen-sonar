@@ -4,7 +4,7 @@ setlocal
 set GCC=D:\mingw64\bin\gcc.exe
 set RL=third_party\raylib
 set FLAGS=-std=c99 -O2 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -D_WIN32_WINNT=0x0A00
-set CORE=src\fsutil.c src\cli_wargs.c src\scan.c src\topk.c src\treemap.c src\dedup.c src\xxh_impl.c src\rules.c src\trash.c src\snap.c
+set CORE=src\fsutil.c src\cli_wargs.c src\plan.c src\scan.c src\topk.c src\treemap.c src\dedup.c src\xxh_impl.c src\rules.c src\trash.c src\snap.c
 set CLI_SRC=%CORE% src\font.c src\render.c src\dsight.c
 set GUI_SRC=src\font.c src\render.c src\gui_main.c %CORE%
 if not exist build mkdir build

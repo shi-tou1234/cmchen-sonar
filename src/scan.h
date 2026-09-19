@@ -22,6 +22,14 @@ struct Node {
 typedef struct Scanner Scanner; /* 不透明；实现见 scan.c */
 
 Scanner *scan_begin(const char *root_path_utf8);
+/* 设置排除前缀（UTF-8 绝对路径，'/'或'\'风格均可）：目录全路径等于前缀或前缀+"\"
+ * （大小写不敏感）时，该目录整棵不入栈，节点标记 trunc。须在 scan_begin 后、扫描推进前调用。 */
+int scan_set_excludes(Scanner *s, const char *const *prefixes_utf8, int n);
+int scan_excluded_count(const Scanner *s);
+/* 进度只读：只能由正在推进扫描的线程调用（Scanner 非线程安全）。
+ * cur_dir 可为 NULL；否则填当前栈顶目录全路径（'/' 风格，可能为空串）。 */
+void scan_progress(const Scanner *s, uint64_t *files, uint64_t *dirs, uint64_t *bytes,
+                   char *cur_dir, size_t cur_sz);
 /* 推进扫描直到预算毫秒耗尽或完成；返回本次完成枚举的目录数 */
 int scan_step_ms(Scanner *s, int budget_ms);
 int scan_done(const Scanner *s);

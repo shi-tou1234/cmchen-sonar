@@ -77,3 +77,18 @@
 - snap.c 二进制格式（DSNK magic+version+count+root+pool+stats 头 + 定长节点表 + 名字池 + 尾 CRC32 自建表）。
 - 正卷：A→加 g/00/extra10m.bin(10485760B)→B→diff 恰为 added 1 条 + changed 3 条（""/g/g/00 各 delta=10485760）+ removed 0，test_snap_check 4/4 PASS。
 - 反向验证：snapA 中间翻 1 字节 → --snap-info exit 5 报 CRC；无变化重扫 → diff 全空。
+
+## 网页版重构 · 开工回执（2026-09-19，任务 0 完成）
+- 理解目标：C 核心（scan/dedup/topk/rules/treemap/snap/trash）保留且测试不退化；UI 从 raylib 换成 C 内嵌 HTTP + 原生网页（blog-starter 米黄卡片风、报告阅读流、三灯四段人话）；新增三扫描模式；README 重写；推 GitHub。
+- 顺序：T0 修 WIP→54 绿已提交(713a0dc)；T1 --plan 三模式+多根排除；T2 --serve+API+accept_web.sh；T3 web/；T4 run_tests 收尾+README+push。
+- 最大风险：①多根扫描/去重合并改动 scan.c 波及现有 15 件 fixture 断言；②手写 HTTP 的 POST JSON 解析（中文路径 UTF-8）；③accept_web 的 trash 探针污染 fixture → 用探针目录+首尾清理防。
+- 任务 0 实测：CLI 扫描根=位置参数（argv[2]，如 --dump-json <root> <out>）；DS_ROOT 仅为旧无头 GUI 钩子。
+- 新基线 N0=54：`bash tools/run_tests.sh` → ALL PASS assertions=54 skipped=0（2026-09-19）。
+
+## 任务 1 记录（2026-09-19 ✅）
+- plan.c：full=GetLogicalDrives+DRIVE_FIXED（本机实测 C:/D:/E:/F: 四盘）、quick=C:\+排除 C:\Windows\、custom 原样回显。
+- scan.c：scan_set_excludes（前缀=全路径相等或前缀+"/"，大小写不敏感，命中标记 trunc 不入栈）+ scan_progress 进度只读（供 serve 线程用）。
+- 设计决定（书允许的更优路径）：多根=报告层循环单根 Scanner，不改 Scanner 内部为虚根——虚根会改 rel_path/dump-json/snap 格式，直接威胁冻结的 15 件 fixture 断言与快照格式；"系统可接 1..N 根"语义由 plan 层达成。
+- tests/test_plan_check.py 5 断言（full 对 ctypes 真盘符 oracle、quick 排除、custom 中文回显、缺参拒绝、坏 mode 拒绝）。
+- 反向验证：临时把 QUICK_EXCLUDED 改 { NULL } → test_plan_check 红（exit 1）→ 还原 → PLAN_CHECK_PASS 5（exit 0）。
+- run_tests.sh 追加 T1.5 段：ALL PASS assertions=59 skipped=0（54+5，只增未减）。

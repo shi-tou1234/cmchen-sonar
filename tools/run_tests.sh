@@ -20,8 +20,10 @@ python tools/make_fixture.py >/dev/null || bad fixture_gen
 ./build/dsight_cli.exe --dump-json "tests/fixture_data/fixture" build/rt_dump.json >/dev/null || bad dump_run
 if python tools/fixture_check.py build/rt_dump.json >/dev/null 2>&1; then ok fixture_check 15; else bad fixture_check; fi
 
-say "T2 treemap unit"
-gcc -std=c99 -O2 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -Isrc tests/test_treemap.c src/treemap.c -o build/test_treemap.exe 2>/dev/null || bad treemap_build
+say "T1.5 plan modes"
+if python tests/test_plan_check.py build/dsight_cli.exe >/dev/null 2>&1; then ok plan_check 5; else bad plan_check; fi
+
+say "T2 treemap unit"gcc -std=c99 -O2 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -Isrc tests/test_treemap.c src/treemap.c -o build/test_treemap.exe 2>/dev/null || bad treemap_build
 TP=$(./build/test_treemap.exe | grep -c '^TT_PASS')
 TF=$(./build/test_treemap.exe | grep -c '^TT_FAIL')
 if [ "$TP" -ge 9 ] && [ "$TF" = "0" ]; then ok treemap_normal "$TP"; else bad "treemap_normal(pass=$TP fail=$TF)"; fi

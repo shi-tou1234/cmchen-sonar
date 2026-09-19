@@ -24,6 +24,9 @@ typedef struct {
     char *abspath;   /* 根绝对路径（UTF-8，反斜杠风格，去尾部分隔符） */
     uint64_t files, dirs, denied, truncated;
     const char *err;
+    char **ex;       /* 排除前缀（小写、'/' 风格、无尾分隔符） */
+    int nex;
+    int excluded;    /* 命中排除而整棵跳过的目录数 */
 } ScanImpl;
 
 /* Scanner 是 scan.h 中的不透明前向声明；本文件内以 ScanImpl 为真实布局 */
@@ -136,6 +139,28 @@ static int push_dir(ScanImpl *s, int node, const char *full_utf8)
     return 1;
 }
 
+/* 排除前缀匹配：full 形如 "c:/windows"（小写、'/' 风格、无尾分隔符）。
+ * 命中=目录全路径等于前缀，或前缀后紧跟 '/'（防 "C:/WindowsFoo" 误伤）。 */
+static int path_excluded(const ScanImpl *s, const char *full_utf8)
+{
+    if (s->nex <= 0) return 0;
+    size_t n = strlen(full_utf8);
+    char *low = (char *)malloc(n + 1);
+    if (!low) return 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = full_utf8[i] == '\\' ? '/' : full_utf8[i];
+        low[i] = (char)tolower((unsigned char)c);
+    }
+    low[n] = 0;
+    int hit = 0;
+    for (int i = 0; i < s->nex && !hit; i++) {
+        size_t l = strlen(s->ex[i]);
+        if (strncmp(low, s->ex[i], l) == 0 && (low[l] == 0 || low[l] == '/')) hit = 1;
+    }
+    free(low);
+    return hit;
+}
+
 static void handle_entry(ScanImpl *s, int dir_node, WIN32_FIND_DATAW *fd)
 {
     if (fd->cFileName[0] == L'.' && (fd->cFileName[1] == 0 || (fd->cFileName[1] == L'.' && fd->cFileName[2] == 0))) return;
@@ -154,7 +179,15 @@ static void handle_entry(ScanImpl *s, int dir_node, WIN32_FIND_DATAW *fd)
             if (rel) {
                 char *par = fs_path_join(s->abspath, rel);
                 free(rel);
-                if (par) { push_dir(s, ch, par); free(par); }
+                if (par) {
+                    if (path_excluded(s, par)) {
+                        s->nodes[ch].is_trunc = 1; /* 整棵跳过：标记同 reparse 口径，不入栈 */
+                        s->excluded++;
+                    } else {
+                        push_dir(s, ch, par);
+                    }
+                    free(par);
+                }
             }
         }
     } else {
@@ -239,6 +272,57 @@ int scan_step_ms(Scanner *hs, int budget_ms)
 }
 
 int scan_done(const Scanner *hs) { return ((const ScanImpl *)hs)->done; }
+
+int scan_set_excludes(Scanner *hs, const char *const *prefixes_utf8, int n)
+{
+    ScanImpl *s = (ScanImpl *)hs;
+    if (!s || n <= 0 || !prefixes_utf8) return -1;
+    s->ex = (char **)calloc((size_t)n, sizeof(char *));
+    if (!s->ex) return -1;
+    int ok = 0;
+    for (int i = 0; i < n; i++) {
+        const char *src = prefixes_utf8[i];
+        if (!src || !src[0]) continue;
+        size_t l = strlen(src);
+        while (l > 0 && (src[l - 1] == '/' || src[l - 1] == '\\')) l--; /* 去尾分隔符 */
+        if (l == 0) continue; /* 不允许排除整个盘根 */
+        char *d = (char *)malloc(l + 1);
+        if (!d) continue;
+        for (size_t k = 0; k < l; k++) {
+            char c = src[k] == '\\' ? '/' : src[k];
+            d[k] = (char)tolower((unsigned char)c);
+        }
+        d[l] = 0;
+        s->ex[ok++] = d;
+    }
+    s->nex = ok;
+    return ok;
+}
+
+int scan_excluded_count(const Scanner *hs) { return ((const ScanImpl *)hs)->excluded; }
+
+void scan_progress(const Scanner *hs, uint64_t *files, uint64_t *dirs, uint64_t *bytes,
+                   char *cur_dir, size_t cur_sz)
+{
+    ScanImpl *s = (ScanImpl *)hs;
+    if (files) *files = s->files;
+    if (dirs) *dirs = s->dirs;
+    if (bytes) *bytes = (s->root >= 0) ? s->nodes[s->root].size : 0;
+    if (cur_dir && cur_sz) {
+        cur_dir[0] = 0;
+        if (s->sp > 0) {
+            char *p = scan_full_path_impl(s, s->stack[s->sp - 1].node);
+            if (p) {
+                size_t l = strlen(p);
+                if (l >= cur_sz) l = cur_sz - 1;
+                memcpy(cur_dir, p, l);
+                cur_dir[l] = 0;
+                free(p);
+            }
+        }
+    }
+}
+
 const char *scan_name(const Scanner *hs, int node) { return name_of((const ScanImpl *)hs, node); }
 char *scan_full_path(const Scanner *hs, int node) { return scan_full_path_impl((ScanImpl *)hs, node); }
 
@@ -419,6 +503,8 @@ void scan_free(Scanner *hs)
     ScanImpl *s = (ScanImpl *)hs;
     if (!s) return;
     for (int i = 0; i < s->sp; i++) if (s->stack[i].handle) FindClose((HANDLE)s->stack[i].handle);
+    for (int i = 0; i < s->nex; i++) free(s->ex[i]);
+    free(s->ex);
     free(s->stack); free(s->nodes); free(s->pool); free(s->abspath); free(s);
 }
 

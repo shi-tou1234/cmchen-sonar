@@ -11,6 +11,7 @@
 #include "rules.h"
 #include "trash.h"
 #include "snap.h"
+#include "plan.h"
 
 /* 定长 K 堆收集 Top-K：want_dir=0 只文件；=1 只目录（排除根与 trunc）。
  * 选择算法=src/topk.c 自建小顶堆；输出排序用 tk_sorted（堆排+小规模稳定 tie 排序）。 */
@@ -137,6 +138,17 @@ int main(void)
         if (r == 0) { printf("TRASHED %s\n", a.argv[2]); rc = 0; }
         else if (r == -1) { printf("TRASH_NOTFOUND %s\n", a.argv[2]); rc = 3; }
         else { printf("TRASH_FAIL\n"); rc = 4; }
+    } else if (a.argc >= 3 && strcmp(a.argv[1], "--plan") == 0) {
+        const char *root = NULL;
+        for (int i = 2; i + 1 < a.argc; i++)
+            if (strcmp(a.argv[i], "--root") == 0) root = a.argv[i + 1];
+        ScanPlan *p = plan_build(a.argv[2], root);
+        if (!p) { printf("PLAN_FAIL (mode full|quick|custom; custom needs --root PATH)\n"); rc = 2; }
+        else {
+            plan_print_json(p, stdout);
+            printf("\n");
+            plan_free(p);
+        }
     } else if (a.argc >= 4 && strcmp(a.argv[1], "--dup-json") == 0) {
         Scanner *s = scan_begin(a.argv[2]);
         if (!s) { printf("SCAN_FAIL oom\n"); rc = 1; }
@@ -150,7 +162,7 @@ int main(void)
             scan_free(s);
         }
     } else {
-        printf("usage: dsight_cli --dump-json|--shot|--dup-json <root> <out>\n");
+        printf("usage: --dump-json|--shot|--dup-json <root> <out> | --plan <full|quick|custom> [--root PATH] | --serve\n");
         rc = 2;
     }
     fflush(stdout);
