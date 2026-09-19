@@ -184,37 +184,68 @@ function tierCard(tier, item) {
   const node = tpl.content.cloneNode(true);
   const q = (f) => node.querySelector(`[data-field="${f}"]`);
   q("label").textContent = item.label;
+  q("places").textContent = item.places > 1 ? `${item.places} 处` : "1 处";
   q("size").textContent = `${human(item.size)} · ${item.files} 个文件`;
-  q("path").textContent = item.path;
   q("what").textContent = item.what;
   q("can_delete").textContent = item.can_delete;
   q("consequence").textContent = item.consequence;
   q("how").textContent = item.how;
-  q("files").textContent = "";
   const box = node.querySelector(".tier-item");
   box.classList.add("tier-" + tier);
-  const trashBtn = node.querySelector(".act-trash");
-  const openBtn = node.querySelector(".act-open");
-  if (tier === "green") {
-    trashBtn.classList.remove("hidden");
-    trashBtn.onclick = async () => {
-      if (!confirm(`把整个「${item.label}」文件夹移到回收站？\n${item.path}\n\n后悔了可以去回收站还原。`)) return;
-      const [r, t] = await api("/api/trash", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: item.path }),
-      });
-      if (r.ok) {
-        box.classList.add("done");
-        trashBtn.classList.add("hidden");
-        node.querySelector(".act-done").classList.remove("hidden");
-      } else {
-        const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "失败"; } })();
-        alert("没能移到回收站：" + msg);
-      }
-    };
-  } else if (tier === "yellow") {
-    openBtn.classList.remove("hidden");
-    openBtn.onclick = () => api("/api/open?path=" + encodeURIComponent(item.path));
+
+  /* 子项：该类别下最大的具体目录，一处一行，一行一个动作 */
+  const list = q("sublist");
+  (item.top || []).forEach((sub) => {
+    const row = document.createElement("div");
+    row.className = "sub-row";
+    const info = document.createElement("span");
+    info.className = "sub-info";
+    info.innerHTML = `<span class="sub-size">${human(sub.size)}</span>` +
+      ` <span class="p" title="${esc(sub.path)}">${esc(sub.path)}</span>`;
+    row.appendChild(info);
+    const act = document.createElement("span");
+    act.className = "t-actions";
+    const trashBtn = document.createElement("button");
+    trashBtn.className = "primary-btn act-trash";
+    trashBtn.textContent = "移到回收站";
+    const openBtn = document.createElement("button");
+    openBtn.className = "ghost-btn act-open";
+    openBtn.textContent = "打开位置";
+    if (tier === "green") {
+      act.appendChild(trashBtn);
+      trashBtn.onclick = async () => {
+        if (!confirm(`把这个文件夹移到回收站？\n${sub.path}\n\n后悔了可以去回收站还原。`)) return;
+        const [r, t] = await api("/api/trash", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: sub.path }),
+        });
+        if (r.ok) {
+          row.classList.add("done");
+          trashBtn.classList.add("hidden");
+          const ok = document.createElement("span");
+          ok.className = "act-done";
+          ok.textContent = "已进回收站 ✓";
+          act.appendChild(ok);
+        } else {
+          const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "失败"; } })();
+          alert("没能移到回收站：" + msg);
+        }
+      };
+    } else if (tier === "yellow") {
+      act.appendChild(openBtn);
+      openBtn.onclick = () => api("/api/open?path=" + encodeURIComponent(sub.path));
+    } else {
+      const hint = document.createElement("span");
+      hint.className = "muted";
+      hint.style.fontSize = "12px";
+      hint.textContent = "不提供删除按钮，走上面的正规途径";
+      act.appendChild(hint);
+    }
+    row.appendChild(act);
+    list.appendChild(row);
+  });
+  if (item.more_places > 0) {
+    q("more").textContent = `还有 ${item.more_places} 处更小的（合计约 ${human(item.more_size)}），都是同类东西，想清理从上面大的下手就行。`;
   }
   return node;
 }

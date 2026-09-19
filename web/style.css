@@ -145,6 +145,19 @@ button:active { transform: translateY(0) scale(0.98); }
   cursor: pointer; padding: 10px 14px; display: flex; justify-content: space-between;
   gap: 10px; align-items: baseline; list-style: none;
 }
+.t-places { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.sub-title2 { font-family: var(--font-round); font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
+.sub-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 6px 10px; border-top: 1px dashed var(--border); font-size: 13px;
+}
+.sub-row .sub-size { font-weight: 600; white-space: nowrap; }
+.sub-row .sub-info { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub-row .p { color: var(--muted); font-size: 12px; }
+.sub-row .t-actions { white-space: nowrap; }
+.sub-row .primary-btn { padding: 4px 12px; font-size: 12px; }
+.sub-row .ghost-btn { padding: 3px 10px; font-size: 12px; }
+.sub-row.done { opacity: 0.5; }
 .tier-item summary::-webkit-details-marker { display: none; }
 .tier-item summary:hover { background: var(--hover); }
 .t-label { font-family: var(--font-round); font-size: 15px; }

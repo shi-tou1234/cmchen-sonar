@@ -388,14 +388,54 @@ static int cmp_topent(const void *a, const void *b)
 typedef struct TG {
     char *key;              /* 组绝对路径 = 根 + rel 前缀（到命中模式结束处） */
     uint64_t size, files;
-    int rule;
     struct TG *next;
 } TG;
+
+/* 类别卡：同一规则命中的所有目录聚合成一张卡（学 storage-analyzer 的"大户清单"，不是全盘点）。
+ * 卡内 top 子项 = 该类别下最大的若干具体目录。 */
+typedef struct TC {
+    int rule;
+    uint64_t size, files;
+    int places;
+    TG *groups;
+    int ngroups;
+    struct TC *next;
+} TC;
+
+/* 人类可读大小（"1.2 GB"），给动态文案用 */
+static void human_size(uint64_t n, char *buf, size_t bufsz)
+{
+    double v = (double)n;
+    const char *u = "B";
+    if (v >= 1024.0) { v /= 1024.0; u = "KB"; }
+    if (v >= 1024.0) { v /= 1024.0; u = "MB"; }
+    if (v >= 1024.0) { v /= 1024.0; u = "GB"; }
+    if (v >= 1024.0) { v /= 1024.0; u = "TB"; }
+    if (v >= 100 || !strcmp(u, "B")) snprintf(buf, bufsz, "%d %s", (int)(v + 0.5), u);
+    else snprintf(buf, bufsz, "%.1f %s", v, u);
+}
+/* 路径末 3 段（前加 … ），动态文案里避免甩全路径长串 */
+static void short_path(const char *p, char *buf, size_t bufsz)
+{
+    size_t len = strlen(p);
+    int slashes = 0;
+    size_t cut = 0;
+    for (size_t i = len; i > 0; i--) {
+        if (p[i - 1] == '/') {
+            slashes++;
+            if (slashes == 3) { cut = i; break; }
+        }
+    }
+    if (cut == 0) snprintf(buf, bufsz, "%s", p);
+    else snprintf(buf, bufsz, "…/%s", p + cut);
+}
+
+#define TIER_TOP_SUBS 10
 
 static void emit_tiers_locked(SB *out)
 {
     TierTotals tot = { 0, 0, 0, 0 };
-    TG *lists[3] = { NULL, NULL, NULL };
+    TC *cats[3] = { NULL, NULL, NULL };
     for (int r = 0; r < g_srv.nscanners; r++) {
         const Scanner *s = g_srv.scanners[r];
         int N = scan_node_count(s), root = scan_root(s);
@@ -410,6 +450,17 @@ static void emit_tiers_locked(SB *out)
             if (t == TIER_GREEN) tot.green += nd->self;
             else if (t == TIER_YELLOW) tot.yellow += nd->self;
             else tot.red += nd->self;
+            int bucket = t == TIER_GREEN ? 0 : t == TIER_YELLOW ? 1 : 2;
+            TC *cat = NULL;
+            for (TC *c = cats[bucket]; c; c = c->next)
+                if (c->rule == rule) { cat = c; break; }
+            if (!cat) {
+                cat = (TC *)calloc(1, sizeof(TC));
+                if (!cat) { free(rel); continue; }
+                cat->rule = rule;
+                cat->next = cats[bucket];
+                cats[bucket] = cat;
+            }
             size_t alen = strlen(scan_abspath(s));
             char *key = (char *)malloc(alen + 1 + (size_t)mend + 1);
             TG *hit = NULL;
@@ -418,24 +469,25 @@ static void emit_tiers_locked(SB *out)
                 key[alen] = '/';
                 memcpy(key + alen + 1, rel, (size_t)mend);
                 key[alen + 1 + mend] = 0;
-                int bucket = t == TIER_GREEN ? 0 : t == TIER_YELLOW ? 1 : 2;
-                for (TG *g = lists[bucket]; g; g = g->next)
+                for (TG *g = cat->groups; g; g = g->next)
                     if (strcmp(g->key, key) == 0) { hit = g; break; }
                 if (!hit) {
-                    hit = (TG *)malloc(sizeof(TG));
+                    hit = (TG *)calloc(1, sizeof(TG));
                     if (hit) {
-                        hit->key = key; hit->size = 0; hit->files = 0; hit->rule = rule;
-                        hit->next = lists[bucket];
-                        lists[bucket] = hit;
+                        hit->key = key;
+                        hit->next = cat->groups;
+                        cat->groups = hit;
+                        cat->ngroups++;
+                        cat->places++;
                         key = NULL;
                     }
                 } else free(key);
             }
-            if (hit) { hit->size += nd->self; hit->files++; }
+            if (hit) { hit->size += nd->self; hit->files++; cat->size += nd->self; cat->files++; }
             free(rel);
         }
     }
-    char num[80];
+    char num[80], hbuf[48], pbuf[512], what[1400];
     sb_add(out, "\"tiers\":{\"green\":{\"total\":");
     snprintf(num, sizeof num, "%llu", (unsigned long long)tot.green);
     sb_add(out, num);
@@ -450,20 +502,19 @@ static void emit_tiers_locked(SB *out)
             char *totpos = strstr(tmp, "[TOT]");
             snprintf(num, sizeof num, "%llu",
                      (unsigned long long)(bucket == 1 ? tot.yellow : tot.red));
-            if (totpos) { /* [TOT] 5 字节，数字 ≤ 20 位，容量足够 */
+            if (totpos) {
                 char tail[80];
                 snprintf(tail, sizeof tail, "%s", totpos + 5);
                 snprintf(totpos, 24, "%s%s", num, tail);
             }
             sb_add(out, tmp);
         }
+        /* 类别按合计大小降序逐张输出（选择法），输出完释放 */
         int emitted = 0;
-        while (emitted < TIER_MAX_ITEMS) {
-            TG *best = NULL, *bestprev = NULL, *prev = NULL;
-            for (TG *g = lists[bucket]; g; prev = g, g = g->next) {
-                if (!best || g->size > best->size || (g->size == best->size && strcmp(g->key, best->key) < 0)) {
-                    best = g; bestprev = prev;
-                }
+        for (;;) {
+            TC *best = NULL, *bestprev = NULL, *prev = NULL;
+            for (TC *c = cats[bucket], *pr = NULL; c; pr = c, c = c->next) {
+                if (!best || c->size > best->size) { best = c; bestprev = pr; }
             }
             if (!best) break;
             RuleCopy rc;
@@ -471,25 +522,62 @@ static void emit_tiers_locked(SB *out)
             if (emitted) sb_add(out, ",");
             emitted++;
             sb_add(out, "{\"label\":"); sb_json_str(out, rc.label ? rc.label : "");
-            sb_add(out, ",\"path\":"); sb_json_str(out, best->key);
-            snprintf(num, sizeof num, ",\"size\":%llu,\"files\":%llu",
-                     (unsigned long long)best->size, (unsigned long long)best->files);
+            snprintf(num, sizeof num, ",\"size\":%llu,\"files\":%llu,\"places\":%d",
+                     (unsigned long long)best->size, (unsigned long long)best->files, best->places);
             sb_add(out, num);
-            sb_add(out, ",\"what\":"); sb_json_str(out, rc.what ? rc.what : "");
+            /* 动态 what 第一句：落在实处的分布；后接该类别的底稿说明 */
+            {
+                TG *top1 = best->groups;
+                for (TG *g = best->groups; g; g = g->next)
+                    if (g->size > top1->size) top1 = g;
+                short_path(top1 ? top1->key : "", pbuf, sizeof pbuf);
+                human_size(best->size, hbuf, sizeof hbuf);
+                if (best->places == 1)
+                    snprintf(what, sizeof what, "整个扫描范围里就这一处：%s（约 %s）。%s",
+                             pbuf, hbuf, rc.what ? rc.what : "");
+                else
+                    snprintf(what, sizeof what, "散落在 %d 处，合计约 %s；最大一处在 %s。%s",
+                             best->places, hbuf, pbuf, rc.what ? rc.what : "");
+                sb_add(out, ",\"what\":"); sb_json_str(out, what);
+            }
             sb_add(out, ",\"can_delete\":"); sb_json_str(out, rc.can_delete ? rc.can_delete : "");
             sb_add(out, ",\"consequence\":"); sb_json_str(out, rc.consequence ? rc.consequence : "");
             sb_add(out, ",\"how\":"); sb_json_str(out, rc.how ? rc.how : "");
-            sb_add(out, "}");
+            /* top 子项：该类别下最大的具体目录（Top 10），其余折叠为 more */
+            sb_add(out, ",\"top\":[");
+            int sub = 0;
+            uint64_t more_size = 0;
+            int more_places = 0;
+            for (;;) {
+                TG *bg = NULL, *bprev = NULL, *prv = NULL;
+                for (TG *g = best->groups, *pr = NULL; g; pr = g, g = g->next) {
+                    if (!bg || g->size > bg->size) { bg = g; bprev = pr; }
+                }
+                if (!bg) break;
+                if (sub < TIER_TOP_SUBS) {
+                    if (sub) sb_add(out, ",");
+                    sub++;
+                    sb_add(out, "{\"path\":"); sb_json_str(out, bg->key);
+                    snprintf(num, sizeof num, ",\"size\":%llu,\"files\":%llu}",
+                             (unsigned long long)bg->size, (unsigned long long)bg->files);
+                    sb_add(out, num);
+                } else { more_places++; more_size += bg->size; }
+                if (bprev) bprev->next = bg->next;
+                else best->groups = bg->next;
+                free(bg->key);
+                free(bg);
+            }
+            sb_add(out, "]");
+            snprintf(num, sizeof num, ",\"more_places\":%d,\"more_size\":%llu}",
+                     more_places, (unsigned long long)more_size);
+            sb_add(out, num);
             if (bestprev) bestprev->next = best->next;
-            else lists[bucket] = best->next;
-            free(best->key);
+            else cats[bucket] = best->next;
             free(best);
         }
     }
     snprintf(num, sizeof num, "]},\"other\":%llu}", (unsigned long long)tot.other);
     sb_add(out, num);
-    for (int bucket = 0; bucket < 3; bucket++)
-        while (lists[bucket]) { TG *nx = lists[bucket]->next; free(lists[bucket]->key); free(lists[bucket]); lists[bucket] = nx; }
 }
 
 static int build_report(SB *out)

@@ -104,25 +104,22 @@
     </ul>
   </section>
 
-  <!-- 卡片模板：四段人话字段（渲染标记供验收与渲染共用） -->
+  <!-- 卡片模板：类别卡（同类多处合成一张），四段人话字段（渲染标记供验收与渲染共用） -->
   <template id="tpl-tier-item">
     <details class="tier-item">
       <summary>
         <span class="t-label" data-field="label"></span>
+        <span class="t-places" data-field="places"></span>
         <span class="t-size" data-field="size"></span>
       </summary>
       <div class="t-body">
-        <p class="t-path muted" data-field="path"></p>
-        <p><b>这是什么：</b><span data-field="what"></span></p>
+        <p data-field="what"></p>
         <p><b>能不能删：</b><span data-field="can_delete"></span></p>
         <p><b>删了会怎样：</b><span data-field="consequence"></span></p>
         <p><b>怎么删：</b><span data-field="how"></span></p>
-        <p class="t-files muted" data-field="files"></p>
-        <div class="t-actions">
-          <button class="primary-btn act-trash hidden">移到回收站</button>
-          <button class="ghost-btn act-open hidden">打开位置</button>
-          <span class="act-done hidden">已移到回收站 ✓（重新扫描后数字会更新）</span>
-        </div>
+        <div class="sub-title2">具体位置（从大到小，一处一行）</div>
+        <div class="sub-list" data-field="sublist"></div>
+        <p class="t-more muted" data-field="more"></p>
       </div>
     </details>
   </template>

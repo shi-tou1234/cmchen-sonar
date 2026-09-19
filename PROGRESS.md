@@ -128,3 +128,14 @@
   D:\项目 上页面冻结 17 秒（t=5..22 轮询全空），C 盘会更久，页面表现为卡死。
 - 修复：去重挪到锁外逐盘跑，每盘完成持锁发布一次（roots_done 递增）；页面去重文案加"这一步最慢"与多盘进度。
 - 修后实测：去重窗口内 /api/status 5/5 次 HTTP 200、约 1ms；ALL PASS assertions=64 skipped=0。
+
+## 领导反馈"临时文件卡片墙看不懂"重构（2026-09-19）
+- 病因：三灯按"每个命中目录一张卡"输出，真盘上几十个 temp 目录=几十张同质卡，文案还是同一段模板——学
+  storage-analyzer 的"清理决策清单，不是全盘点"重做聚合。
+- 服务端：类别卡=同一规则聚一张（label/size/files/places + 动态 what 第一句落实处：散落 N 处/合计/最大一处
+  short_path(末3段) + human_size）；卡内 top 子项=该类最大 10 个具体目录(path/size/files)，其余 more_places/more_size 折叠。
+- 前端：类别卡 summary=label·N处·合计；展开=动态分布+三段+「具体位置」逐行（绿:移到回收站/黄:打开位置/红:无按钮），
+  more 行给"从大的下手"指引；rules.c 的 how 文案对齐新交互。
+- 真盘实测（AppData/Local/Temp）：7 个 temp 目录+5 处 node_modules → 2 张卡；绿卡 what="散落在 7 处，合计约
+  1.5 GB；最大一处在 …/Temp/Turn10Temp"（游戏残留 1.5GB，旧卡片墙完全看不出的大户）；暗色模式顺带确认正常。
+- 回归：accept_web WEB ACCEPT PASS (14)、run_tests ALL PASS assertions=64 skipped=0。
