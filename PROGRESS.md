@@ -139,3 +139,12 @@
 - 真盘实测（AppData/Local/Temp）：7 个 temp 目录+5 处 node_modules → 2 张卡；绿卡 what="散落在 7 处，合计约
   1.5 GB；最大一处在 …/Temp/Turn10Temp"（游戏残留 1.5GB，旧卡片墙完全看不出的大户）；暗色模式顺带确认正常。
 - 回归：accept_web WEB ACCEPT PASS (14)、run_tests ALL PASS assertions=64 skipped=0。
+
+## 领导指参考 63243（storage-analyzer 报告页）版式对齐（2026-09-19）
+- 亲览参考页截图学版式：窄单列(≈760px)/总览=三列大数字+一根分段条+pills/Top=紧凑表格/执行建议=编号清单/
+  三灯=一行卡(彩左线+约X GB+▸)/长期=bullets/无图例无统计小字无双页签。
+- 我们页面照此重排（保留米黄纸风+暗色）：三模式入口压成一行 pill；总览卡重做(盘容量三数字来自 /api/disks
+  按扫描根盘符匹配、分段条=pills=扫描构成、其他盘小条/文件统计/treemap 全折进「详细信息」)；
+  Top20 双 tab → Top10 大文件夹单表(文件榜砍，重复文件由 dup 区管)；guide 大卡 → 一行 help-text；
+  三灯区标题带「N 项 · 约 X」徽记；summary 只留 label+约X GB。
+- accept_web 14 断言不动全过（三灯关键词/四字段标记/三模式入口均在静态 HTML）；run_tests ALL PASS 64。

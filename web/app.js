@@ -1,4 +1,5 @@
-/* DiskSight 网页逻辑：只认本机 C 服务给出的 JSON，不造任何数字。 */
+/* DiskSight 网页逻辑：只认本机 C 服务给出的 JSON，不造任何数字。
+   版式学 storage-analyzer：总览纯数据 → 排行表 → 编号建议 → 三灯一行卡 → 长期。 */
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -30,8 +31,9 @@ $("theme-btn").onclick = () => {
 let lastScan = null;   /* {mode, root} 供重扫 */
 let pollTimer = null;
 
-/* ---------- 三种扫描入口 ---------- */
+/* ---------- 扫描入口：一行轻按钮 ---------- */
 document.querySelectorAll(".mode-btn").forEach((b) => {
+  if (b.id === "mode-custom") return; /* 自定义有自己的展开逻辑 */
   b.onclick = () => startScan(b.dataset.mode, null);
 });
 $("mode-custom").onclick = () => {
@@ -55,7 +57,7 @@ async function startScan(mode, root) {
   if (r.status === 409) { alert("已经有一个扫描在跑了，稍等它完成。"); return; }
   if (!r.ok) {
     const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "启动失败"; } })();
-    if (mode === "custom" && !root) { /* 从模式按钮点进来 → 展开输入框 */ $("custom-box").classList.remove("hidden"); return; }
+    if (mode === "custom" && !root) { /* 从按钮点进来 → 展开输入框 */ $("custom-box").classList.remove("hidden"); return; }
     alert("扫描启动失败：" + msg);
     return;
   }
@@ -89,42 +91,69 @@ function pollStatus() {
   }, 600);
 }
 
-/* ---------- 报告渲染：总览 → Top → 建议 → 三灯 → 长期 ---------- */
+/* ---------- 报告渲染 ---------- */
 async function loadReport() {
+  const [, dt] = await api("/api/disks");
+  const disks = JSON.parse(dt).disks;
   const [r, t] = await api("/api/report");
   if (!r.ok) { pollStatus(); return; }
   const rep = JSON.parse(t);
-  renderOverview(rep);
+  renderOverview(rep, disks);
   renderTop(rep);
   renderAdvice(rep);
   renderTiers(rep);
   ["overview", "toplists", "advice", "tiers", "longterm"].forEach((id) => $(id).classList.remove("hidden"));
 }
 
-function renderOverview(rep) {
+function driveOf(root) {
+  const m = String(root).match(/^([A-Za-z]):/);
+  return m ? m[1].toUpperCase() + ":" : "";
+}
+
+function renderOverview(rep, disks) {
   const g = rep.tiers.green.total, y = rep.tiers.yellow.total, rr = rep.tiers.red.total;
   const other = rep.tiers.other || 0;
-  const total = rep.stats.total_size;
-  const seg = (v) => `<span class="${v.cls}" style="width:${(v.v / (total || 1) * 100).toFixed(2)}%"></span>`;
-  let html = "";
-  rep.roots.forEach((root) => {
-    html += `<div class="disk-line"><span>📦 ${esc(root)}</span><span>扫描到 ${human(total)}</span></div>`;
-  });
-  html += `<div class="seg-bar">` +
+  const total = rep.stats.total_size || 1;
+  const rootDrive = driveOf(rep.roots[0]);
+  const disk = disks.find((d) => (d.letter || "").toUpperCase().startsWith(rootDrive)) ||
+               disks.find((d) => d.type === "fixed") || { total: 0, used: 0, free: 0 };
+  const seg = (v) => `<span class="${v.cls}" style="width:${(v.v / total * 100).toFixed(2)}%"></span>`;
+
+  let html = `<div class="stat-row">
+    <div class="stat"><div class="lab">${esc(rootDrive)} 总容量</div><div class="num">${human(disk.total)}</div></div>
+    <div class="stat"><div class="lab">已用</div><div class="num">${human(disk.used)}</div></div>
+    <div class="stat"><div class="lab">可用</div><div class="num">${human(disk.free)}</div></div>
+  </div>
+  <div class="muted" style="font-size:12px;margin-bottom:6px">本次扫描 ${esc(rep.roots.join("、"))}，扫到 ${human(rep.stats.total_size)}，构成按清理难易分段着色：</div>
+  <div class="seg-bar">` +
     seg({ v: g, cls: "seg-g" }) + seg({ v: y, cls: "seg-y" }) + seg({ v: rr, cls: "seg-r" }) +
-    seg({ v: other, cls: "seg-b" }) + `</div>`;
-  html += `<div class="pills">
+    seg({ v: other, cls: "seg-b" }) + `</div>
+  <div class="pills">
     <span class="pill g">🟢 可自动清 约 ${human(g)}</span>
-    <span class="pill y">🟡 需人工判 约 ${human(y)}</span>
-    <span class="pill r">🔴 别手动删 约 ${human(rr)}</span>
+    <span class="pill y">🟡 需手动判 约 ${human(y)}</span>
+    <span class="pill r">🔴 谨慎清理 约 ${human(rr)}</span>
     <span class="pill b">系统及其他 约 ${human(other)}</span>
   </div>`;
-  html += `<p class="muted" style="font-size:13px;margin:8px 0 0">
-    文件 ${rep.stats.files.toLocaleString()} 个 / 文件夹 ${rep.stats.dirs.toLocaleString()} 个` +
-    (rep.stats.denied ? ` · ${rep.stats.denied} 处无权限跳过` : "") +
-    (rep.stats.truncated ? ` · ${rep.stats.truncated} 个目录为快捷方式/联接已停步` : "") +
-    (rep.stats.excluded ? ` · ${rep.stats.excluded} 个系统目录按规则跳过` : "") + `</p>`;
   $("overview-body").innerHTML = html;
+
+  /* 折叠区：其他盘 / 文件统计 / 空间地图 */
+  let extra = "";
+  const others = disks.filter((d) => d.type === "fixed" && d.total > 0 &&
+    !(d.letter || "").toUpperCase().startsWith(rootDrive));
+  if (others.length) {
+    extra += `<div class="sub-title2">其他盘</div>`;
+    others.forEach((d) => {
+      const pct = (d.used / d.total * 100).toFixed(1);
+      extra += `<div class="other-disk"><span class="od-letter">${esc(d.letter)}</span>` +
+        `<span class="od-bar"><span class="od-fill" style="width:${pct}%"></span></span>` +
+        `<span class="od-num">${human(d.used)} / ${human(d.total)}</span></div>`;
+    });
+  }
+  extra += `<div class="stat-line">文件 ${rep.stats.files.toLocaleString()} 个 · 文件夹 ${rep.stats.dirs.toLocaleString()} 个` +
+    (rep.stats.denied ? ` · ${rep.stats.denied} 处无权限跳过` : "") +
+    (rep.stats.truncated ? ` · ${rep.stats.truncated} 个联接/快捷方式已停步` : "") +
+    (rep.stats.excluded ? ` · ${rep.stats.excluded} 个系统目录按规则跳过` : "") + `</div>`;
+  $("overview-extra").innerHTML = extra;
 
   const tm = $("treemap");
   tm.innerHTML = "";
@@ -143,35 +172,28 @@ function renderOverview(rep) {
 }
 
 function renderTop(rep) {
-  const fill = (ol, list) => {
-    ol.innerHTML = "";
-    list.forEach((it) => {
-      const li = document.createElement("li");
-      li.innerHTML = `<span class="s">${human(it.size)}</span> <span class="p" title="${esc(it.path)}">${esc(it.path)}</span>`;
-      ol.appendChild(li);
-    });
-  };
-  fill($("top-files"), rep.top_files);
-  fill($("top-dirs"), rep.top_dirs);
+  document.querySelector('[data-field="topcount"]').textContent =
+    `大文件夹 · 共 ${rep.top_dirs.length} 个`;
+  let html = `<table class="top-table">`;
+  rep.top_dirs.slice(0, 10).forEach((it, i) => {
+    html += `<tr><td class="rk">${i + 1}</td><td class="sz">${human(it.size)}</td>` +
+      `<td class="pt" title="${esc(it.path)}">${esc(it.path)}</td></tr>`;
+  });
+  html += `</table>`;
+  $("top-body").innerHTML = html;
 }
-document.querySelectorAll(".tab-btn").forEach((b) => {
-  b.onclick = () => {
-    document.querySelectorAll(".tab-btn").forEach((x) => x.classList.remove("active"));
-    b.classList.add("active");
-    $("top-files").classList.toggle("hidden", b.dataset.tab !== "files");
-    $("top-dirs").classList.toggle("hidden", b.dataset.tab !== "dirs");
-  };
-});
 
 function renderAdvice(rep) {
   const g = rep.tiers.green, y = rep.tiers.yellow, rr = rep.tiers.red;
-  const parts = [];
-  parts.push(`这次在 <b>${rep.roots.map(esc).join("、")}</b> 一共看到 <b>${human(rep.stats.total_size)}</b>。`);
-  if (g.total > 0) parts.push(`最划算的第一步：清理 🟢 <b>${g.items.length} 项可自动清理</b>（约 ${human(g.total)}），删了也不心疼。`);
-  if (y.total > 0) parts.push(`🟡 还有 <b>${y.items.length} 项</b>（约 ${human(y.total)}）需要你自己看一眼再定。`);
-  if (rr.total > 0) parts.push(`🔴 <b>${rr.items.length} 项</b>（约 ${human(rr.total)}）是软件本体或数据，<b>别手动删</b>。`);
-  if (rep.dup_waste > 0) parts.push(`另外发现 <b>${rep.dup.groups} 组重复文件</b>，同一份内容存了好几遍，最多能再省约 <b>${human(rep.dup_waste)}</b>。`);
-  $("advice-text").innerHTML = parts.join(" ");
+  $("advice-lead").textContent =
+    `最可动的空间来自下面几处；先清不打紧的，再自己拿主意的，别碰别手动删的。`;
+  const items = [];
+  if (g.total > 0) items.push(`先清 🟢 <b>${g.items.length} 项可自动清理</b>（约 ${human(g.total)}）——都是缓存临时文件，删了也不心疼。`);
+  if (y.total > 0) items.push(`🟡 <b>${y.items.length} 项</b>（约 ${human(y.total)}）点开「打开位置」亲眼看一眼再决定。`);
+  if (rr.total > 0) items.push(`🔴 <b>${rr.items.length} 项</b>（约 ${human(rr.total)}）是软件本体或数据，<b>别手动删</b>，按卡片里的正规途径走。`);
+  if (rep.dup_waste > 0) items.push(`发现 <b>${rep.dup.groups} 组重复文件</b>，同一份内容存了好几遍，处理掉最多再省约 <b>${human(rep.dup_waste)}</b>。`);
+  if (!items.length) items.push("这次扫描没发现可清理的内容，空间很干净。");
+  $("advice-list").innerHTML = items.map((s) => `<li>${s}</li>`).join("");
   const note = $("denied-note");
   if (rep.stats.denied || rep.stats.truncated || rep.stats.excluded) {
     note.classList.remove("hidden");
@@ -184,8 +206,7 @@ function tierCard(tier, item) {
   const node = tpl.content.cloneNode(true);
   const q = (f) => node.querySelector(`[data-field="${f}"]`);
   q("label").textContent = item.label;
-  q("places").textContent = item.places > 1 ? `${item.places} 处` : "1 处";
-  q("size").textContent = `${human(item.size)} · ${item.files} 个文件`;
+  q("size").textContent = `约 ${human(item.size)}`;
   q("what").textContent = item.what;
   q("can_delete").textContent = item.can_delete;
   q("consequence").textContent = item.consequence;
@@ -252,18 +273,20 @@ function tierCard(tier, item) {
 
 function renderTiers(rep) {
   const heads = {
-    green: "🟢 可自动清理（点开看详情，可直接移到回收站）",
-    yellow: "🟡 需人工判断（先「打开位置」看一眼）",
-    red: "🔴 谨慎清理（别手删，看正规途径）",
+    green: ["🟢 可自动清理（缓存/临时文件，可再生）", "green"],
+    yellow: ["🟡 需人工判断（可能是你要的东西）", "yellow"],
+    red: ["🔴 谨慎清理（建议走正规途径，别手动删）", "red"],
   };
   ["green", "yellow", "red"].forEach((tier) => {
     const box = $("tier-" + tier);
-    box.innerHTML = `<div class="tier-head">${heads[tier]}</div>`;
     const items = rep.tiers[tier].items || [];
+    const [title] = heads[tier];
     if (!items.length) {
-      box.innerHTML += `<p class="muted" style="font-size:13px">这次扫描里没有这类内容。</p>`;
+      box.innerHTML = `<div class="tier-head muted" style="opacity:.6">${title} · 这次没有</div>`;
       return;
     }
+    const total = rep.tiers[tier].total;
+    box.innerHTML = `<div class="tier-head">${title} <span class="count-badge">${items.length} 项 · 约 ${human(total)}</span></div>`;
     items.forEach((it) => box.appendChild(tierCard(tier, it)));
   });
 }
