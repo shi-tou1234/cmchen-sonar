@@ -71,7 +71,8 @@ function pollStatus() {
     const [r, t] = await api("/api/status");
     const st = JSON.parse(t);
     $("prog-text").textContent =
-      (st.phase === "dedup" ? "正在找重复文件…" :
+      (st.phase === "dedup" ? "正在找重复文件…（要读文件内容，这一步最慢，别关）" +
+         (st.roots_total > 1 ? `（第 ${st.roots_done + 1}/${st.roots_total} 块盘）` : "") :
        st.phase === "scanning" ?
          `已看 ${st.files.toLocaleString()} 个文件，合计 ${human(st.bytes)}` +
          (st.roots_total > 1 ? `（第 ${st.roots_done + 1}/${st.roots_total} 块盘）` : "") +

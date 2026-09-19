@@ -326,9 +326,18 @@ static DWORD WINAPI scan_thread(LPVOID arg)
         }
     }
     status_set("dedup", NULL);
+    /* 去重是重活（要读文件内容），必须在锁外跑；每完成一块盘持锁发布一次，
+     * 否则整段去重期间 /api/status 全部被堵死——页面表现为"扫一半卡住"（已实测复现过）。 */
+    for (int i = 0; i < g_srv.nscanners; i++) {
+        DupGroup *gs = NULL;
+        int ng = dup_run(g_srv.scanners[i], &gs);
+        EnterCriticalSection(&g_srv.lock);
+        g_srv.dups[i] = gs;
+        g_srv.ndups[i] = ng;
+        g_srv.roots_done = i + 1;
+        LeaveCriticalSection(&g_srv.lock);
+    }
     EnterCriticalSection(&g_srv.lock);
-    for (int i = 0; i < g_srv.nscanners; i++)
-        g_srv.ndups[i] = dup_run(g_srv.scanners[i], &g_srv.dups[i]);
     snprintf(g_srv.phase, sizeof g_srv.phase, "ready");
     g_srv.scanning = 0;
     g_srv.cur[0] = 0;
