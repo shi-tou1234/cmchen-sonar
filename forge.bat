@@ -19,7 +19,7 @@ if "%1"=="clean" goto clean
 goto cli
 
 :cli
-%GCC% %FLAGS% -Ithird_party %CLI_SRC% build\resources.o -s -o build\cmchen-panorama.exe -lbcrypt -lshell32 -lole32 -lws2_32
+%GCC% %FLAGS% -Ithird_party %CLI_SRC% build\resources.o -s -o build\cmchen-panova.exe -lbcrypt -lshell32 -lole32 -lws2_32
 if errorlevel 1 exit /b 1
 echo BUILD_OK
 exit /b 0
