@@ -213,7 +213,8 @@ function renderDup(rep) {
     const d = document.createElement("details");
     d.className = "tier-item";
     const waste = grp.size * (grp.members.length - 1);
-    d.innerHTML = `<summary><span class="t-label">同内容 × ${grp.members.length} 份</span>` +
+    const base0 = (grp.members[0] || "").split("/").pop() || "文件";
+    d.innerHTML = `<summary><span class="t-label">同内容 × ${grp.members.length} 份（${esc(base0)}）</span>` +
       `<span class="t-size">约 ${human(grp.size)} / 份 · 可省 ${human(waste)}</span></summary>` +
       `<div class="t-body"><div class="sub-list"></div></div>`;
     const list = d.querySelector(".sub-list");
@@ -263,6 +264,13 @@ function renderDup(rep) {
     });
     body.appendChild(d);
   });
+  if (rep.dup.groups > (rep.dup.items || []).length) {
+    const more = document.createElement("p");
+    more.className = "muted";
+    more.style.fontSize = "12px";
+    more.textContent = `列表只展开最大的 ${rep.dup.items.length} 组（都是能省最多的），其余 ${rep.dup.groups - rep.dup.items.length} 组更小。`;
+    body.appendChild(more);
+  }
 }
 
 function renderAdvice(rep) {

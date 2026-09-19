@@ -164,3 +164,4 @@
   （每组折叠卡：首份「建议保留」、其余逐个移回收站）③执行建议卡「↻ 重新扫描」按钮（复用 lastScan）。
 - 小修：pollStatus 失联提示（服务被关不再静默）；SetConsoleOutputCP(65001) 控制台 UTF-8；Top 榜 pagefile/hiberfil/swapfile.sys 标「系统文件，别动」。
 - 回归：accept_web WEB ACCEPT PASS (16)；run_tests ALL PASS assertions=66 skipped=0（新基线 66）。
+- 补充：重复文件组摘要带首份文件名；列表>50 组时注明"只展开最大的 50 组"。
