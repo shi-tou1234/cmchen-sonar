@@ -27,6 +27,7 @@
   --eq5: cubic-bezier(0.22, 1, 0.36, 1); /* ease-out-quint */
   --ex: cubic-bezier(0.16, 1, 0.3, 1);   /* ease-out-expo */
   --serif: Georgia, "Times New Roman", "STZhongsong", "SimSun", serif;
+  --num: "Palatino Linotype", "Book Antiqua", "Times New Roman", serif;
   --mono: "Cascadia Mono", Consolas, "Courier New", monospace;
 }
 
@@ -193,8 +194,8 @@ button:focus-visible, .crumb:focus-visible { outline: 2px solid var(--gold); out
 }
 .prog-hero { display: flex; align-items: center; gap: 26px; margin: 8px 0 4px; }
 .prog-pct {
-  font: 700 78px/1 var(--serif); color: var(--ink);
-  font-variant-numeric: tabular-nums; letter-spacing: -.02em; flex: none;
+  font: 700 78px/1 var(--num); color: var(--ink);
+  font-variant-numeric: lining-nums tabular-nums; letter-spacing: 0; flex: none;
 }
 .prog-pct em { font-style: normal; font-size: 34px; color: var(--ink-3); margin-left: 2px; }
 .prog-side { min-width: 0; flex: 1; }
@@ -488,4 +489,22 @@ body.dark-mode ::selection { background: rgba(169,126,36,.45); }
   .stat .num { font-size: 28px; }
   .custom-box { flex-direction: column; align-items: stretch; }
   .sub-row { flex-direction: column; align-items: flex-start; gap: 4px; }
+}
+
+/* ===== 主题切换圆形揭示（学习 blog-starter：旧快照静止在下，新快照圆形裁剪扩散） ===== */
+html.ds-vt::view-transition-old(root),
+html.ds-vt::view-transition-new(root) { mix-blend-mode: normal; }
+html.ds-vt::view-transition-old(root) { animation: none; opacity: 1; z-index: 1; }
+html.ds-vt::view-transition-new(root) {
+  /* ds-reveal 关键帧由脚本按按钮位置动态注入；linear 避免缓动尾段与快照移除叠加跳变 */
+  animation: ds-reveal 0.52s linear both; opacity: 1; z-index: 2;
+}
+html.ds-vt *, html.ds-vt *::before, html.ds-vt *::after { transition: none !important; }
+
+/* 降级（无 View Transitions）：整体轻微沉降提示变化 */
+html.ds-anim body { animation: ds-settle 0.36s ease-out both; }
+@keyframes ds-settle { from { opacity: 0.72; filter: saturate(0.82); } to { opacity: 1; filter: saturate(1); } }
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }

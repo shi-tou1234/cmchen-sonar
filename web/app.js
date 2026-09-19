@@ -36,11 +36,49 @@ window.addEventListener("unhandledrejection", (e) => {
   document.title = "ERR:" + ((e.reason && e.reason.message) || e.reason);
 });
 
-/* 明暗切换：默认跟随系统，点一下强制切换并记住 */
-$("theme-btn").onclick = () => {
-  const dark = document.body.classList.toggle("dark-mode");
+/* 明暗切换：默认跟随系统，点一下强制切换并记住。
+ * 动画学习 blog-starter：优先 View Transitions 以按钮为圆心的圆形揭示；
+ * 不支持的浏览器降级为整体轻微沉降；reduced-motion 下全部关闭。 */
+const themeRevealStyle = document.createElement("style");
+document.head.appendChild(themeRevealStyle);
+let themeAnimTimer = 0;
+
+function applyTheme(dark) {
+  document.body.classList.toggle("dark-mode", dark);
   document.body.classList.toggle("light-mode", !dark);
   localStorage.setItem("ds-theme", dark ? "dark" : "light");
+}
+
+$("theme-btn").onclick = (ev) => {
+  const nextDark = !document.body.classList.contains("dark-mode");
+  const motionOK = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (document.startViewTransition && motionOK) {
+    const rect = ev.currentTarget.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + 20;
+    /* circle() 的百分比半径相对 hypot(宽,高)/√2 解析；用百分比避免高 DPR 下半径缩水 */
+    const ref = Math.hypot(innerWidth, innerHeight) / Math.SQRT2;
+    const rp = (radius / ref) * 100;
+    const xp = ((x / innerWidth) * 100).toFixed(4);
+    const yp = ((y / innerHeight) * 100).toFixed(4);
+    themeRevealStyle.textContent =
+      `@keyframes ds-reveal { from { clip-path: circle(0% at ${xp}% ${yp}%); } ` +
+      `to { clip-path: circle(${rp.toFixed(4)}% at ${xp}% ${yp}%); } }`;
+    document.documentElement.classList.add("ds-vt");
+    const vt = document.startViewTransition(() => applyTheme(nextDark));
+    vt.finished.catch(() => {}).finally(() => document.documentElement.classList.remove("ds-vt"));
+    return;
+  }
+  applyTheme(nextDark);
+  if (motionOK) {
+    const root = document.documentElement;
+    root.classList.remove("ds-anim");
+    void root.offsetWidth;
+    root.classList.add("ds-anim");
+    window.clearTimeout(themeAnimTimer);
+    themeAnimTimer = window.setTimeout(() => root.classList.remove("ds-anim"), 400);
+  }
 };
 (() => {
   const t = localStorage.getItem("ds-theme");
@@ -99,7 +137,7 @@ function pollStatus() {
       st = JSON.parse(t);
     } catch (e) { st = null; }
     if (!st) {
-      $("prog-text").textContent = "服务没响应了——黑窗可能被关掉了。重新双击 dsight.exe 即可恢复。";
+      $("prog-text").textContent = "服务没响应了——黑窗可能被关掉了。重新打开 cmchen DiskScope 即可恢复。";
       $("prog-fill").style.opacity = "0.25"; /* 进度条原地变淡表示失联，不再假装 100% */
       $("prog-pct").parentElement.style.opacity = ".35";
       return;
@@ -111,9 +149,12 @@ function pollStatus() {
          `已看 ${st.files.toLocaleString()} 个文件，合计 ${human(st.bytes)}` +
          (st.roots_total > 1 ? `（第 ${st.roots_done + 1}/${st.roots_total} 块盘）` : "") :
        st.phase === "error" ? "扫描出错：" + st.error : "准备中…");
-    const pct = st.roots_total > 0
-      ? Math.round(((st.roots_done + (st.phase === "dedup" ? 1 : 0)) / st.roots_total) * 100) : 8;
-    $("prog-fill").style.width = pct + "%";
+    /* 百分比口径：扫描中=已完成盘数+当前盘按半程计（封顶 99，避免"没完却 100%"）；
+     * 找重复/完成=100。旧公式在去重阶段 +1 会单盘冲到 200%。 */
+    const pct = st.phase === "dedup" ? 100
+      : st.roots_total > 0 ? Math.min(99, Math.round(((st.roots_done + (st.phase === "scanning" ? 0.5 : 0)) / st.roots_total) * 100))
+      : 8;
+    $("prog-fill").style.width = Math.min(100, pct) + "%";
     $("prog-pct").textContent = pct;                       /* 舞台大百分比 */
     $("prog-files").textContent = (st.files || 0).toLocaleString();
     /* 实时文件流：最近发现的条目名，旧的淡出新的一进来 */

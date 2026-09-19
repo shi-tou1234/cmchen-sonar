@@ -15,6 +15,7 @@
 #include "dedup.h"
 #include "trash.h"
 #include "treemap.h"
+#include "webassets.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <bcrypt.h>
@@ -1132,21 +1133,31 @@ static void serve_static(SOCKET c, const char *urlpath, const char *set_cookie)
     }
     char full[2048];
     snprintf(full, sizeof full, "%s%s", g_srv.webroot, urlpath);
+    /* 磁盘优先（开发态可热改 web/）；miss 时回退到内嵌资源——单 exe 分发也带完整界面 */
     wchar_t *w = fs_utf8_to_utf16(full, -1);
     if (!w) { send_json(c, 404, "{\"error\":\"not found\"}"); return; }
     FILE *f = _wfopen(w, L"rb");
     free(w);
-    if (!f) { send_json(c, 404, "{\"error\":\"not found\"}"); return; }
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (sz < 0) { fclose(f); send_json(c, 404, "{\"error\":\"not found\"}"); return; }
-    char *buf = (char *)malloc((size_t)sz + 1);
-    if (!buf) { fclose(f); send_json(c, 500, "{\"error\":\"oom\"}"); return; }
-    size_t rd = fread(buf, 1, (size_t)sz, f);
-    fclose(f);
-    send_resp_ex(c, 200, mime, buf, rd, set_cookie);
-    free(buf);
+    if (f) {
+        fseek(f, 0, SEEK_END);
+        long sz = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (sz < 0) { fclose(f); send_json(c, 404, "{\"error\":\"not found\"}"); return; }
+        char *buf = (char *)malloc((size_t)sz + 1);
+        if (!buf) { fclose(f); send_json(c, 500, "{\"error\":\"oom\"}"); return; }
+        size_t rd = fread(buf, 1, (size_t)sz, f);
+        fclose(f);
+        send_resp_ex(c, 200, mime, buf, rd, set_cookie);
+        free(buf);
+        return;
+    }
+    for (const WebAsset *a = ds_web_assets; a->path; a++) {
+        if (!strcmp(a->path, urlpath)) {
+            send_resp_ex(c, 200, mime, (const char *)a->data, a->len, set_cookie);
+            return;
+        }
+    }
+    send_json(c, 404, "{\"error\":\"not found\"}");
 }
 
 static int under_scanned_root(const char *path_utf8, int allow_root)
@@ -1179,6 +1190,7 @@ int web_serve(int port, const char *autostart_root_utf8)
 {
     WSADATA wsa;
     SetConsoleOutputCP(65001); /* 控制台按 UTF-8 显示（SERVE 行的中文路径不再乱码） */
+    SetConsoleTitleW(L"cmchen DiskScope");
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { printf("SERVE_FAIL wsastartup\n"); return 1; }
     InitializeCriticalSection(&g_srv.lock);
     snprintf(g_srv.phase, sizeof g_srv.phase, "idle");

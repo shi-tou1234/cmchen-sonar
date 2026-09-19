@@ -1,0 +1,24 @@
+/* cmchen DiskScope — 应用图标与版本信息（windres 编译） */
+1 ICON "app.ico"
+
+1 VERSIONINFO
+FILEVERSION     1,0,0,0
+PRODUCTVERSION  1,0,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404B0"
+    BEGIN
+      VALUE "FileDescription", "cmchen DiskScope - 磁盘空间管家"
+      VALUE "ProductName",     "cmchen DiskScope"
+      VALUE "FileVersion",     "1.0.0.0"
+      VALUE "ProductVersion",  "1.0.0.0"
+      VALUE "OriginalFilename","cmchen-diskscope.exe"
+      VALUE "LegalCopyright",  "cmchen"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0804, 1200
+  END
+END
