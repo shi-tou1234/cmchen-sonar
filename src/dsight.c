@@ -12,6 +12,7 @@
 #include "trash.h"
 #include "snap.h"
 #include "plan.h"
+#include "webserver.h"
 
 /* 定长 K 堆收集 Top-K：want_dir=0 只文件；=1 只目录（排除根与 trunc）。
  * 选择算法=src/topk.c 自建小顶堆；输出排序用 tk_sorted（堆排+小规模稳定 tie 排序）。 */
@@ -149,6 +150,15 @@ int main(void)
             printf("\n");
             plan_free(p);
         }
+    } else if (a.argc >= 2 && strcmp(a.argv[1], "--serve") == 0) {
+        int port = 0;
+        const char *rootarg = NULL;
+        for (int i = 2; i + 1 < a.argc; i++) {
+            if (strcmp(a.argv[i], "--port") == 0) port = atoi(a.argv[i + 1]);
+            else if (strcmp(a.argv[i], "--root") == 0) rootarg = a.argv[i + 1];
+        }
+        rc = web_serve(port, rootarg);
+        if (rc) printf("SERVE_EXIT %d\n", rc);
     } else if (a.argc >= 4 && strcmp(a.argv[1], "--dup-json") == 0) {
         Scanner *s = scan_begin(a.argv[2]);
         if (!s) { printf("SCAN_FAIL oom\n"); rc = 1; }

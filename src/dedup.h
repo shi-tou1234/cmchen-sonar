@@ -5,7 +5,8 @@
 
 #include "scan.h"
 
-typedef struct { uint64_t size; int *members; int n; } DupGroup;
+typedef struct { uint64_t size; uint64_t hash; int *members; int n; } DupGroup;
+/* hash = 全量 xxh64（组内成员一致）；跨 Scanner 合并组时按 (size,hash) 精确配对，防同大小异内容假并 */
 
 /* 运行扫描；返回组数（malloc 数组，dup_free 释放）。out 可为 NULL 只计数。 */
 int dup_run(const Scanner *s, DupGroup **out);

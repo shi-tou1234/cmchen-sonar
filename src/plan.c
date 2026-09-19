@@ -84,6 +84,42 @@ int plan_print_json(const ScanPlan *p, FILE *f)
     return 0;
 }
 
+int plan_json_buf(const ScanPlan *p, char *buf, size_t bufsz)
+{
+    if (!p) return -1;
+    /* 长度估算：上界 = 3 + 每串 *2（转义） + 分隔，足够小表 */
+    size_t need = 32;
+    for (int i = 0; i < p->nroots; i++) need += strlen(p->roots[i]) * 2 + 4;
+    for (int i = 0; i < p->nexcluded; i++) need += strlen(p->excluded[i]) * 2 + 4;
+    need += 16;
+    if (!buf) return (int)need;
+    if (bufsz < need + 1) return -1;
+    /* 直接拼装 */
+    size_t off = 0;
+    off += (size_t)snprintf(buf + off, bufsz - off, "{\"roots\":[");
+    for (int i = 0; i < p->nroots; i++) {
+        if (i) off += (size_t)snprintf(buf + off, bufsz - off, ",");
+        off += (size_t)snprintf(buf + off, bufsz - off, "\"");
+        for (const char *s = p->roots[i]; *s; s++) {
+            if (*s == '"' || *s == '\\') off += (size_t)snprintf(buf + off, bufsz - off, "\\");
+            off += (size_t)snprintf(buf + off, bufsz - off, "%c", *s);
+        }
+        off += (size_t)snprintf(buf + off, bufsz - off, "\"");
+    }
+    off += (size_t)snprintf(buf + off, bufsz - off, "],\"excluded\":[");
+    for (int i = 0; i < p->nexcluded; i++) {
+        if (i) off += (size_t)snprintf(buf + off, bufsz - off, ",");
+        off += (size_t)snprintf(buf + off, bufsz - off, "\"");
+        for (const char *s = p->excluded[i]; *s; s++) {
+            if (*s == '"' || *s == '\\') off += (size_t)snprintf(buf + off, bufsz - off, "\\");
+            off += (size_t)snprintf(buf + off, bufsz - off, "%c", *s);
+        }
+        off += (size_t)snprintf(buf + off, bufsz - off, "\"");
+    }
+    snprintf(buf + off, bufsz - off, "]}");
+    return (int)off;
+}
+
 void plan_free(ScanPlan *p)
 {
     if (!p) return;

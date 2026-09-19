@@ -20,6 +20,8 @@ typedef struct {
 /* mode = "full"|"quick"|"custom"；custom 必须给非空 custom_root。失败返回 NULL。 */
 ScanPlan *plan_build(const char *mode, const char *custom_root);
 int plan_print_json(const ScanPlan *p, FILE *f);
+/* 写入缓冲区（NUL 结尾）；buf=NULL 时返回所需字节数（不含 NUL）；空间不足返回 -1 */
+int plan_json_buf(const ScanPlan *p, char *buf, size_t bufsz);
 void plan_free(ScanPlan *p);
 
 #endif

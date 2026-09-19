@@ -1,0 +1,1030 @@
+/* 最小 HTTP/1.1 服务（winsock2 手写，无第三方依赖）：
+ * 主线程 accept+应答（Connection: close），扫描在独立线程分帧推进。
+ * 共享状态一把 CRITICAL_SECTION：扫描线程只在批间隙写 status；
+ * 结果（Scanner/DupGroup）的读取门槛=phase=="ready"（在锁内置位），
+ * 重扫时在锁内先释放旧结果——报告构建全程持锁，天然互斥。 */
+#define WIN32_LEAN_AND_MEAN 1
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include "webserver.h"
+#include "fsutil.h"
+#include "scan.h"
+#include "plan.h"
+#include "rules.h"
+#include "topk.h"
+#include "dedup.h"
+#include "trash.h"
+#include "treemap.h"
+#include <windows.h>
+#include <shellapi.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_HEADER (16 * 1024)
+#define MAX_BODY (1024 * 1024)
+#define TOPK 20
+#define TIER_MAX_ITEMS 50
+#define DUP_MAX_ITEMS 50
+
+/* ---------- 内存字符串 ---------- */
+typedef struct { char *buf; size_t len, cap; } SB;
+static void sb_grow(SB *s, size_t l)
+{
+    while (s->len + l + 1 > s->cap) {
+        size_t nc = s->cap ? s->cap * 2 : 4096;
+        char *p = (char *)realloc(s->buf, nc);
+        if (!p) return;
+        s->buf = p; s->cap = nc;
+    }
+}
+static void sb_addn(SB *s, const char *str, size_t l)
+{
+    sb_grow(s, l);
+    if (!s->buf) return;
+    memcpy(s->buf + s->len, str, l);
+    s->buf[s->len + l] = 0;
+    s->len += l;
+}
+static void sb_add(SB *s, const char *str) { sb_addn(s, str, strlen(str)); }
+/* JSON 字符串字面量（转义；UTF-8 原样透传） */
+static void sb_json_str(SB *s, const char *str)
+{
+    sb_addn(s, "\"", 1);
+    for (const char *p = str; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c == '"' || c == '\\') { sb_addn(s, "\\", 1); sb_addn(s, p, 1); }
+        else if (c < 0x20) {
+            char t[8];
+            snprintf(t, sizeof t, "\\u%04x", c);
+            sb_add(s, t);
+        } else sb_addn(s, p, 1);
+    }
+    sb_addn(s, "\"", 1);
+}
+
+/* ---------- 请求体 JSON 取串（覆盖 JSON.stringify 标准转义） ---------- */
+static int hexv(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+static void utf8_from_codepoint(SB *out, unsigned u)
+{
+    char t[4]; int n;
+    if (u < 0x80) { t[0] = (char)u; n = 1; }
+    else if (u < 0x800) { t[0] = (char)(0xC0 | (u >> 6)); t[1] = (char)(0x80 | (u & 0x3F)); n = 2; }
+    else if (u < 0x10000) { t[0] = (char)(0xE0 | (u >> 12)); t[1] = (char)(0x80 | ((u >> 6) & 0x3F)); t[2] = (char)(0x80 | (u & 0x3F)); n = 3; }
+    else { t[0] = (char)(0xF0 | (u >> 18)); t[1] = (char)(0x80 | ((u >> 12) & 0x3F)); t[2] = (char)(0x80 | ((u >> 6) & 0x3F)); t[3] = (char)(0x80 | (u & 0x3F)); n = 4; }
+    sb_addn(out, t, (size_t)n);
+}
+/* 从 JSON 对象体取 key 的字符串值；缺失返回 NULL（malloc，调用方 free） */
+static char *json_get_string(const char *body, const char *key)
+{
+    if (!body) return NULL;
+    size_t klen = strlen(key);
+    for (const char *p = body; (p = strstr(p, key)) != NULL; p += klen) {
+        if (!(p > body && p[-1] == '"' && p[klen] == '"')) continue;
+        const char *v = p + klen + 1;
+        while (*v == ' ' || *v == '\t') v++;
+        if (*v != ':') continue;
+        v++;
+        while (*v == ' ' || *v == '\t' || *v == '\r' || *v == '\n') v++;
+        if (*v != '"') continue;
+        v++;
+        SB out; out.buf = NULL; out.len = out.cap = 0;
+        while (*v && *v != '"') {
+            if (*v == '\\' && v[1]) {
+                v++;
+                switch (*v) {
+                    case '"': sb_addn(&out, "\"", 1); break;
+                    case '\\': sb_addn(&out, "\\", 1); break;
+                    case '/': sb_addn(&out, "/", 1); break;
+                    case 'n': sb_addn(&out, "\n", 1); break;
+                    case 't': sb_addn(&out, "\t", 1); break;
+                    case 'r': sb_addn(&out, "\r", 1); break;
+                    case 'b': sb_addn(&out, "\b", 1); break;
+                    case 'f': sb_addn(&out, "\f", 1); break;
+                    case 'u': {
+                        if (hexv(v[1]) >= 0 && hexv(v[2]) >= 0 && hexv(v[3]) >= 0 && hexv(v[4]) >= 0) {
+                            unsigned u = (unsigned)hexv(v[1]) << 12 | (unsigned)hexv(v[2]) << 8 |
+                                         (unsigned)hexv(v[3]) << 4 | (unsigned)hexv(v[4]);
+                            v += 4;
+                            if (u >= 0xD800 && u <= 0xDBFF && v[1] == '\\' && v[2] == 'u' &&
+                                hexv(v[3]) >= 0 && hexv(v[4]) >= 0 && hexv(v[5]) >= 0 && hexv(v[6]) >= 0) {
+                                unsigned lo = (unsigned)hexv(v[3]) << 12 | (unsigned)hexv(v[4]) << 8 |
+                                              (unsigned)hexv(v[5]) << 4 | (unsigned)hexv(v[6]);
+                                if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                                    u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00);
+                                    v += 6;
+                                }
+                            }
+                            utf8_from_codepoint(&out, u);
+                        }
+                        break;
+                    }
+                    default: sb_addn(&out, v, 1); break;
+                }
+                v++;
+            } else {
+                sb_addn(&out, v, 1);
+                v++;
+            }
+        }
+        if (!out.buf) sb_addn(&out, "", 0);
+        return out.buf;
+    }
+    return NULL;
+}
+
+static char *url_decode(const char *s)
+{
+    SB out; out.buf = NULL; out.len = out.cap = 0;
+    for (; *s; s++) {
+        if (*s == '%' && hexv(s[1]) >= 0 && hexv(s[2]) >= 0) {
+            char t = (char)((hexv(s[1]) << 4) | hexv(s[2]));
+            sb_addn(&out, &t, 1);
+            s += 2;
+        } else if (*s == '+') sb_addn(&out, " ", 1);
+        else sb_addn(&out, s, 1);
+    }
+    if (!out.buf) sb_addn(&out, "", 0);
+    return out.buf;
+}
+
+/* ---------- 路径工具 ---------- */
+static char *lower_slash(const char *path)
+{
+    size_t n = strlen(path);
+    char *d = (char *)malloc(n + 1);
+    if (!d) return NULL;
+    for (size_t i = 0; i < n; i++) {
+        char c = path[i] == '\\' ? '/' : path[i];
+        d[i] = (char)tolower((unsigned char)c);
+    }
+    d[n] = 0;
+    return d;
+}
+static char *abs_path(const char *utf8)
+{
+    wchar_t *w = fs_utf8_to_utf16(utf8, -1);
+    if (!w) return NULL;
+    size_t need = GetFullPathNameW(w, 0, NULL, NULL);
+    wchar_t *wa = (wchar_t *)malloc((need + 2) * sizeof(wchar_t));
+    char *out = NULL;
+    if (wa && GetFullPathNameW(w, (DWORD)need + 2, wa, NULL)) out = fs_utf16_to_utf8(wa);
+    free(wa); free(w);
+    return out;
+}
+
+/* ---------- 磁盘 ---------- */
+static void emit_disks(SB *out)
+{
+    wchar_t buf[1024];
+    DWORD n = GetLogicalDriveStringsW(1024, buf);
+    sb_add(out, "{\"disks\":[");
+    int first = 1;
+    if (n > 0 && n <= 1024) {
+        for (DWORD i = 0; buf[i]; i += wcslen(buf + i) + 1) {
+            UINT t = GetDriveTypeW(buf + i);
+            const char *type = t == DRIVE_FIXED ? "fixed" : t == DRIVE_REMOVABLE ? "removable"
+                             : t == DRIVE_CDROM ? "cdrom" : t == DRIVE_REMOTE ? "remote" : "other";
+            ULONGLONG total = 0, free64 = 0;
+            wchar_t vol[MAX_PATH + 1] = L"";
+            if (t == DRIVE_FIXED || t == DRIVE_REMOVABLE) {
+                ULARGE_INTEGER a, b, c;
+                if (GetDiskFreeSpaceExW(buf + i, &a, &b, &c)) { total = b.QuadPart; free64 = c.QuadPart; }
+                DWORD sn, mcl, flags;
+                GetVolumeInformationW(buf + i, vol, MAX_PATH, &sn, &mcl, &flags, NULL, 0);
+            }
+            char *lu = fs_utf16_to_utf8(buf + i);
+            char *lab = fs_utf16_to_utf8(vol);
+            if (!first) sb_add(out, ",");
+            first = 0;
+            sb_add(out, "{\"letter\":"); sb_json_str(out, lu ? lu : "");
+            sb_add(out, ",\"label\":"); sb_json_str(out, lab ? lab : "");
+            sb_add(out, ",\"type\":"); sb_json_str(out, type);
+            char num[128];
+            snprintf(num, sizeof num, ",\"total\":%llu,\"used\":%llu,\"free\":%llu}",
+                     (unsigned long long)total,
+                     (unsigned long long)(total > free64 ? total - free64 : 0),
+                     (unsigned long long)free64);
+            sb_add(out, num);
+            free(lu); free(lab);
+        }
+    }
+    sb_add(out, "]}");
+}
+
+/* ---------- 服务器状态 ---------- */
+typedef struct {
+    CRITICAL_SECTION lock;
+    volatile LONG scanning;        /* 0=空闲 1=忙 */
+    char phase[16];                /* idle|scanning|dedup|ready|error */
+    char mode[8];
+    uint64_t files, bytes;
+    char cur[500];
+    int roots_total, roots_done;
+    char error[256];
+    ScanPlan *plan;
+    Scanner **scanners; int nscanners, scan_cap;
+    DupGroup **dups; int *ndups;
+    char webroot[1024];
+} Srv;
+
+static Srv g_srv;
+
+static void status_set(const char *phase, const char *err)
+{
+    EnterCriticalSection(&g_srv.lock);
+    snprintf(g_srv.phase, sizeof g_srv.phase, "%s", phase);
+    if (err) snprintf(g_srv.error, sizeof g_srv.error, "%s", err);
+    else g_srv.error[0] = 0;
+    LeaveCriticalSection(&g_srv.lock);
+}
+
+static void free_results_locked(void)
+{
+    for (int i = 0; i < g_srv.nscanners; i++) {
+        dup_free(g_srv.dups[i], g_srv.ndups[i]);
+        scan_free(g_srv.scanners[i]);
+    }
+    free(g_srv.scanners); free(g_srv.dups); free(g_srv.ndups);
+    g_srv.scanners = NULL; g_srv.dups = NULL; g_srv.ndups = NULL;
+    g_srv.nscanners = 0; g_srv.scan_cap = 0;
+    plan_free(g_srv.plan);
+    g_srv.plan = NULL;
+}
+
+static DWORD WINAPI scan_thread(LPVOID arg)
+{
+    (void)arg;
+    EnterCriticalSection(&g_srv.lock);
+    ScanPlan *plan = g_srv.plan;
+    int n = plan ? plan->nroots : 0;
+    g_srv.roots_total = n;
+    g_srv.roots_done = 0;
+    g_srv.files = g_srv.bytes = 0;
+    LeaveCriticalSection(&g_srv.lock);
+
+    uint64_t prev_files = 0, prev_bytes = 0;
+    for (int i = 0; i < n; i++) {
+        status_set("scanning", NULL);
+        Scanner *s = scan_begin(plan->roots[i]);
+        if (!s) {
+            char msg[160];
+            snprintf(msg, sizeof msg, "scan_begin OOM (%s)", plan->roots[i]);
+            status_set("error", msg);
+            EnterCriticalSection(&g_srv.lock); g_srv.scanning = 0; LeaveCriticalSection(&g_srv.lock);
+            return 0;
+        }
+        scan_set_excludes(s, (const char *const *)plan->excluded, plan->nexcluded);
+        while (!scan_done(s)) {
+            scan_step_ms(s, 40);
+            uint64_t f, d, b;
+            char cur[400];
+            scan_progress(s, &f, &d, &b, cur, sizeof cur);
+            EnterCriticalSection(&g_srv.lock);
+            g_srv.files = prev_files + f;
+            g_srv.bytes = prev_bytes + b;
+            snprintf(g_srv.cur, sizeof g_srv.cur, "%s", cur);
+            LeaveCriticalSection(&g_srv.lock);
+        }
+        if (scan_node_count(s) <= 1 && scan_err(s)) {
+            char msg[220];
+            snprintf(msg, sizeof msg, "root not scannable: %s (%s)", plan->roots[i], scan_err(s));
+            status_set("error", msg);
+            scan_free(s);
+            EnterCriticalSection(&g_srv.lock); g_srv.scanning = 0; LeaveCriticalSection(&g_srv.lock);
+            return 0;
+        }
+        EnterCriticalSection(&g_srv.lock);
+        if (g_srv.nscanners >= g_srv.scan_cap) {
+            int nc = g_srv.scan_cap ? g_srv.scan_cap * 2 : 8;
+            Scanner **ps = (Scanner **)realloc(g_srv.scanners, (size_t)nc * sizeof(Scanner *));
+            DupGroup **pd = (DupGroup **)realloc(g_srv.dups, (size_t)nc * sizeof(DupGroup *));
+            int *pn = (int *)realloc(g_srv.ndups, (size_t)nc * sizeof(int));
+            if (ps) g_srv.scanners = ps;
+            if (pd) g_srv.dups = pd;
+            if (pn) g_srv.ndups = pn;
+            g_srv.scan_cap = nc;
+        }
+        g_srv.scanners[g_srv.nscanners] = s;
+        g_srv.dups[g_srv.nscanners] = NULL;
+        g_srv.ndups[g_srv.nscanners] = 0;
+        g_srv.nscanners++;
+        g_srv.roots_done = i + 1;
+        LeaveCriticalSection(&g_srv.lock);
+        {
+            uint64_t f, d, b;
+            scan_progress(s, &f, &d, &b, NULL, 0);
+            prev_files += f;
+            prev_bytes += b;
+        }
+    }
+    status_set("dedup", NULL);
+    EnterCriticalSection(&g_srv.lock);
+    for (int i = 0; i < g_srv.nscanners; i++)
+        g_srv.ndups[i] = dup_run(g_srv.scanners[i], &g_srv.dups[i]);
+    snprintf(g_srv.phase, sizeof g_srv.phase, "ready");
+    g_srv.scanning = 0;
+    g_srv.cur[0] = 0;
+    LeaveCriticalSection(&g_srv.lock);
+    return 0;
+}
+
+static int start_scan(const char *mode, const char *root)
+{
+    if (InterlockedCompareExchange(&g_srv.scanning, 1, 0) != 0) return 409;
+    ScanPlan *p = plan_build(mode, root);
+    if (!p) {
+        InterlockedExchange(&g_srv.scanning, 0);
+        return 400;
+    }
+    EnterCriticalSection(&g_srv.lock);
+    free_results_locked();
+    g_srv.plan = p;
+    snprintf(g_srv.mode, sizeof g_srv.mode, "%.7s", mode ? mode : "");
+    LeaveCriticalSection(&g_srv.lock);
+    HANDLE h = CreateThread(NULL, 0, scan_thread, NULL, 0, NULL);
+    if (!h) {
+        status_set("error", "CreateThread failed");
+        EnterCriticalSection(&g_srv.lock); g_srv.scanning = 0; LeaveCriticalSection(&g_srv.lock);
+        return 500;
+    }
+    CloseHandle(h);
+    return 202;
+}
+
+/* ---------- 报告 ---------- */
+typedef struct { const Scanner *s; const DupGroup *g; int root_idx; } GRef;
+static int cmp_gref(const void *a, const void *b)
+{
+    const GRef *x = (const GRef *)a, *y = (const GRef *)b;
+    if (x->g->size != y->g->size) return x->g->size > y->g->size ? -1 : 1;
+    if (x->g->hash != y->g->hash) return x->g->hash < y->g->hash ? -1 : 1;
+    return x->root_idx - y->root_idx;
+}
+typedef struct { uint64_t size; const char *path; } TopEnt;
+static int cmp_topent(const void *a, const void *b)
+{
+    const TopEnt *x = (const TopEnt *)a, *y = (const TopEnt *)b;
+    if (x->size != y->size) return x->size > y->size ? -1 : 1;
+    return strcmp(x->path, y->path);
+}
+
+typedef struct TG {
+    char *key;              /* 组绝对路径 = 根 + rel 前缀（到命中模式结束处） */
+    uint64_t size, files;
+    int rule;
+    struct TG *next;
+} TG;
+
+static void emit_tiers_locked(SB *out)
+{
+    TierTotals tot = { 0, 0, 0, 0 };
+    TG *lists[3] = { NULL, NULL, NULL };
+    for (int r = 0; r < g_srv.nscanners; r++) {
+        const Scanner *s = g_srv.scanners[r];
+        int N = scan_node_count(s), root = scan_root(s);
+        for (int i = 0; i < N; i++) {
+            const Node *nd = scan_node(s, i);
+            if (!nd || i == root || nd->is_dir || nd->is_trunc) continue;
+            char *rel = scan_rel_path(s, i);
+            if (!rel) continue;
+            int mend = 0, rule = -1;
+            Tier t = rules_match(rel, &mend, &rule);
+            if (t == TIER_NONE) { tot.other += nd->self; free(rel); continue; }
+            if (t == TIER_GREEN) tot.green += nd->self;
+            else if (t == TIER_YELLOW) tot.yellow += nd->self;
+            else tot.red += nd->self;
+            size_t alen = strlen(scan_abspath(s));
+            char *key = (char *)malloc(alen + 1 + (size_t)mend + 1);
+            TG *hit = NULL;
+            if (key) {
+                memcpy(key, scan_abspath(s), alen);
+                key[alen] = '/';
+                memcpy(key + alen + 1, rel, (size_t)mend);
+                key[alen + 1 + mend] = 0;
+                int bucket = t == TIER_GREEN ? 0 : t == TIER_YELLOW ? 1 : 2;
+                for (TG *g = lists[bucket]; g; g = g->next)
+                    if (strcmp(g->key, key) == 0) { hit = g; break; }
+                if (!hit) {
+                    hit = (TG *)malloc(sizeof(TG));
+                    if (hit) {
+                        hit->key = key; hit->size = 0; hit->files = 0; hit->rule = rule;
+                        hit->next = lists[bucket];
+                        lists[bucket] = hit;
+                        key = NULL;
+                    }
+                } else free(key);
+            }
+            if (hit) { hit->size += nd->self; hit->files++; }
+            free(rel);
+        }
+    }
+    char num[80];
+    sb_add(out, "\"tiers\":{\"green\":{\"total\":");
+    snprintf(num, sizeof num, "%llu", (unsigned long long)tot.green);
+    sb_add(out, num);
+    sb_add(out, ",\"items\":[");
+    const char *heads[3] = { NULL, "]},\"yellow\":{\"total\":[TOT],\"items\":[",
+                             "]},\"red\":{\"total\":[TOT],\"items\":[" };
+    for (int bucket = 0; bucket < 3; bucket++) {
+        if (bucket > 0) {
+            const char *h = heads[bucket];
+            char tmp[160];
+            snprintf(tmp, sizeof tmp, "%s", h);
+            char *totpos = strstr(tmp, "[TOT]");
+            snprintf(num, sizeof num, "%llu",
+                     (unsigned long long)(bucket == 1 ? tot.yellow : tot.red));
+            if (totpos) { /* [TOT] 5 字节，数字 ≤ 20 位，容量足够 */
+                char tail[80];
+                snprintf(tail, sizeof tail, "%s", totpos + 5);
+                snprintf(totpos, 24, "%s%s", num, tail);
+            }
+            sb_add(out, tmp);
+        }
+        int emitted = 0;
+        while (emitted < TIER_MAX_ITEMS) {
+            TG *best = NULL, *bestprev = NULL, *prev = NULL;
+            for (TG *g = lists[bucket]; g; prev = g, g = g->next) {
+                if (!best || g->size > best->size || (g->size == best->size && strcmp(g->key, best->key) < 0)) {
+                    best = g; bestprev = prev;
+                }
+            }
+            if (!best) break;
+            RuleCopy rc;
+            rules_copy(best->rule, &rc);
+            if (emitted) sb_add(out, ",");
+            emitted++;
+            sb_add(out, "{\"label\":"); sb_json_str(out, rc.label ? rc.label : "");
+            sb_add(out, ",\"path\":"); sb_json_str(out, best->key);
+            snprintf(num, sizeof num, ",\"size\":%llu,\"files\":%llu",
+                     (unsigned long long)best->size, (unsigned long long)best->files);
+            sb_add(out, num);
+            sb_add(out, ",\"what\":"); sb_json_str(out, rc.what ? rc.what : "");
+            sb_add(out, ",\"can_delete\":"); sb_json_str(out, rc.can_delete ? rc.can_delete : "");
+            sb_add(out, ",\"consequence\":"); sb_json_str(out, rc.consequence ? rc.consequence : "");
+            sb_add(out, ",\"how\":"); sb_json_str(out, rc.how ? rc.how : "");
+            sb_add(out, "}");
+            if (bestprev) bestprev->next = best->next;
+            else lists[bucket] = best->next;
+            free(best->key);
+            free(best);
+        }
+    }
+    snprintf(num, sizeof num, "]},\"other\":%llu}", (unsigned long long)tot.other);
+    sb_add(out, num);
+    for (int bucket = 0; bucket < 3; bucket++)
+        while (lists[bucket]) { TG *nx = lists[bucket]->next; free(lists[bucket]->key); free(lists[bucket]); lists[bucket] = nx; }
+}
+
+static int build_report(SB *out)
+{
+    EnterCriticalSection(&g_srv.lock);
+    if (g_srv.scanning || strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0) {
+        LeaveCriticalSection(&g_srv.lock);
+        return 409;
+    }
+    sb_add(out, "{\"v\":2,\"mode\":");
+    sb_json_str(out, g_srv.mode);
+    sb_add(out, ",\"roots\":[");
+    if (g_srv.plan)
+        for (int i = 0; i < g_srv.plan->nroots; i++) {
+            if (i) sb_add(out, ",");
+            sb_json_str(out, g_srv.plan->roots[i]);
+        }
+    sb_add(out, "],\"excluded\":[");
+    if (g_srv.plan)
+        for (int i = 0; i < g_srv.plan->nexcluded; i++) {
+            if (i) sb_add(out, ",");
+            sb_json_str(out, g_srv.plan->excluded[i]);
+        }
+    sb_add(out, "]");
+    uint64_t files = 0, dirs = 0, denied = 0, truncated = 0, excluded = 0, total = 0, nodes = 0;
+    for (int r = 0; r < g_srv.nscanners; r++) {
+        const Scanner *s = g_srv.scanners[r];
+        int N = scan_node_count(s), root = scan_root(s);
+        nodes += (uint64_t)N;
+        for (int i = 0; i < N; i++) {
+            const Node *nd = scan_node(s, i);
+            if (!nd) continue;
+            if (i == root) { total += nd->size; continue; }
+            if (nd->is_dir) dirs++;
+            else files++;
+            if (nd->is_denied) denied++;
+            if (nd->is_trunc) truncated++;
+        }
+        excluded += (uint64_t)scan_excluded_count(s);
+    }
+    char num[512];
+    snprintf(num, sizeof num,
+             ",\"stats\":{\"nodes\":%llu,\"files\":%llu,\"dirs\":%llu,\"denied\":%llu,\"truncated\":%llu,\"excluded\":%llu,\"total_size\":%llu}",
+             (unsigned long long)nodes, (unsigned long long)files, (unsigned long long)dirs,
+             (unsigned long long)denied, (unsigned long long)truncated, (unsigned long long)excluded,
+             (unsigned long long)total);
+    sb_add(out, num);
+
+    /* Top-K：每根取 20，合并排序取 20 */
+    TopEnt *tf = (TopEnt *)malloc((size_t)g_srv.nscanners * TOPK * sizeof(TopEnt));
+    TopEnt *td = (TopEnt *)malloc((size_t)g_srv.nscanners * TOPK * sizeof(TopEnt));
+    int ntf = 0, ntd = 0;
+    if (tf && td) {
+        for (int r = 0; r < g_srv.nscanners; r++) {
+            const Scanner *s = g_srv.scanners[r];
+            int N = scan_node_count(s), root = scan_root(s);
+            TKItem *heap = (TKItem *)malloc((size_t)TOPK * sizeof(TKItem));
+            if (!heap) continue;
+            for (int want_dir = 0; want_dir <= 1; want_dir++) {
+                TopK t; tk_init(&t, heap, TOPK);
+                for (int i = 0; i < N; i++) {
+                    const Node *nd = scan_node(s, i);
+                    if (!nd || i == root || nd->is_trunc) continue;
+                    if (nd->is_dir != (unsigned)want_dir) continue;
+                    char *path = scan_full_path(s, i);
+                    if (!path) continue;
+                    TKItem ev;
+                    int acc = tk_push_ex(&t, nd->size, path, &ev);
+                    if (acc == 0) free(path);
+                    else if (acc == 2) free((void *)ev.path);
+                }
+                TKItem sorted[TOPK];
+                int cnt = tk_sorted(&t, sorted, TOPK);
+                for (int k = 0; k < cnt; k++) {
+                    TopEnt e = { sorted[k].size, sorted[k].path };
+                    if (want_dir == 0) tf[ntf++] = e; else td[ntd++] = e;
+                }
+            }
+        }
+        qsort(tf, (size_t)ntf, sizeof(TopEnt), cmp_topent);
+        qsort(td, (size_t)ntd, sizeof(TopEnt), cmp_topent);
+        while (ntf > TOPK) { free((void *)tf[--ntf].path); }
+        while (ntd > TOPK) { free((void *)td[--ntd].path); }
+    }
+    sb_add(out, ",\"top_files\":[");
+    for (int i = 0; i < ntf; i++) {
+        if (i) sb_add(out, ",");
+        sb_add(out, "{\"path\":"); sb_json_str(out, tf[i].path);
+        snprintf(num, sizeof num, ",\"size\":%llu}", (unsigned long long)tf[i].size);
+        sb_add(out, num);
+        free((void *)tf[i].path);
+    }
+    sb_add(out, "],\"top_dirs\":[");
+    for (int i = 0; i < ntd; i++) {
+        if (i) sb_add(out, ",");
+        sb_add(out, "{\"path\":"); sb_json_str(out, td[i].path);
+        snprintf(num, sizeof num, ",\"size\":%llu}", (unsigned long long)td[i].size);
+        sb_add(out, num);
+        free((void *)td[i].path);
+    }
+    sb_add(out, "]");
+    free(tf); free(td);
+
+    /* 去重：跨根按 (size,hash) 精确合并 */
+    int cap = 0;
+    for (int r = 0; r < g_srv.nscanners; r++) cap += g_srv.ndups[r];
+    GRef *refs = (GRef *)malloc((size_t)(cap ? cap : 1) * sizeof(GRef));
+    int nref = 0;
+    uint64_t dup_waste = 0;
+    if (refs) {
+        for (int r = 0; r < g_srv.nscanners; r++)
+            for (int i = 0; i < g_srv.ndups[r]; i++) {
+                refs[nref].s = g_srv.scanners[r];
+                refs[nref].g = &g_srv.dups[r][i];
+                refs[nref].root_idx = r;
+                nref++;
+            }
+        qsort(refs, (size_t)nref, sizeof(GRef), cmp_gref);
+        sb_add(out, ",\"dup\":{\"groups\":");
+        snprintf(num, sizeof num, "%llu,\"items\":[", (unsigned long long)nref);
+        sb_add(out, num);
+        int emitted = 0;
+        for (int i = 0; i < nref; ) {
+            int j = i;
+            while (j < nref && refs[j].g->size == refs[i].g->size && refs[j].g->hash == refs[i].g->hash) j++;
+            uint64_t members = 0;
+            for (int k = i; k < j; k++) members += (uint64_t)refs[k].g->n;
+            uint64_t waste = refs[i].g->size * (members - 1);
+            dup_waste += waste;
+            if (emitted < DUP_MAX_ITEMS) {
+                if (emitted) sb_add(out, ",");
+                emitted++;
+                sb_add(out, "{\"size\":");
+                snprintf(num, sizeof num, "%llu,\"waste\":%llu,\"members\":[",
+                         (unsigned long long)refs[i].g->size, (unsigned long long)waste);
+                sb_add(out, num);
+                int first = 1;
+                for (int k = i; k < j; k++) {
+                    char **ps = (char **)malloc((size_t)refs[k].g->n * sizeof(char *));
+                    if (!ps) continue;
+                    for (int m = 0; m < refs[k].g->n; m++) ps[m] = scan_full_path(refs[k].s, refs[k].g->members[m]);
+                    for (int a = 1; a < refs[k].g->n; a++) {
+                        char *v = ps[a]; int b2 = a - 1;
+                        while (b2 >= 0 && (!ps[b2] || (v && strcmp(ps[b2], v) > 0))) { ps[b2 + 1] = ps[b2]; b2--; }
+                        ps[b2 + 1] = v;
+                    }
+                    for (int m = 0; m < refs[k].g->n; m++) {
+                        if (!first) sb_add(out, ",");
+                        first = 0;
+                        sb_add(out, "{\"path\":"); sb_json_str(out, ps[m] ? ps[m] : "");
+                        sb_add(out, "}");
+                        free(ps[m]);
+                    }
+                    free(ps);
+                }
+                sb_add(out, "]}");
+            }
+            i = j;
+        }
+        sb_add(out, "]}");
+        free(refs);
+    } else sb_add(out, ",\"dup\":{\"groups\":0,\"items\":[]}");
+    snprintf(num, sizeof num, ",\"dup_waste\":%llu", (unsigned long long)dup_waste);
+    sb_add(out, num);
+
+    sb_add(out, ",");
+    emit_tiers_locked(out);
+
+    /* 空间地图：最大根首层 squarified treemap（1000x600 虚拟框） */
+    int big = 0;
+    uint64_t bigsz = 0;
+    for (int r = 0; r < g_srv.nscanners; r++) {
+        const Scanner *s = g_srv.scanners[r];
+        uint64_t sz = scan_node(s, scan_root(s))->size;
+        if (sz > bigsz) { bigsz = sz; big = r; }
+    }
+    {
+        const Scanner *s = g_srv.scanners[big];
+        int root = scan_root(s);
+        const Node *rn = scan_node(s, root);
+        int n = rn->nchild;
+        TMItem *items = (TMItem *)malloc((size_t)(n > 0 ? n : 1) * sizeof(TMItem));
+        int m = 0;
+        if (items) {
+            for (int c = rn->first_child; c >= 0; c = scan_node(s, c)->next_sib) {
+                items[m].id = (void *)(intptr_t)c;
+                items[m].size = scan_node(s, c)->size ? scan_node(s, c)->size : 1;
+                m++;
+            }
+            TMRect box = { 0, 0, 1000, 600 };
+            if (tm_squarify(items, m, box) != 0) m = 0;
+        }
+        sb_add(out, ",\"treemap\":{\"root\":");
+        sb_json_str(out, scan_abspath(s));
+        sb_add(out, ",\"items\":[");
+        for (int i = 0; i < m; i++) {
+            int c = (int)(intptr_t)items[i].id;
+            if (i) sb_add(out, ",");
+            sb_add(out, "{\"name\":"); sb_json_str(out, scan_name(s, c));
+            char *p = scan_full_path(s, c);
+            sb_add(out, ",\"path\":"); sb_json_str(out, p ? p : "");
+            free(p);
+            snprintf(num, sizeof num, ",\"size\":%llu,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}",
+                     (unsigned long long)scan_node(s, c)->size,
+                     items[i].rect.x, items[i].rect.y, items[i].rect.w, items[i].rect.h);
+            sb_add(out, num);
+        }
+        sb_add(out, "]}");
+        free(items);
+    }
+    sb_add(out, "}");
+    LeaveCriticalSection(&g_srv.lock);
+    return 200;
+}
+
+/* ---------- HTTP 基础 ---------- */
+static void send_resp(SOCKET c, int code, const char *ctype, const char *body, size_t blen)
+{
+    char hdr[512];
+    const char *reason = code == 200 ? "OK" : code == 202 ? "Accepted" : code == 400 ? "Bad Request"
+                       : code == 404 ? "Not Found" : code == 405 ? "Method Not Allowed"
+                       : code == 409 ? "Conflict" : code == 500 ? "Server Error" : "Error";
+    int hl = snprintf(hdr, sizeof hdr,
+                      "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %llu\r\n"
+                      "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+                      code, reason, ctype, (unsigned long long)blen);
+    send(c, hdr, hl, 0);
+    size_t off = 0;
+    while (off < blen) {
+        int n = send(c, body + off, (int)(blen - off > 0x10000 ? 0x10000 : blen - off), 0);
+        if (n <= 0) break;
+        off += (size_t)n;
+    }
+}
+static void send_json(SOCKET c, int code, const char *json)
+{
+    send_resp(c, code, "application/json; charset=utf-8", json, strlen(json));
+}
+static void send_json_sb(SOCKET c, int code, SB *sb)
+{
+    if (!sb->buf) sb_add(sb, "{}");
+    send_json(c, code, sb->buf ? sb->buf : "{}");
+    free(sb->buf);
+    sb->buf = NULL;
+}
+
+static void serve_static(SOCKET c, const char *urlpath)
+{
+    if (strstr(urlpath, "..")) { send_json(c, 404, "{\"error\":\"not found\"}"); return; }
+    const char *mime = "application/octet-stream";
+    const char *ext = strrchr(urlpath, '.');
+    if (ext) {
+        if (!strcmp(ext, ".html") || !strcmp(ext, ".htm")) mime = "text/html; charset=utf-8";
+        else if (!strcmp(ext, ".css")) mime = "text/css; charset=utf-8";
+        else if (!strcmp(ext, ".js")) mime = "text/javascript; charset=utf-8";
+        else if (!strcmp(ext, ".json")) mime = "application/json; charset=utf-8";
+        else if (!strcmp(ext, ".png")) mime = "image/png";
+        else if (!strcmp(ext, ".svg")) mime = "image/svg+xml";
+        else if (!strcmp(ext, ".ico")) mime = "image/x-icon";
+        else if (!strcmp(ext, ".woff2")) mime = "font/woff2";
+    }
+    if (!strcmp(urlpath, "/") || !strcmp(urlpath, "")) urlpath = "/index.html";
+    char full[2048];
+    snprintf(full, sizeof full, "%s%s", g_srv.webroot, urlpath);
+    wchar_t *w = fs_utf8_to_utf16(full, -1);
+    if (!w) { send_json(c, 404, "{\"error\":\"not found\"}"); return; }
+    FILE *f = _wfopen(w, L"rb");
+    free(w);
+    if (!f) { send_json(c, 404, "{\"error\":\"not found\"}"); return; }
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz < 0) { fclose(f); send_json(c, 404, "{\"error\":\"not found\"}"); return; }
+    char *buf = (char *)malloc((size_t)sz + 1);
+    if (!buf) { fclose(f); send_json(c, 500, "{\"error\":\"oom\"}"); return; }
+    size_t rd = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    send_resp(c, 200, mime, buf, rd);
+    free(buf);
+}
+
+static int under_scanned_root(const char *path_utf8)
+{
+    char *abs = abs_path(path_utf8);
+    if (!abs) return 0;
+    char *low = lower_slash(abs);
+    free(abs);
+    if (!low) return 0;
+    int ok = 0;
+    for (int r = 0; r < g_srv.nscanners && !ok; r++) {
+        char *rootlow = lower_slash(scan_abspath(g_srv.scanners[r])); /* 根也归一化，防盘符大小写差 */
+        if (!rootlow) continue;
+        size_t l = strlen(rootlow);
+        while (l > 1 && rootlow[l - 1] == '/') l--;
+        if (strncmp(low, rootlow, l) == 0 && (low[l] == '/' || low[l] == 0) && strlen(low) > l) ok = 1;
+        free(rootlow);
+    }
+    free(low);
+    return ok;
+}
+
+/* ---------- 主入口 ---------- */
+int web_serve(int port, const char *autostart_root_utf8)
+{
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { printf("SERVE_FAIL wsastartup\n"); return 1; }
+    InitializeCriticalSection(&g_srv.lock);
+    snprintf(g_srv.phase, sizeof g_srv.phase, "idle");
+
+    /* webroot：exe 目录/web、exe 目录/../web、CWD/web 依次找 */
+    {
+        char cands[3][1024];
+        int ncand = 0;
+        wchar_t exe[MAX_PATH + 2];
+        DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) {
+            char *exeu = fs_utf16_to_utf8(exe);
+            if (exeu) {
+                char *slash = strrchr(exeu, '/');
+                char *bslash = strrchr(exeu, '\\');
+                char *p = slash > bslash ? slash : bslash;
+                if (p) *p = 0;
+                snprintf(cands[ncand++], 1024, "%s/web", exeu);
+                snprintf(cands[ncand++], 1024, "%s/../web", exeu);
+                free(exeu);
+            }
+        }
+        snprintf(cands[ncand++], 1024, "web");
+        for (int i = 0; i < ncand; i++) {
+            char *canon = abs_path(cands[i]);
+            if (!canon) continue;
+            wchar_t *w = fs_utf8_to_utf16(canon, -1);
+            DWORD at = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
+            free(w);
+            if (at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY)) {
+                snprintf(g_srv.webroot, sizeof g_srv.webroot, "%s", canon);
+                free(canon);
+                break;
+            }
+            free(canon);
+        }
+        if (!g_srv.webroot[0]) snprintf(g_srv.webroot, sizeof g_srv.webroot, "web");
+    }
+
+    SOCKET ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (ls == INVALID_SOCKET) { printf("SERVE_FAIL socket\n"); return 1; }
+    BOOL reuse = TRUE;
+    setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, (const char *)&reuse, sizeof reuse);
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); /* 只绑本机回环 */
+    addr.sin_port = htons((unsigned short)port);
+    if (bind(ls, (struct sockaddr *)&addr, sizeof addr) != 0) { printf("SERVE_FAIL bind port=%d\n", port); return 1; }
+    struct sockaddr_in got;
+    int glen = sizeof got;
+    getsockname(ls, (struct sockaddr *)&got, &glen);
+    int real_port = ntohs(got.sin_port);
+    if (listen(ls, 8) != 0) { printf("SERVE_FAIL listen\n"); return 1; }
+    printf("SERVE http://127.0.0.1:%d webroot=%s\n", real_port, g_srv.webroot);
+    fflush(stdout);
+    if (!getenv("DS_NO_OPEN")) {
+        char url[128];
+        snprintf(url, sizeof url, "http://127.0.0.1:%d", real_port);
+        ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
+    }
+    if (autostart_root_utf8 && autostart_root_utf8[0]) start_scan("custom", autostart_root_utf8);
+
+    for (;;) {
+        SOCKET cs = accept(ls, NULL, NULL);
+        if (cs == INVALID_SOCKET) continue;
+        DWORD tv = 30000;
+        setsockopt(cs, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof tv);
+        setsockopt(cs, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv, sizeof tv);
+
+        char hdr[MAX_HEADER + 1];
+        size_t hgot = 0, hlen = 0, clen = 0;
+        int okreq = -1;
+        char *body = NULL;
+        for (;;) {
+            if (hgot >= MAX_HEADER) break;
+            int r = recv(cs, hdr + hgot, (int)(MAX_HEADER - hgot), 0);
+            if (r <= 0) break;
+            hgot += (size_t)r;
+            hdr[hgot] = 0;
+            char *end = strstr(hdr, "\r\n\r\n");
+            if (end) {
+                hlen = (size_t)(end - hdr) + 4;
+                const char *cl = strstr(hdr, "Content-Length:");
+                if (!cl) cl = strstr(hdr, "content-length:");
+                if (cl) clen = (size_t)strtoull(cl + 15, NULL, 10);
+                if (clen > MAX_BODY) break;
+                body = (char *)malloc(clen + 1);
+                if (!body) break;
+                size_t have = hgot - hlen;
+                if (have > clen) have = clen;
+                memcpy(body, hdr + hlen, have);
+                while (have < clen) {
+                    int r2 = recv(cs, body + have, (int)(clen - have), 0);
+                    if (r2 <= 0) break;
+                    have += (size_t)r2;
+                }
+                body[clen] = 0;
+                okreq = 0;
+                break;
+            }
+        }
+        if (okreq == 0) {
+            char method[8] = "", target[2048] = "";
+            if (sscanf(hdr, "%7s %2047s", method, target) == 2) {
+                char path[2048] = "", query[2048] = "";
+                char *q = strchr(target, '?');
+                if (q) { snprintf(query, sizeof query, "%s", q + 1); *q = 0; }
+                snprintf(path, sizeof path, "%s", target);
+                int is_get = strcmp(method, "GET") == 0;
+                int is_post = strcmp(method, "POST") == 0;
+
+                if (!strcmp(path, "/api/disks") && is_get) {
+                    SB out; out.buf = NULL; out.len = out.cap = 0;
+                    emit_disks(&out);
+                    send_json_sb(cs, 200, &out);
+                } else if (!strcmp(path, "/api/plan") && is_get) {
+                    const char *m = strstr(query, "mode=");
+                    char modek[64] = "";
+                    if (m) {
+                        snprintf(modek, sizeof modek, "%s", m + 5);
+                        char *a2 = strchr(modek, '&');
+                        if (a2) *a2 = 0;
+                    }
+                    const char *rt = strstr(query, "root=");
+                    char rootv[1200] = "";
+                    if (rt) {
+                        snprintf(rootv, sizeof rootv, "%s", rt + 5);
+                        char *a2 = strchr(rootv, '&');
+                        if (a2) *a2 = 0;
+                    }
+                    char *rdec = url_decode(rootv);
+                    ScanPlan *p = plan_build(modek, rdec);
+                    free(rdec);
+                    if (!p) send_json(cs, 400, "{\"error\":\"bad mode or missing root\"}");
+                    else {
+                        int need = plan_json_buf(p, NULL, 0);
+                        char *buf = (char *)malloc((size_t)need + 2);
+                        if (buf && plan_json_buf(p, buf, (size_t)need + 2) >= 0) send_json(cs, 200, buf);
+                        else send_json(cs, 500, "{\"error\":\"oom\"}");
+                        free(buf);
+                        plan_free(p);
+                    }
+                } else if (!strcmp(path, "/api/scan") && is_post) {
+                    char *mode = json_get_string(body, "mode");
+                    char *root = json_get_string(body, "root");
+                    int rc = start_scan(mode ? mode : "", root);
+                    if (rc == 202) send_json(cs, 202, "{\"started\":1}");
+                    else if (rc == 409) send_json(cs, 409, "{\"error\":\"scan already running\"}");
+                    else send_json(cs, rc, "{\"error\":\"bad request\"}");
+                    free(mode); free(root);
+                } else if (!strcmp(path, "/api/status") && is_get) {
+                    SB out; out.buf = NULL; out.len = out.cap = 0;
+                    char num[256];
+                    EnterCriticalSection(&g_srv.lock);
+                    sb_add(&out, "{\"phase\":"); sb_json_str(&out, g_srv.phase);
+                    sb_add(&out, ",\"mode\":"); sb_json_str(&out, g_srv.mode);
+                    snprintf(num, sizeof num, ",\"files\":%llu,\"bytes\":%llu,\"roots_done\":%d,\"roots_total\":%d,",
+                             (unsigned long long)g_srv.files, (unsigned long long)g_srv.bytes,
+                             g_srv.roots_done, g_srv.roots_total);
+                    sb_add(&out, num);
+                    sb_add(&out, "\"cur\":"); sb_json_str(&out, g_srv.cur);
+                    sb_add(&out, ",\"error\":"); sb_json_str(&out, g_srv.error);
+                    sb_add(&out, "}");
+                    LeaveCriticalSection(&g_srv.lock);
+                    send_json_sb(cs, 200, &out);
+                } else if (!strcmp(path, "/api/report") && is_get) {
+                    SB out; out.buf = NULL; out.len = out.cap = 0;
+                    int rc = build_report(&out);
+                    send_json_sb(cs, rc, &out);
+                } else if (!strcmp(path, "/api/trash") && is_post) {
+                    char *pathj = json_get_string(body, "path");
+                    SB out; out.buf = NULL; out.len = out.cap = 0;
+                    if (!pathj || !pathj[0]) {
+                        sb_add(&out, "{\"error\":\"missing path\"}");
+                        send_json_sb(cs, 400, &out);
+                    } else if (strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0) {
+                        sb_add(&out, "{\"error\":\"no completed scan\"}");
+                        send_json_sb(cs, 409, &out);
+                    } else if (!under_scanned_root(pathj)) {
+                        sb_add(&out, "{\"error\":\"path not under scanned roots\"}");
+                        send_json_sb(cs, 400, &out);
+                    } else {
+                        int r = ds_trash_path(pathj);
+                        if (r == 0) {
+                            sb_add(&out, "{\"ok\":1,\"trashed\":");
+                            sb_json_str(&out, pathj);
+                            sb_add(&out, "}");
+                            send_json_sb(cs, 200, &out);
+                        } else if (r == -1) {
+                            sb_add(&out, "{\"error\":\"path not found\"}");
+                            send_json_sb(cs, 404, &out);
+                        } else {
+                            sb_add(&out, "{\"error\":\"shell trash failed\"}");
+                            send_json_sb(cs, 500, &out);
+                        }
+                    }
+                    free(pathj);
+                } else if (!strcmp(path, "/api/open") && is_get) {
+                    const char *rt = strstr(query, "path=");
+                    char *pdec = rt ? url_decode(rt + 5) : NULL;
+                    SB out; out.buf = NULL; out.len = out.cap = 0;
+                    if (!pdec || !pdec[0]) {
+                        sb_add(&out, "{\"error\":\"missing path\"}");
+                        send_json_sb(cs, 400, &out);
+                    } else if (strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0 || !under_scanned_root(pdec)) {
+                        sb_add(&out, "{\"error\":\"path not allowed\"}");
+                        send_json_sb(cs, 400, &out);
+                    } else {
+                        wchar_t *w = fs_utf8_to_utf16(pdec, -1);
+                        DWORD at = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
+                        int okopen = 0;
+                        if (w && at != INVALID_FILE_ATTRIBUTES) {
+                            if (at & FILE_ATTRIBUTE_DIRECTORY) {
+                                okopen = (INT_PTR)ShellExecuteW(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL) > 32;
+                            } else {
+                                wchar_t *args = (wchar_t *)malloc((wcslen(w) + 16) * sizeof(wchar_t));
+                                if (args) {
+                                    swprintf(args, wcslen(w) + 16, L"/select,\"%s\"", w);
+                                    okopen = (INT_PTR)ShellExecuteW(NULL, L"open", L"explorer.exe", args, NULL, SW_SHOWNORMAL) > 32;
+                                    free(args);
+                                }
+                            }
+                        }
+                        free(w);
+                        if (okopen) { sb_add(&out, "{\"ok\":1}"); send_json_sb(cs, 200, &out); }
+                        else { sb_add(&out, "{\"error\":\"open failed\"}"); send_json_sb(cs, 500, &out); }
+                    }
+                    free(pdec);
+                } else if (is_get) {
+                    serve_static(cs, path);
+                } else {
+                    send_json(cs, 405, "{\"error\":\"method not allowed\"}");
+                }
+            } else send_json(cs, 400, "{\"error\":\"bad request line\"}");
+        } else {
+            send_json(cs, 400, "{\"error\":\"bad request\"}");
+        }
+        free(body);
+        closesocket(cs);
+    }
+}

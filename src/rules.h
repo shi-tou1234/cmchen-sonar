@@ -11,6 +11,19 @@ typedef enum { TIER_NONE = 0, TIER_GREEN, TIER_YELLOW, TIER_RED } Tier;
 /* 文件 relpath（UTF-8，'/' 风格）→ 级别；规则表有序，同级别取更深匹配 */
 Tier rules_tier_for_path(const char *relpath_utf8);
 
+/* 深度优先匹配变体：同时给出模式命中结束位置（组卡片的聚合锚点）与规则序号 */
+Tier rules_match(const char *relpath_utf8, int *match_end_out, int *rule_out);
+
+/* 小白四段人话（对应规则序号，静态串，不用释放） */
+typedef struct {
+    const char *label;        /* 卡片标题 */
+    const char *what;         /* 这是什么 */
+    const char *can_delete;   /* 能不能删 */
+    const char *consequence;  /* 删了会怎样 */
+    const char *how;          /* 怎么删 */
+} RuleCopy;
+void rules_copy(int rule, RuleCopy *out);
+
 typedef struct { uint64_t green, yellow, red, other; } TierTotals;
 TierTotals rules_scan_totals(const Scanner *s);
 const char *rules_tier_name(Tier t);

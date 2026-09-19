@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DiskSight · 磁盘空间管家</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <h1 class="logo">DiskSight</h1>
+    <span class="tagline">看看磁盘被什么吃掉了，哪些能放心删</span>
+  </div>
+  <button id="theme-btn" class="ghost-btn" title="切换明暗">🌓 明暗</button>
+</header>
+
+<main class="page">
+
+  <!-- ① 三种扫描入口 -->
+  <section class="card" id="scan-entry">
+    <h2 class="card-title">开始一次扫描</h2>
+    <p class="muted">扫描过程只读不删，请放心。删除永远只进回收站，可还原。</p>
+    <div class="modes">
+      <button class="mode-btn" data-mode="full">
+        <b>全盘扫描</b>
+        <small>所有硬盘都看一遍，最全面；盘大要等几分钟。</small>
+      </button>
+      <button class="mode-btn" data-mode="quick">
+        <b>快速扫描</b>
+        <small>只看 C 盘常用位置，整棵跳过 Windows 系统目录，最快。</small>
+      </button>
+      <button class="mode-btn" data-mode="custom" id="mode-custom">
+        <b>自定义扫描</b>
+        <small>自己挑一个文件夹细看，例如 D:\下载。</small>
+      </button>
+    </div>
+    <div id="custom-box" class="custom-box hidden">
+      <input id="custom-root" type="text" placeholder="填一个文件夹路径，例如 D:\下载 或 C:\Users\你\AppData\Local">
+      <button id="custom-go" class="primary-btn">扫这个文件夹</button>
+    </div>
+  </section>
+
+  <!-- ② 扫描进度 -->
+  <section class="card hidden" id="progress-card">
+    <h2 class="card-title">正在扫描…</h2>
+    <div class="bar"><div id="prog-fill" class="prog-fill"></div></div>
+    <p id="prog-text" class="muted">准备中…</p>
+  </section>
+
+  <!-- ③ 磁盘总览 -->
+  <section class="card hidden" id="overview">
+    <h2 class="card-title">磁盘总览</h2>
+    <div id="overview-body"></div>
+    <div class="legend">
+      <span class="dot g"></span>可自动清理
+      <span class="dot y"></span>需人工判断
+      <span class="dot r"></span>谨慎清理（别手删）
+      <span class="dot b"></span>系统及其他
+    </div>
+    <h3 class="sub-title">空间地图（最大的扫描根，块越大占得越多）</h3>
+    <div id="treemap" class="treemap"></div>
+  </section>
+
+  <!-- ④ 占用排行 -->
+  <section class="card hidden" id="toplists">
+    <h2 class="card-title">占用排行 Top 20</h2>
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="files">大文件</button>
+      <button class="tab-btn" data-tab="dirs">大文件夹</button>
+    </div>
+    <ol id="top-files" class="toplist"></ol>
+    <ol id="top-dirs" class="toplist hidden"></ol>
+  </section>
+
+  <!-- ⑤ 执行建议 -->
+  <section class="card hidden" id="advice">
+    <h2 class="card-title">执行建议</h2>
+    <p id="advice-text" class="advice"></p>
+    <div id="denied-note" class="note hidden"></div>
+  </section>
+
+  <!-- ⑥ 三级清理建议 -->
+  <section class="card hidden" id="tiers">
+    <h2 class="card-title">清理建议 · 三盏灯</h2>
+    <div class="light-guide">
+      <p><b class="g-text">🟢 可自动清理</b>：缓存、临时文件。删了会自己长回来，或本来就该删——<b>放心删</b>。</p>
+      <p><b class="y-text">🟡 需人工判断</b>：可能是你要的东西——先点「打开位置」亲眼看一眼，再决定。</p>
+      <p><b class="r-text">🔴 谨慎清理</b>：软件本体和它的数据——<b>别手动删</b>，按卡片里的正规途径走。</p>
+    </div>
+    <div id="tier-green" class="tier-block"></div>
+    <div id="tier-yellow" class="tier-block"></div>
+    <div id="tier-red" class="tier-block"></div>
+  </section>
+
+  <!-- ⑦ 长期建议 -->
+  <section class="card hidden" id="longterm">
+    <h2 class="card-title">长期好习惯</h2>
+    <ul class="lt-list">
+      <li>回收站里的东西<b>要清空才真正释放空间</b>；删除前想清楚，进去的还能还原。</li>
+      <li>大视频、老照片搬去移动硬盘或网盘，本机只留常用的。</li>
+      <li>不用的软件走「设置 → 应用 → 卸载」，别直接删文件夹。</li>
+      <li>开发缓存的工具都有官方清理入口，定期跑一次最稳。</li>
+    </ul>
+  </section>
+
+  <!-- 卡片模板：四段人话字段（渲染标记供验收与渲染共用） -->
+  <template id="tpl-tier-item">
+    <details class="tier-item">
+      <summary>
+        <span class="t-label" data-field="label"></span>
+        <span class="t-size" data-field="size"></span>
+      </summary>
+      <div class="t-body">
+        <p class="t-path muted" data-field="path"></p>
+        <p><b>这是什么：</b><span data-field="what"></span></p>
+        <p><b>能不能删：</b><span data-field="can_delete"></span></p>
+        <p><b>删了会怎样：</b><span data-field="consequence"></span></p>
+        <p><b>怎么删：</b><span data-field="how"></span></p>
+        <p class="t-files muted" data-field="files"></p>
+        <div class="t-actions">
+          <button class="primary-btn act-trash hidden">移到回收站</button>
+          <button class="ghost-btn act-open hidden">打开位置</button>
+          <span class="act-done hidden">已移到回收站 ✓（重新扫描后数字会更新）</span>
+        </div>
+      </div>
+    </details>
+  </template>
+
+  <footer class="foot">
+    DiskSight — 数据结构课程设计 · 单进程纯 C 计算内核 + 本机网页界面 · 删除只进回收站
+  </footer>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

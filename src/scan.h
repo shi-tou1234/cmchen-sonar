@@ -26,6 +26,8 @@ Scanner *scan_begin(const char *root_path_utf8);
  * （大小写不敏感）时，该目录整棵不入栈，节点标记 trunc。须在 scan_begin 后、扫描推进前调用。 */
 int scan_set_excludes(Scanner *s, const char *const *prefixes_utf8, int n);
 int scan_excluded_count(const Scanner *s);
+/* scan_begin 内部失败原因（可返回 NULL）；仅在返回的 Scanner 已 done 且无节点时有意义 */
+const char *scan_err(const Scanner *s);
 /* 进度只读：只能由正在推进扫描的线程调用（Scanner 非线程安全）。
  * cur_dir 可为 NULL；否则填当前栈顶目录全路径（'/' 风格，可能为空串）。 */
 void scan_progress(const Scanner *s, uint64_t *files, uint64_t *dirs, uint64_t *bytes,

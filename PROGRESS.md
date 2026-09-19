@@ -92,3 +92,18 @@
 - tests/test_plan_check.py 5 断言（full 对 ctypes 真盘符 oracle、quick 排除、custom 中文回显、缺参拒绝、坏 mode 拒绝）。
 - 反向验证：临时把 QUICK_EXCLUDED 改 { NULL } → test_plan_check 红（exit 1）→ 还原 → PLAN_CHECK_PASS 5（exit 0）。
 - run_tests.sh 追加 T1.5 段：ALL PASS assertions=59 skipped=0（54+5，只增未减）。
+
+## 任务 2+3 记录（2026-09-19 ✅）
+- webserver.c：winsock 手写 HTTP/1.1（只绑 127.0.0.1，Connection: close）；端点 disks/plan/scan/status/report/trash/open；
+  扫描在独立线程分帧推进（40ms 批），一把 CRITICAL_SECTION；报告门槛 phase=ready，重扫在锁内释放旧结果。
+- 报告聚合：多根=循环单根 Scanner；Top-K 每根 20 合并取 20；去重跨根按 (size,hash) 精确合并（DupGroup 加 hash 字段），
+  waste=大小×(成员数-1)；三灯按"命中模式结束处"聚合组卡，四段人话（rules.c 每规则 label/what/can_delete/consequence/how）；
+  treemap=最大根首层 squarified（1000×600）。
+- 坑与修复：①stats snprintf 超出 num[96] 被截断→512；②under_scanned_root 盘符大小写失配→根同步 lower_slash；
+  ③dup waste 初版把组当文件算成 0→按成员总数；④accept_web 里 curl|python - 的 heredoc 抢 stdin→改为落盘断言。
+- web/：index.html/style.css/app.js 原生三件套；米黄 #f8f0dd 纸质+衬线+圆角卡片+prefers-color-scheme+手动明暗；
+  阅读流=总览(分段容量条+三色pills+空间地图)→Top20(文件/文件夹)→执行建议→三灯折叠卡(四段人话+按钮)→长期建议；
+  🟢 移到回收站(确认弹窗)，🟡 打开位置(/api/open)，🔴 只读指引；模板节点带 data-field/data-mode 标记供验收。
+- tools/accept_web.sh 14 断言全过：WEB ACCEPT PASS (14)。
+- 反向验证：临时把 trash 路由改 /api/trashX → WEB ACCEPT FAILED: 3 → 还原 → PASS (14)。
+- 红线 grep -rnE "DeleteFileW|remove\(|_unlink" src/ = 0 命中。

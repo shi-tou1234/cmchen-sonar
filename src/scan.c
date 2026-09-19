@@ -301,6 +301,8 @@ int scan_set_excludes(Scanner *hs, const char *const *prefixes_utf8, int n)
 
 int scan_excluded_count(const Scanner *hs) { return ((const ScanImpl *)hs)->excluded; }
 
+const char *scan_err(const Scanner *hs) { return ((const ScanImpl *)hs)->err; }
+
 void scan_progress(const Scanner *hs, uint64_t *files, uint64_t *dirs, uint64_t *bytes,
                    char *cur_dir, size_t cur_sz)
 {

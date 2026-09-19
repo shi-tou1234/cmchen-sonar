@@ -3,26 +3,96 @@
 #include <stdlib.h>
 #include <ctype.h>
 
-typedef struct { const char *pat; Tier tier; const char *desc; } Rule;
+/* 规则表：模式(小写子串) → 三级 + 一句 desc（兼容旧口径）+ 小白四段人话。
+ * 四段口径（学 storage-analyzer，面向小白）：
+ *   what        这是什么（一句大白话+比喻）
+ *   can_delete  能不能删（🟢放心删/🟡先看再删/🔴别手动删）
+ *   consequence 删了会怎样（丢不丢数据/会不会自己长回来）
+ *   how         怎么删（对应页面按钮或正规途径） */
+typedef struct {
+    const char *pat; Tier tier; const char *desc;
+    const char *label;
+    const char *what, *can_delete, *consequence, *how;
+} Rule;
 
 /* 真实模式在前，fixture 样本目录模式（green/… 等目录名本身就是通用词）复用同一判据 */
 static const Rule RULES[] = {
-    { "temp",        TIER_GREEN,  "临时文件，可再生" },
-    { "npm-cache",   TIER_GREEN,  "npm 下载缓存，可再生" },
-    { "pip/cache",   TIER_GREEN,  "pip 下载缓存，可再生" },
-    { "pip-cache",   TIER_GREEN,  "pip 下载缓存，可再生" },
-    { "pip\\cache",  TIER_GREEN,  "pip 下载缓存，可再生" },
-    { "nuget/packages/", TIER_GREEN, "NuGet 包缓存，可再生" },
-    { "google/chrome",   TIER_GREEN, "浏览器缓存" },
-    { "mozilla",         TIER_GREEN, "浏览器缓存" },
-    { "node_modules", TIER_YELLOW, "依赖目录，删了要重装才回来" },
-    { "downloads",    TIER_YELLOW, "下载内容，自行确认后再清" },
-    { "documents",    TIER_YELLOW, "个人文档" },
-    { "pictures",     TIER_YELLOW, "个人图片" },
-    { "appdata_huge", TIER_RED,    "疑似应用数据主体，不建议手动删" },
-    { "program files", TIER_RED,    "应用本体，走自带卸载器" },
-    { "programdata",  TIER_RED,    "应用公共数据，不建议手删" },
-    { NULL, TIER_NONE, NULL }
+    { "temp", TIER_GREEN, "临时文件，可再生", "临时文件",
+      "软件和 Windows 运行时留下的临时文件，用完就没用了，像做完手工剩下的碎纸屑。",
+      "可以放心删，是三级里最安全的一档。",
+      "删了不影响软件运行；个别正在用的临时文件删不掉会自动跳过，下次再清即可。",
+      "点卡片上的「移到回收站」按钮，后悔了可以去回收站还原。" },
+    { "npm-cache", TIER_GREEN, "npm 下载缓存，可再生", "npm 下载缓存",
+      "Node.js 安装依赖时下载的安装包备份，留着只是为了下次装得快一点。",
+      "可以放心删。",
+      "不丢任何项目代码；下次安装依赖会重新下载，只是慢一点。",
+      "点「移到回收站」按钮即可。" },
+    { "pip/cache", TIER_GREEN, "pip 下载缓存，可再生", "pip 下载缓存",
+      "Python 的 pip 装库时下载的安装包备份，纯粹为了下次装得快。",
+      "可以放心删。",
+      "不丢任何项目代码；下次安装会重新下载，只是慢一点。",
+      "点「移到回收站」按钮即可。" },
+    { "pip-cache", TIER_GREEN, "pip 下载缓存，可再生", "pip 下载缓存",
+      "Python 的 pip 装库时下载的安装包备份，纯粹为了下次装得快。",
+      "可以放心删。",
+      "不丢任何项目代码；下次安装会重新下载，只是慢一点。",
+      "点「移到回收站」按钮即可。" },
+    { "pip\\cache", TIER_GREEN, "pip 下载缓存，可再生", "pip 下载缓存",
+      "Python 的 pip 装库时下载的安装包备份，纯粹为了下次装得快。",
+      "可以放心删。",
+      "不丢任何项目代码；下次安装会重新下载，只是慢一点。",
+      "点「移到回收站」按钮即可。" },
+    { "nuget/packages/", TIER_GREEN, "NuGet 包缓存，可再生", "NuGet 包缓存",
+      ".NET 开发工具 NuGet 下载的组件包备份。",
+      "可以放心删。",
+      "不影响已写好的程序；下次编译需要时会重新联网下载。",
+      "点「移到回收站」按钮即可。" },
+    { "google/chrome", TIER_GREEN, "浏览器缓存", "Chrome 浏览器缓存",
+      "Chrome 看网页时存的图片、脚本等临时副本，为了下次打开快一点。",
+      "可以放心删；建议先关掉浏览器，免得个别文件正被占用。",
+      "书签、密码、登录状态都不会丢；只是网页第一次打开会稍微慢一点。",
+      "点「移到回收站」按钮即可。" },
+    { "mozilla", TIER_GREEN, "浏览器缓存", "Firefox 浏览器缓存",
+      "Firefox 看网页时存的图片、脚本等临时副本，为了下次打开快一点。",
+      "可以放心删；建议先关掉浏览器，免得个别文件正被占用。",
+      "书签、密码、登录状态都不会丢；只是网页第一次打开会稍微慢一点。",
+      "点「移到回收站」按钮即可。" },
+    { "node_modules", TIER_YELLOW, "依赖目录，删了要重装才回来", "项目依赖包（node_modules）",
+      "编程项目的「零件库」，项目代码要靠它才能跑起来。",
+      "看情况删：先想想这个项目以后还用不用。",
+      "删了项目文件不会坏，但要再运行就得重新联网安装（npm install），第一次会慢。",
+      "确定不用了再点「移到回收站」；还在用的项目别删。" },
+    { "downloads", TIER_YELLOW, "下载内容，自行确认后再清", "下载文件夹",
+      "你从网上下载的东西：安装包、压缩包、文档，什么都可能有。",
+      "先自己看一眼再决定，机器替你判断不了。",
+      "删了的文件不会自己长回来；安装包删了能重新下载，自己的文件删了就真没了。",
+      "点「打开位置」去文件夹里翻一遍，想清楚再删。" },
+    { "documents", TIER_YELLOW, "个人文档", "个人文档",
+      "你自己写的文档、表格这类个人文件。",
+      "别让工具自动删，这是你的个人数据。",
+      "删了就是真没了，除非另有备份。",
+      "点「打开位置」自己整理；重要的先备份再动手。" },
+    { "pictures", TIER_YELLOW, "个人图片", "个人图片",
+      "你保存的照片、截图、图片素材。",
+      "别让工具自动删，这是你的个人数据。",
+      "删了就是真没了，除非另有备份。",
+      "点「打开位置」自己整理；重要的先备份再动手。" },
+    { "appdata_huge", TIER_RED, "疑似应用数据主体，不建议手动删", "应用数据主体",
+      "某个软件存放聊天记录、账号信息、配置的地方（AppData）。",
+      "不建议手动删。",
+      "手动删可能丢聊天记录、要重新登录，甚至软件打不开。",
+      "想省空间，去软件自己的「设置→存储/清理」里清，或正规卸载重装该软件。" },
+    { "program files", TIER_RED, "应用本体，走自带卸载器", "安装的软件本体",
+      "正常安装的软件的程序文件。",
+      "别在文件夹里手动删。",
+      "直接删文件夹会留下卸载残留、注册表垃圾，软件还可能卸不干净。",
+      "要卸载用系统「设置→应用→安装的应用」里对应的「卸载」按钮。" },
+    { "programdata", TIER_RED, "应用公共数据，不建议手删", "应用公共数据",
+      "多个软件共用的数据目录（ProgramData），常存服务、更新缓存等。",
+      "不建议手动删。",
+      "可能导致软件或系统服务启动异常。",
+      "用软件自带的清理入口，或正规卸载不需要的软件。" },
+    { NULL, TIER_NONE, NULL, NULL, NULL, NULL, NULL, NULL }
 };
 
 const char *rules_tier_name(Tier t)
@@ -30,48 +100,57 @@ const char *rules_tier_name(Tier t)
     switch (t) { case TIER_GREEN: return "green"; case TIER_YELLOW: return "yellow"; case TIER_RED: return "red"; default: return "none"; }
 }
 
-Tier rules_tier_for_path(const char *rel)
+/* 深度优先匹配：返回 tier；match_end_out = 命中模式在 rel 中结束的字节位置；
+ * rule_out = 命中的 RULES 下标。无匹配 tier=TIER_NONE。 */
+Tier rules_match(const char *rel, int *match_end_out, int *rule_out)
 {
-    /* 取"最深"匹配：规则命中位置最靠后的优先（位置按 pat 在路径中最后出现点比较） */
-    Tier best = TIER_NONE;
-    size_t best_pos = 0;
     size_t plen = strlen(rel);
     char low[1024];
     size_t n = plen < sizeof(low) - 1 ? plen : sizeof(low) - 1;
     for (size_t i = 0; i < n; i++) low[i] = (char)tolower((unsigned char)rel[i]);
     low[n] = 0;
+    Tier best = TIER_NONE;
+    int best_rule = -1;
+    size_t best_end = 0;
     for (int i = 0; RULES[i].pat; i++) {
-        const char *p = NULL;
         size_t l = strlen(RULES[i].pat);
+        const char *p = NULL;
         for (size_t j = 0; j + l <= n; j++) {
             if (strncmp(low + j, RULES[i].pat, l) == 0) p = low + j;
         }
         if (p) {
-            size_t pos = (size_t)((const char *)p - low);
-            if (pos + l > best_pos) { best_pos = pos + l; best = RULES[i].tier; }
+            size_t end = (size_t)(p - low) + l;
+            if (end > best_end) { best_end = end; best = RULES[i].tier; best_rule = i; }
         }
     }
+    if (match_end_out) *match_end_out = (int)best_end;
+    if (rule_out) *rule_out = best_rule;
     return best;
+}
+
+Tier rules_tier_for_path(const char *rel)
+{
+    return rules_match(rel, NULL, NULL);
 }
 
 const char *rules_desc_for_path(const char *rel)
 {
-    Tier want = rules_tier_for_path(rel);
-    if (want == TIER_NONE) return "";
-    static char nonebuf[] = "";
-    char low[1024];
-    size_t n = strlen(rel); if (n > sizeof(low) - 1) n = sizeof(low) - 1;
-    for (size_t i = 0; i < n; i++) low[i] = (char)tolower((unsigned char)rel[i]);
-    low[n] = 0;
-    const char *bestdesc = nonebuf; size_t best_end = 0;
-    for (int i = 0; RULES[i].pat; i++) {
-        if (RULES[i].tier != want) continue;
-        size_t l = strlen(RULES[i].pat);
-        const char *p = NULL;
-        for (size_t j = 0; j + l <= n; j++) if (strncmp(low + j, RULES[i].pat, l) == 0) p = low + j;
-        if (p && (size_t)(p - low) + l > best_end) { best_end = (size_t)(p - low) + l; bestdesc = RULES[i].desc; }
+    int rule = -1;
+    if (rules_match(rel, NULL, &rule) == TIER_NONE) return "";
+    return RULES[rule].desc;
+}
+
+void rules_copy(int rule, RuleCopy *out)
+{
+    if (rule < 0 || (size_t)rule >= sizeof(RULES) / sizeof(RULES[0]) - 1 || !RULES[rule].pat) {
+        memset(out, 0, sizeof(*out));
+        return;
     }
-    return bestdesc;
+    out->label = RULES[rule].label;
+    out->what = RULES[rule].what;
+    out->can_delete = RULES[rule].can_delete;
+    out->consequence = RULES[rule].consequence;
+    out->how = RULES[rule].how;
 }
 
 TierTotals rules_scan_totals(const Scanner *s)

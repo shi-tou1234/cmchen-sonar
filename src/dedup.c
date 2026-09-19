@@ -162,6 +162,7 @@ static void full_stage(const Scanner *s, const int *nodes, int cnt, uint64_t fil
             if (mem.n >= 2) {
                 acc->groups = (DupGroup *)realloc(acc->groups, (size_t)(acc->n + 1) * sizeof(DupGroup));
                 acc->groups[acc->n].size = file_size;
+                acc->groups[acc->n].hash = k->key; /* 槽键即全量 xxh64 */
                 qsort(mem.v, (size_t)mem.n, sizeof(int), cmp_int_asc);
                 acc->groups[acc->n].members = mem.v;
                 acc->groups[acc->n].n = mem.n;
