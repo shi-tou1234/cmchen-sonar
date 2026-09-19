@@ -51,7 +51,11 @@ int main(void)
     Args a;
     if (!args_parse(&a)) { printf("args fail\n"); return 3; }
     int rc = 0;
-    if (a.argc >= 4 && strcmp(a.argv[1], "--dump-json") == 0) {
+    if (a.argc == 1) {
+        /* 双击/无参数 = 直接起本机网页服务（自动挑端口并开浏览器） */
+        rc = web_serve(0, NULL);
+        if (rc) printf("SERVE_EXIT %d\n", rc);
+    } else if (a.argc >= 4 && strcmp(a.argv[1], "--dump-json") == 0) {
         Scanner *s = scan_begin(a.argv[2]);
         if (!s) { printf("SCAN_FAIL oom\n"); rc = 1; }
         else {
