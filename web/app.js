@@ -123,7 +123,7 @@ async function startScan(mode, root) {
   }
   lastScan = { mode, root };
   $("rescan").classList.remove("hidden");
-  ["overview", "toplists", "dups", "advice", "tiers", "longterm"].forEach((id) => $(id).classList.add("hidden"));
+  ["overview", "tiers", "advice", "toplists", "dups", "recycle", "longterm"].forEach((id) => $(id).classList.add("hidden"));
   $("progress-card").classList.remove("hidden");
   pollStatus();
 }
@@ -195,7 +195,9 @@ async function loadReport() {
   renderDup(rep);
   renderAdvice(rep);
   renderTiers(rep);
-  ["overview", "recycle", "toplists", "dups", "advice", "tiers", "longterm"].forEach((id) => $(id).classList.remove("hidden"));
+  /* 阅读流顺序：总览 → 清理建议 → 执行建议 → 占用排行 → (下钻) → 重复文件 → 回收站 → 长期 */
+  ["overview", "tiers", "advice", "toplists", "dups", "recycle", "longterm"].forEach((id) => $(id).classList.remove("hidden"));
+  $("dups").classList.toggle("hidden", !!rep.skip_dup);   /* 用户选了不找重复 → 本卡不出现 */
   /* 报告揭晓：三个大数字滚动 + 轻微一跳，仪式感 */
   document.querySelectorAll("#overview .stat .num").forEach((el) => {
     countup(el, +el.dataset.v || 0);
@@ -566,6 +568,12 @@ function renderTiers(rep) {
     items.forEach((it) => box.appendChild(tierCard(tier, it)));
   });
 }
+
+/* 心跳：页面活着每 5 秒报平安；关闭/离开时发告别信。服务端发现心跳消失或收到告别信
+ * → 自动清理本次运行并退出（黑色小窗自己关掉；本程序运行全程零临时文件，退出即净） */
+setInterval(() => { fetch("/api/ping", { keepalive: true }).catch(() => {}); }, 5000);
+window.addEventListener("pagehide", () => { navigator.sendBeacon("/api/bye"); });
+window.addEventListener("beforeunload", () => { navigator.sendBeacon("/api/bye"); });
 
 /* 页面加载时恢复现场：服务端已有完成的扫描就直接出报告，正在扫就接上进度 */
 (async () => {

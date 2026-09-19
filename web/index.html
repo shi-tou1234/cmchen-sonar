@@ -6,6 +6,7 @@
 <title>cmchen Sonar · 磁盘空间管家</title>
 <link rel="stylesheet" href="/style.css">
 </head>
+<link rel="icon" type="image/png" href="/favicon.png">
 <body>
 <header class="topbar">
   <div class="brand">
@@ -51,8 +52,6 @@
     <div class="bar prog"><div id="prog-fill" class="prog-fill"></div></div>
     <div id="file-stream" class="file-stream" aria-hidden="true"></div>
   </section>
-
-  <!-- ① 磁盘总览（纯数据）+ 回收站 -->
   <section class="card hidden" id="overview">
     <div class="kicker"><span class="no">01</span>磁盘总览</div>
     <h2 class="card-title">总览</h2>
@@ -62,41 +61,16 @@
       <div id="overview-extra"></div>
     </details>
   </section>
-
-  <!-- ② 回收站 -->
-  <section class="card hidden" id="recycle">
-    <div class="kicker"><span class="no">02</span>回收站</div>
-    <h2 class="card-title">回收站</h2>
-    <div id="recycle-body"></div>
+  <section class="card hidden" id="tiers">
+    <div class="kicker"><span class="no">02</span>三盏灯</div>
+    <h2 class="card-title">清理建议 · 三盏灯</h2>
+    <p class="light-help">🟢 可自动清理＝缓存等可再生，放心删 · 🟡 需人工判断＝先看一眼再定 · 🔴 谨慎清理＝别手动删，走正规途径</p>
+    <div id="tier-green" class="tier-block green-block"></div>
+    <div id="tier-yellow" class="tier-block yellow-block"></div>
+    <div id="tier-red" class="tier-block red-block"></div>
   </section>
-
-  <!-- ③ 占用排行 -->
-  <section class="card hidden" id="toplists">
-    <div class="kicker"><span class="no">03</span>占用排行</div>
-    <h2 class="card-title">占用排行 Top 10 <span class="count-badge" data-field="topcount"></span></h2>
-    <p class="muted" style="font-size:12px;margin:0 0 6px">点任意一行，钻进去看这个文件夹里是谁。</p>
-    <div id="top-body"></div>
-  </section>
-
-  <!-- ③b 文件夹浏览（下钻面板） -->
-  <section class="card hidden" id="browser">
-    <div class="kicker"><span class="no">04</span>下钻</div>
-    <h2 class="card-title">文件夹浏览 <button id="brow-close" class="ghost-btn" title="关闭">✕</button></h2>
-    <div id="brow-crumbs" class="crumbs"></div>
-    <div id="brow-body"></div>
-  </section>
-
-  <!-- ③ 重复文件 -->
-  <section class="card hidden" id="dups">
-    <div class="kicker"><span class="no">05</span>重复文件</div>
-    <h2 class="card-title">重复文件 <span class="count-badge" data-field="dupcount"></span></h2>
-    <p class="muted" style="font-size:12px;margin:0 0 6px">同一份内容存了好几遍。每组建议保留一份（标了「建议保留」），多余的点「移到回收站」。</p>
-    <div id="dup-body"></div>
-  </section>
-
-  <!-- ④ 执行建议 -->
   <section class="card hidden" id="advice">
-    <div class="kicker"><span class="no">06</span>执行建议</div>
+    <div class="kicker"><span class="no">03</span>执行建议</div>
     <h2 class="card-title">执行建议</h2>
     <p id="advice-lead" class="advice"></p>
     <ol id="advice-list" class="advice-list"></ol>
@@ -105,18 +79,29 @@
       <button id="rescan" class="ghost-btn hidden">↻ 重新扫描（刷新数字）</button>
     </div>
   </section>
-
-  <!-- ④ 三级清理建议 -->
-  <section class="card hidden" id="tiers">
-    <div class="kicker"><span class="no">07</span>三盏灯</div>
-    <h2 class="card-title">清理建议 · 三盏灯</h2>
-    <p class="light-help">🟢 可自动清理＝缓存等可再生，放心删 · 🟡 需人工判断＝先看一眼再定 · 🔴 谨慎清理＝别手动删，走正规途径</p>
-    <div id="tier-green" class="tier-block green-block"></div>
-    <div id="tier-yellow" class="tier-block yellow-block"></div>
-    <div id="tier-red" class="tier-block red-block"></div>
+  <section class="card hidden" id="toplists">
+    <div class="kicker"><span class="no">04</span>占用排行</div>
+    <h2 class="card-title">占用排行 Top 10 <span class="count-badge" data-field="topcount"></span></h2>
+    <p class="muted" style="font-size:12px;margin:0 0 6px">点任意一行，钻进去看这个文件夹里是谁。</p>
+    <div id="top-body"></div>
   </section>
-
-  <!-- ⑤ 长期建议 -->
+  <section class="card hidden" id="browser">
+    <div class="kicker"><span class="no">05</span>下钻</div>
+    <h2 class="card-title">文件夹浏览 <button id="brow-close" class="ghost-btn" title="关闭">✕</button></h2>
+    <div id="brow-crumbs" class="crumbs"></div>
+    <div id="brow-body"></div>
+  </section>
+  <section class="card hidden" id="dups">
+    <div class="kicker"><span class="no">06</span>重复文件</div>
+    <h2 class="card-title">重复文件 <span class="count-badge" data-field="dupcount"></span></h2>
+    <p class="muted" style="font-size:12px;margin:0 0 6px">同一份内容存了好几遍。每组建议保留一份（标了「建议保留」），多余的点「移到回收站」。</p>
+    <div id="dup-body"></div>
+  </section>
+  <section class="card hidden" id="recycle">
+    <div class="kicker"><span class="no">07</span>回收站</div>
+    <h2 class="card-title">回收站</h2>
+    <div id="recycle-body"></div>
+  </section>
   <section class="card hidden" id="longterm">
     <div class="kicker"><span class="no">08</span>长期好习惯</div>
     <h2 class="card-title">长期好习惯</h2>

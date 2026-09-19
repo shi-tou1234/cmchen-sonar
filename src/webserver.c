@@ -273,6 +273,8 @@ typedef struct {
     char cur[500];
     char recent[1600];             /* 最近条目名（'\n' 分隔），扫描文件流动画用 */
     char *report_cache;            /* 扫描完成后预构建的报告 JSON（/api/report 直接吐它） */
+    volatile LONG bye_requested;   /* 页面关闭告别信 → 主循环收到后清理退出 */
+    volatile LONG last_seen;       /* 最近一次页面心跳（epoch 秒；0=尚无页面连过） */
     int roots_total, roots_done;
     char error[256];
     ScanPlan *plan;
@@ -353,6 +355,24 @@ static void measure_cb(void *ctx, uint64_t total_so_far)
     EnterCriticalSection(&g_srv.lock);
     g_srv.bytes = total_so_far;
     LeaveCriticalSection(&g_srv.lock);
+}
+
+/* 页面关闭后的自动清理：释放全部运行态 + 移除约定的临时目录（本程序平时零临时文件，
+ * 此处是保险丝）。返回后主循环 break，进程正常退出。 */
+static void cleanup_run_state(void)
+{
+    EnterCriticalSection(&g_srv.lock);
+    free_results_locked();
+    free(g_srv.report_cache);
+    g_srv.report_cache = NULL;
+    LeaveCriticalSection(&g_srv.lock);
+    char tmp[MAX_PATH + 32];
+    if (GetTempPathA(MAX_PATH, tmp)) {
+        char dir[MAX_PATH + 64];
+        snprintf(dir, sizeof dir, "%scmchen-sonar", tmp);
+        wchar_t *w = fs_utf8_to_utf16(dir, -1);
+        if (w) { RemoveDirectoryW(w); free(w); } /* 空目录才移除；不存在也无妨 */
+    }
 }
 
 static DWORD WINAPI scan_thread(LPVOID arg)
@@ -1113,6 +1133,8 @@ static void report_build_locked(SB *out)
     snprintf(num, sizeof num, ",\"recycle_seen\":{\"bytes\":%llu,\"files\":%llu}",
              (unsigned long long)rec_bytes, (unsigned long long)rec_files);
     sb_add(out, num);
+    snprintf(num, sizeof num, ",\"skip_dup\":%d", g_srv.skip_dup ? 1 : 0);
+    sb_add(out, num);
     sb_add(out, "}");
 }
 
@@ -1294,7 +1316,36 @@ int web_serve(int port, const char *autostart_root_utf8)
     }
     if (autostart_root_utf8 && autostart_root_utf8[0]) start_scan("custom", autostart_root_utf8, 0);
 
+    time_t last_seen_snapshot = 0;
     for (;;) {
+        /* 告别信 / 心跳超时 → 页面已关闭：自动清理本次运行并退出 */
+        if (InterlockedCompareExchange(&g_srv.bye_requested, 0, 0) == 1) {
+            status_set("idle", NULL);
+            cleanup_run_state();
+            puts("CLEANUP page closed, cleaned and exited"); fflush(stdout);
+            return 0;
+        }
+        {
+            time_t ls = (time_t)InterlockedCompareExchange(&g_srv.last_seen, 0, 0);
+            if (ls != 0 && time(NULL) - ls > 60) { /* 心跳消失 60 秒=页面已关闭 */
+                status_set("idle", NULL);
+                cleanup_run_state();
+            puts("CLEANUP heartbeat lost, cleaned and exited"); fflush(stdout);
+                return 0;
+            }
+            last_seen_snapshot = ls;
+        }
+        (void)last_seen_snapshot;
+
+        /* accept 带超时（select），让上面的检查有机会运行 */
+        {
+            fd_set rf;
+            FD_ZERO(&rf);
+            FD_SET(ls, &rf);
+            struct timeval tv2 = { 1, 0 };
+            int sr = select(0, &rf, NULL, NULL, &tv2);
+            if (sr <= 0) continue; /* 超时/中断：回到检查 */
+        }
         SOCKET cs = accept(ls, NULL, NULL);
         if (cs == INVALID_SOCKET) continue;
         DWORD tv = 30000;
@@ -1349,9 +1400,9 @@ int web_serve(int port, const char *autostart_root_utf8)
                     if (!strcmp(path, "/")) {
                         static const char *DENY =
                             "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
-                            "<title>dsight</title></head>"
+                            "<title>cmchen Sonar</title></head>"
                             "<body style=\"font-family:sans-serif;background:#f8f0dd;color:#2c2416;padding:48px;line-height:1.8\">"
-                            "<h2>校验失败，请从 dsight 自己的窗口进入</h2>"
+                            "<h2>校验失败，请从 cmchen Sonar 自己的窗口进入</h2>"
                             "<p>启动窗口里打印了完整地址（含 <code>?t=…</code>），把那一整行复制到浏览器地址栏即可。</p>"
                             "</body></html>";
                         send_resp_ex(cs, 403, "text/html; charset=utf-8", DENY, strlen(DENY), NULL);
@@ -1367,6 +1418,12 @@ int web_serve(int port, const char *autostart_root_utf8)
                     SB out; out.buf = NULL; out.len = out.cap = 0;
                     emit_disks(&out);
                     send_json_sb(cs, 200, &out);
+                } else if (!strcmp(path, "/api/ping") && is_get) {
+                    InterlockedExchange(&g_srv.last_seen, (LONG)time(NULL));
+                    send_json(cs, 200, "{\"ok\":1}");
+                } else if (!strcmp(path, "/api/bye") && is_post) {
+                    InterlockedExchange(&g_srv.bye_requested, 1); /* 告别信：本次循环结束就清理退出 */
+                    send_json(cs, 200, "{\"ok\":1}");
                 } else if (!strcmp(path, "/api/plan") && is_get) {
                     const char *m = strstr(query, "mode=");
                     char modek[64] = "";

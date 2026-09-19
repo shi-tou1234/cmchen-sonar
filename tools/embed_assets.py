@@ -6,7 +6,7 @@ import io, pathlib, gzip
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
 OUT = ROOT / "src" / "webassets.c"
-FILES = [("index.html", "ds_web_index"), ("style.css", "ds_web_style"), ("app.js", "ds_web_app")]
+FILES = [("index.html", "ds_web_index"), ("style.css", "ds_web_style"), ("app.js", "ds_web_app"), ("favicon.png", "ds_web_favicon")]
 
 def c_array(data: bytes) -> str:
     out = []
