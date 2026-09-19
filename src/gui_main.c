@@ -46,6 +46,9 @@ typedef struct {
     char input[1024]; int edit_focus;
     int hover;            /* treemap 悬停节点 */
     int frames;
+    /* 滚动与右键菜单 */
+    int scroll_list, scroll_dup;
+    int rmenu; Vector2 rmenu_pos; int rmenu_node;
 } UI;
 
 static UI ui;
@@ -91,6 +94,7 @@ static int cmp_kid_sz_desc(const void *a, const void *b)
 static void rebuild_kids(void)
 {
     free(ui.kids); ui.kids = NULL; ui.nkids = 0;
+    ui.scroll_list = 0;
     const Node *nd = scan_node(ui.sc, ui.cur);
     if (!nd) { ui.kids_valid = 1; return; }
     ui.kids = (int *)malloc((size_t)(nd->nchild > 0 ? nd->nchild : 1) * sizeof(int));
@@ -233,10 +237,15 @@ static void draw_list(Rectangle box)
 {
     DrawRectangleRec(box, (Color){16, 18, 24, 255});
     float row = 26, y = box.y + 30;
+    /* 滚轮滚动（鼠标在列表内才响应）；行级偏移 */
+    if (CheckCollisionPointRec(mp(), box)) ui.scroll_list -= (int)GetMouseWheelMove();
+    if (ui.scroll_list < 0) ui.scroll_list = 0;
+    if (ui.scroll_list > ui.nkids - 1) ui.scroll_list = ui.nkids > 0 ? ui.nkids - 1 : 0;
     DrawTextEx(ds_font, "当前目录（大小降序）", (Vector2){box.x + 8, box.y + 6}, 16, 0.5f, GRAY);
-    int shown = 0;
-    for (int i = 0; i < ui.nkids && y + row < box.y + box.height; i++, y += row, shown++) {
-        int idx = ui.kids[i];
+    int visible = (int)((box.height - 34) / row);
+    for (int k = 0; k < visible && ui.scroll_list + k < ui.nkids; k++) {
+        int idx = ui.kids[ui.scroll_list + k];
+        y = box.y + 30 + k * row;
         const Node *nd = scan_node(ui.sc, idx);
         Rectangle r = { box.x + 2, y, box.width - 6, row - 3 };
         Color hov = CheckCollisionPointRec(mp(), r) ? (Color){34, 40, 52, 255} : (Color){22, 26, 34, 255};
@@ -254,6 +263,9 @@ static void draw_list(Rectangle box)
                 if (ui.hsp < 95) ui.hist[ui.hsp++] = ui.cur;
                 ui.cur = idx; ui.sel = -1; ui.kids_valid = 0;
             } else ui.sel = idx;
+        }
+        if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && CheckCollisionPointRec(mp(), r)) {
+            ui.rmenu = 1; ui.rmenu_node = idx; ui.rmenu_pos = mp();
         }
     }
 }
@@ -277,6 +289,54 @@ static void draw_tabs(void)
     DrawTextEx(ds_font, ui.status, (Vector2){600, 92}, 16, 0.4f, ui.scanning ? GOLD : GRAY);
 }
 
+static void drill_to(int idx)
+{
+    if (ui.hsp < 95) ui.hist[ui.hsp++] = ui.cur;
+    ui.cur = idx; ui.sel = -1; ui.kids_valid = 0;
+}
+
+/* 右键上下文菜单：下钻 / 选中 / 移到回收站（复用确认框与唯一删除入口） */
+static void draw_rmenu(void)
+{
+    if (!ui.rmenu) return;
+    const Node *nd = ui.rmenu_node >= 0 ? scan_node(ui.sc, ui.rmenu_node) : NULL;
+    if (!nd) { ui.rmenu = 0; return; }
+    int nitems = nd->is_dir ? 3 : 2;
+    Rectangle m = { ui.rmenu_pos.x, ui.rmenu_pos.y, 190, 26.0f * nitems + 10 };
+    if (m.x + m.width > GetScreenWidth()) m.x = GetScreenWidth() - m.width - 4;
+    if (m.y + m.height > GetScreenHeight()) m.y = GetScreenHeight() - m.height - 4;
+    DrawRectangleRec(m, (Color){26, 30, 40, 245});
+    DrawRectangleLinesEx(m, 1.5f, (Color){120, 130, 150, 255});
+    const char *labels[3] = { "下钻进入", "选中此项", "移到回收站" };
+    float y = m.y + 5;
+    int hit = -1;
+    for (int it = 0; it < nitems; it++, y += 26) {
+        int item = nd->is_dir ? it : (it == 0 ? 1 : 2); /* 文件没有"下钻" */
+        Rectangle r = { m.x + 3, y, m.width - 6, 24 };
+        if (CheckCollisionPointRec(mp(), r)) DrawRectangleRec(r, (Color){44, 60, 84, 255});
+        DrawTextEx(ds_font, labels[item], (Vector2){r.x + 8, r.y + 3}, 15, 0.3f,
+                   item == 2 ? (Color){235, 190, 120, 255} : RAYWHITE);
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp(), r)) hit = item;
+    }
+    if (hit >= 0) {
+        ui.rmenu = 0;
+        if (hit == 0) drill_to(ui.rmenu_node);
+        else if (hit == 1) ui.sel = ui.rmenu_node;
+        else {
+            char *rel = scan_rel_path(ui.sc, ui.rmenu_node);
+            char hb[32]; human(nd->size, hb, sizeof(hb));
+            char d[256];
+            snprintf(d, sizeof(d), "%s 约 %s，移入回收站可还原", rel ? rel : "?", hb);
+            snprintf(ui.confirm_path, sizeof(ui.confirm_path), "node:%s", rel ? rel : "");
+            snprintf(ui.confirm_desc, sizeof(ui.confirm_desc), "%s", d);
+            free(rel);
+            ui.confirm = 1;
+        }
+    } else if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) || IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsKeyPressed(KEY_ESCAPE)) {
+        ui.rmenu = 0;
+    }
+}
+
 static void draw_tab_tree(void)
 {
     Rectangle top = { 10, 124, 1380, 30 };
@@ -289,6 +349,10 @@ static void draw_tab_tree(void)
     draw_list(left);
     draw_treemap(tree);
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp(), tree)) handle_treemap_click();
+    if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && CheckCollisionPointRec(mp(), tree) && ui.hover >= 0) {
+        ui.rmenu = 1; ui.rmenu_node = ui.hover; ui.rmenu_pos = mp();
+    }
+    draw_rmenu();
     (void)top;
 }
 
@@ -304,8 +368,13 @@ static void draw_tab_dup(void)
     snprintf(ui.status, sizeof(ui.status), "重复组 %d 个，重复内容合计约 %s", ui.ndup, hb);
     Rectangle list = { 10, 158, 430, 620 };
     DrawRectangleRec(list, (Color){16, 18, 24, 255});
-    float y = list.y + 6;
-    for (int i = 0; i < ui.ndup && y + 30 < list.y + list.height; i++, y += 30) {
+    if (CheckCollisionPointRec(mp(), list)) ui.scroll_dup -= (int)GetMouseWheelMove();
+    if (ui.scroll_dup < 0) ui.scroll_dup = 0;
+    if (ui.scroll_dup > (ui.ndup > 0 ? ui.ndup - 1 : 0)) ui.scroll_dup = ui.ndup > 0 ? ui.ndup - 1 : 0;
+    int visg = (int)(list.height / 30);
+    for (int k = 0; k < visg && ui.scroll_dup + k < ui.ndup; k++) {
+        int i = ui.scroll_dup + k;
+        float y = list.y + 6 + k * 30;
         Rectangle r = { list.x + 2, y, list.width - 4, 28 };
         DrawRectangleRec(r, i == ui.dup_sel ? (Color){70, 86, 120, 255} : (Color){22, 26, 34, 255});
         char row[128];
@@ -318,7 +387,7 @@ static void draw_tab_dup(void)
     DrawRectangleRec(det, (Color){16, 18, 24, 255});
     if (ui.dup_sel < ui.ndup) {
         const DupGroup *g = &ui.dups[ui.dup_sel];
-        y = det.y + 8;
+        float y = det.y + 8;
         for (int j = 0; j < g->n && y + 26 < det.y + det.height; j++, y += 26) {
             char *rel = scan_rel_path(ui.sc, g->members[j]);
             char row[512];

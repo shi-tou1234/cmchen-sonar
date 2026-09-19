@@ -82,6 +82,10 @@ PYEOF
 )
 [ "$JUD" = "3" ] && ok shots_color_judge 3 || bad "shots_color_judge($JUD/3)"
 
+say "T8 wiring"
+grep -q "GetMouseWheelMove" src/gui_main.c && grep -q "scroll_list" src/gui_main.c && ok gui_scroll_wired || bad gui_scroll_wired
+grep -q "MOUSE_BUTTON_RIGHT" src/gui_main.c && grep -q "draw_rmenu" src/gui_main.c && ok gui_context_menu_wired || bad gui_context_menu_wired
+
 echo
 if [ "$FAIL" = "0" ]; then
   echo "ALL PASS assertions=$CHECKS skipped=0"
