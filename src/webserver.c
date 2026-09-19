@@ -346,6 +346,15 @@ static void free_results_locked(void)
 
 static void report_build_locked(SB *out);   /* 定义在下方：扫描线程发布 ready 前预构建 */
 
+/* 预测量进度回调：把"已量到的字节"写进共享状态——测量阶段页面数字也在长 */
+static void measure_cb(void *ctx, uint64_t total_so_far)
+{
+    (void)ctx;
+    EnterCriticalSection(&g_srv.lock);
+    g_srv.bytes = total_so_far;
+    LeaveCriticalSection(&g_srv.lock);
+}
+
 static DWORD WINAPI scan_thread(LPVOID arg)
 {
     (void)arg;
@@ -360,13 +369,36 @@ static DWORD WINAPI scan_thread(LPVOID arg)
 
     uint64_t prev_files = 0, prev_bytes = 0;
     for (int i = 0; i < n; i++) {
-        status_set("measuring", NULL);
-        /* 先预测量本根范围大小（只枚举不建树）——准确百分比的分母 */
-        uint64_t denom = scan_measure_root(plan->roots[i],
-                (const char *const *)plan->excluded, plan->nexcluded);
-        EnterCriticalSection(&g_srv.lock);
-        g_srv.bytes_total += denom;
-        LeaveCriticalSection(&g_srv.lock);
+        /* 分母两种来法：盘根（X: 或 X:\）直接用卷"已用字节"（瞬时，免测量）；
+         * 其他目录先跑一遍轻量预测量（只枚举大小），并把"已量到多少"流式推给页面 */
+        uint64_t denom = 0;
+        int is_drive_root = 0;
+        {
+            const char *rp = plan->roots[i];
+            size_t rl = strlen(rp);
+            if (rl == 2 || (rl == 3 && (rp[2] == '/' || rp[2] == 92)))
+                if ((rp[0] >= 'A' && rp[0] <= 'Z') || (rp[0] >= 'a' && rp[0] <= 'z'))
+                    if (rp[1] == ':') is_drive_root = 1;
+        }
+        if (is_drive_root) {
+            wchar_t *w = fs_utf8_to_utf16(plan->roots[i], -1);
+            ULARGE_INTEGER a, b, c2;
+            if (w && GetDiskFreeSpaceExW(w, &a, &b, &c2)) denom = b.QuadPart - c2.QuadPart;
+            free(w);
+            EnterCriticalSection(&g_srv.lock);
+            g_srv.bytes_total += denom;
+            LeaveCriticalSection(&g_srv.lock);
+            status_set("scanning", NULL);
+        } else {
+            status_set("measuring", NULL);
+            EnterCriticalSection(&g_srv.lock); g_srv.bytes = 0; LeaveCriticalSection(&g_srv.lock);
+            denom = scan_measure_root(plan->roots[i],
+                    (const char *const *)plan->excluded, plan->nexcluded, measure_cb, NULL);
+            EnterCriticalSection(&g_srv.lock);
+            g_srv.bytes_total += denom;
+            LeaveCriticalSection(&g_srv.lock);
+            status_set("scanning", NULL);
+        }
         Scanner *s = scan_begin(plan->roots[i]);
         if (!s) {
             char msg[160];
@@ -1160,7 +1192,7 @@ static void serve_static(SOCKET c, const char *urlpath, const char *set_cookie)
     }
     for (const WebAsset *a = ds_web_assets; a->path; a++) {
         if (!strcmp(a->path, urlpath)) {
-            send_resp_ex(c, 200, mime, (const char *)a->data, a->len, set_cookie);
+            send_resp_ex(c, 200, mime, (const char *)a->data, a->len, "Content-Encoding: gzip\r\n");
             return;
         }
     }
@@ -1197,7 +1229,7 @@ int web_serve(int port, const char *autostart_root_utf8)
 {
     WSADATA wsa;
     SetConsoleOutputCP(65001); /* 控制台按 UTF-8 显示（SERVE 行的中文路径不再乱码） */
-    SetConsoleTitleW(L"cmchen Panorama");
+    SetConsoleTitleW(L"cmchen Panova");
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { printf("SERVE_FAIL wsastartup\n"); return 1; }
     InitializeCriticalSection(&g_srv.lock);
     snprintf(g_srv.phase, sizeof g_srv.phase, "idle");
@@ -1311,8 +1343,9 @@ int web_serve(int port, const char *autostart_root_utf8)
                 int is_get = strcmp(method, "GET") == 0;
                 int is_post = strcmp(method, "POST") == 0;
 
-                /* 闸门：根路径与 /api 下全部端点必须带 token（Cookie / X-Ds-Token 头 / query t= 任一） */
-                if ((!strcmp(path, "/") || !strncmp(path, "/api/", 5)) && !token_ok(hdr, query)) {
+                /* 闸门：全部请求（含静态资源）必须带 token —— 没有令牌连 app.js/style.css 都拿不到，
+                 * 别人无法通过网页链接白拿界面代码 */
+                if (!token_ok(hdr, query)) {
                     if (!strcmp(path, "/")) {
                         static const char *DENY =
                             "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"

@@ -137,13 +137,13 @@ function pollStatus() {
       st = JSON.parse(t);
     } catch (e) { st = null; }
     if (!st) {
-      $("prog-text").textContent = "服务没响应了——黑窗可能被关掉了。重新打开 cmchen Panorama 即可恢复。";
+      $("prog-text").textContent = "服务没响应了——黑窗可能被关掉了。重新打开 cmchen Panova 即可恢复。";
       $("prog-fill").style.opacity = "0.25"; /* 进度条原地变淡表示失联，不再假装 100% */
       $("prog-pct").parentElement.style.opacity = ".35";
       return;
     }
     $("prog-text").textContent =
-      (st.phase === "measuring" ? "正在预估扫描范围的大小…（用于计算准确进度）" :
+      (st.phase === "measuring" ? `正在预估扫描范围的大小…已量到 ${human(st.bytes)}` :
        st.phase === "dedup" ? "正在找重复文件…（要读文件内容，这一步最慢，别关）" +
          (st.roots_total > 1 ? `（第 ${st.roots_done + 1}/${st.roots_total} 块盘）` : "") :
        st.phase === "scanning" ?

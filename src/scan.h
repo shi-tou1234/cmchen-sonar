@@ -36,8 +36,11 @@ void scan_progress(const Scanner *s, uint64_t *files, uint64_t *dirs, uint64_t *
  * 只能由正在推进扫描的线程调用。 */
 void scan_recent(const Scanner *s, char *out, size_t outsz);
 /* 预测量：只枚举指定范围的大小（不建树、不占内存），返回总字节数——网页百分比的分母。
- * 阻塞调用（与扫描同量级的目录枚举），excludes 口径与 scan_set_excludes 相同；传 NULL/nex=0 表示不排除。 */
-uint64_t scan_measure_root(const char *root_path_utf8, const char *const *excludes_utf8, int n);
+ * 阻塞调用（与扫描同量级的目录枚举），excludes 口径与 scan_set_excludes 相同；传 NULL/nex=0 表示不排除。
+ * cb 非空时，每枚举完一个目录回调一次（ctx 原样带回，total=迄今累计字节）——用于把"预估中"的进展推给界面。 */
+typedef void (*scan_measure_cb)(void *ctx, uint64_t total_so_far);
+uint64_t scan_measure_root(const char *root_path_utf8, const char *const *excludes_utf8, int n,
+                           scan_measure_cb cb, void *cb_ctx);
 /* 推进扫描直到预算毫秒耗尽或完成；返回本次完成枚举的目录数 */
 int scan_step_ms(Scanner *s, int budget_ms);
 int scan_done(const Scanner *s);

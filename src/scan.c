@@ -377,7 +377,8 @@ static int measure_excluded(const char *full_low, char **ex, int nex)
     return 0;
 }
 
-uint64_t scan_measure_root(const char *root_path_utf8, const char *const *excludes_utf8, int n)
+uint64_t scan_measure_root(const char *root_path_utf8, const char *const *excludes_utf8, int n,
+                           scan_measure_cb cb, void *cb_ctx)
 {
     /* 排除前缀归一化 */
     char **ex = NULL; int nex = 0;
@@ -459,6 +460,7 @@ uint64_t scan_measure_root(const char *root_path_utf8, const char *const *exclud
         } while (FindNextFileW(h, &fd));
         FindClose(h);
         free(dir);
+        if (cb) cb(cb_ctx, total); /* 每完成一个目录，把迄今累计报出去（进度可见） */
     }
     for (int i = 0; i < nex; i++) free(ex[i]);
     free(ex);

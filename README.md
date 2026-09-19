@@ -1,4 +1,4 @@
-# cmchen Panorama · 磁盘空间管家
+# cmchen Panova · 磁盘空间管家
 
 **一个双击就能用的磁盘清理助手：不用安装、不用联网，双击后自动打开一个本地网页，告诉你硬盘被什么吃掉了、哪些能放心删、哪些千万别动。**
 
@@ -66,8 +66,8 @@
 ## 构建与验收
 
 ```bat
-build.bat cli          :: 产出 build\cmchen-panorama.exe（图标+内嵌界面已打进 exe）
-build.bat clean        :: 清理中间产物
+forge.bat cli          :: 产出 build\cmchen-panorama.exe（图标+内嵌界面已打进 exe）
+forge.bat clean        :: 清理中间产物
 bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=71 skipped=0
 bash tools/accept_web.sh    :: 网页端 21 项断言（token/页面/API/删除安全）
 ```
@@ -84,7 +84,7 @@ tools/      embed_assets.py（资源内嵌）/ make_fixture.py / fixture_check.p
 tests/      判卷脚本（treemap / dedup / tiers / snap / plan）
 docs/       代码精读手册（答辩用，逐文件逐函数讲解）
 third_party xxhash 单头文件
-build.bat   cli | clean
+forge.bat   cli | clean
 ```
 
 ## 已知边界
@@ -96,4 +96,4 @@ build.bat   cli | clean
 
 ---
 
-cmchen Panorama · 数据结构课程设计 · 删除只进回收站
+cmchen Panova · 数据结构课程设计 · 删除只进回收站

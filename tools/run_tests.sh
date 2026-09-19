@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # DiskSight 总验收（网页版重构后定稿）：一条命令跑全套，末行 ALL PASS / SOMETHING FAILED。
-# 判定只依赖：build.bat、tests/、tools/ 冻结脚本 + 文件系统。任何 SKIP 不允许出现。
+# 判定只依赖：forge.bat、tests/、tools/ 冻结脚本 + 文件系统。任何 SKIP 不允许出现。
 set -u
 cd "$(dirname "$0")/.."
 PASS=0; FAIL=0; CHECKS=0
@@ -9,7 +9,7 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL $1"; }
 say() { echo "--- $1"; }
 
 say "build"
-if cmd //c build.bat cli 2>&1 | grep -q BUILD_OK; then ok build_cli; else bad build_cli; fi
+if cmd //c forge.bat cli 2>&1 | grep -q BUILD_OK; then ok build_cli; else bad build_cli; fi
 
 say "T1 fixture scan"
 python tools/make_fixture.py >/dev/null || bad fixture_gen
