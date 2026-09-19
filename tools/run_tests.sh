@@ -63,7 +63,7 @@ PYEOF
 rm -f tests/fixture_data/fixture/g/00/extra10m.bin
 
 say "T9 web accept"
-if bash tools/accept_web.sh >/dev/null 2>&1; then ok web_accept 16; else bad web_accept; fi
+if bash tools/accept_web.sh >/dev/null 2>&1; then ok web_accept 21; else bad web_accept; fi
 
 echo
 if [ "$FAIL" = "0" ]; then

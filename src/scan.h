@@ -32,6 +32,9 @@ const char *scan_err(const Scanner *s);
  * cur_dir 可为 NULL；否则填当前栈顶目录全路径（'/' 风格，可能为空串）。 */
 void scan_progress(const Scanner *s, uint64_t *files, uint64_t *dirs, uint64_t *bytes,
                    char *cur_dir, size_t cur_sz);
+/* 最近条目名（环形缓冲，'\n' 分隔，旧→新）——网页"扫描文件流"动画的数据源。
+ * 只能由正在推进扫描的线程调用。 */
+void scan_recent(const Scanner *s, char *out, size_t outsz);
 /* 推进扫描直到预算毫秒耗尽或完成；返回本次完成枚举的目录数 */
 int scan_step_ms(Scanner *s, int budget_ms);
 int scan_done(const Scanner *s);

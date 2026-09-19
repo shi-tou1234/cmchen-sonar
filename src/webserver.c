@@ -248,6 +248,8 @@ typedef struct {
     int skip_dup;                  /* 本次扫描跳过去重阶段 */
     uint64_t files, bytes;
     char cur[500];
+    char recent[1600];             /* 最近条目名（'\n' 分隔），扫描文件流动画用 */
+    char *report_cache;            /* 扫描完成后预构建的报告 JSON（/api/report 直接吐它） */
     int roots_total, roots_done;
     char error[256];
     ScanPlan *plan;
@@ -260,7 +262,7 @@ static Srv g_srv;
 
 /* ---------- 访问令牌（防浏览器里恶意网页驱动删除接口，即 CSRF） ----------
  * 启动生成随机 token：页面经 /?t=<token> 进入时种下 HttpOnly Cookie；
- * / 与 /api/* 三通道任一即可：Cookie、X-Ds-Token 头、query t=。
+ * 根路径与 /api 下全部端点，三通道任一即可：Cookie、X-Ds-Token 头、query t=。
  * 跨源网页既读不到 Cookie 也带不了自定义头（会被 CORS 预检拦下），无 token 一律 403。 */
 static char g_token[33];
 
@@ -315,7 +317,11 @@ static void free_results_locked(void)
     g_srv.nscanners = 0; g_srv.scan_cap = 0;
     plan_free(g_srv.plan);
     g_srv.plan = NULL;
+    free(g_srv.report_cache);
+    g_srv.report_cache = NULL;
 }
+
+static void report_build_locked(SB *out);   /* 定义在下方：扫描线程发布 ready 前预构建 */
 
 static DWORD WINAPI scan_thread(LPVOID arg)
 {
@@ -343,12 +349,14 @@ static DWORD WINAPI scan_thread(LPVOID arg)
         while (!scan_done(s)) {
             scan_step_ms(s, 40);
             uint64_t f, d, b;
-            char cur[400];
+            char cur[400], rec[1500];
             scan_progress(s, &f, &d, &b, cur, sizeof cur);
+            scan_recent(s, rec, sizeof rec);
             EnterCriticalSection(&g_srv.lock);
             g_srv.files = prev_files + f;
             g_srv.bytes = prev_bytes + b;
             snprintf(g_srv.cur, sizeof g_srv.cur, "%s", cur);
+            snprintf(g_srv.recent, sizeof g_srv.recent, "%s", rec);
             LeaveCriticalSection(&g_srv.lock);
         }
         if (scan_node_count(s) <= 1 && scan_err(s)) {
@@ -390,10 +398,14 @@ static DWORD WINAPI scan_thread(LPVOID arg)
         int skip = g_srv.skip_dup;
         LeaveCriticalSection(&g_srv.lock);
         if (skip) {
+            SB cache; cache.buf = NULL; cache.len = cache.cap = 0;
+            report_build_locked(&cache);
             EnterCriticalSection(&g_srv.lock);
+            g_srv.report_cache = cache.buf;
             snprintf(g_srv.phase, sizeof g_srv.phase, "ready");
             g_srv.scanning = 0;
             g_srv.cur[0] = 0;
+            g_srv.recent[0] = 0;
             LeaveCriticalSection(&g_srv.lock);
             return 0;
         }
@@ -409,11 +421,18 @@ static DWORD WINAPI scan_thread(LPVOID arg)
         g_srv.roots_done = i + 1;
         LeaveCriticalSection(&g_srv.lock);
     }
-    EnterCriticalSection(&g_srv.lock);
-    snprintf(g_srv.phase, sizeof g_srv.phase, "ready");
-    g_srv.scanning = 0;
-    g_srv.cur[0] = 0;
-    LeaveCriticalSection(&g_srv.lock);
+    /* 预构建报告缓存：此刻 scanning 仍为 1，结果集无人会动；构建完才发布 ready */
+    {
+        SB cache; cache.buf = NULL; cache.len = cache.cap = 0;
+        report_build_locked(&cache);
+        EnterCriticalSection(&g_srv.lock);
+        g_srv.report_cache = cache.buf;   /* 所有权移交；失败时为 NULL，/api/report 回 409 */
+        snprintf(g_srv.phase, sizeof g_srv.phase, "ready");
+        g_srv.scanning = 0;
+        g_srv.cur[0] = 0;
+        g_srv.recent[0] = 0;
+        LeaveCriticalSection(&g_srv.lock);
+    }
     return 0;
 }
 
@@ -464,6 +483,46 @@ typedef struct TG {
     struct TG *next;
 } TG;
 
+/* 节点绝对路径：scan_full_path 首段是根名，换成交易用 abspath 前缀（malloc，调用方 free） */
+static char *abs_of_node(const Scanner *s, int node)
+{
+    char *fp = scan_full_path(s, node);
+    if (!fp) return NULL;
+    const char *slash = strchr(fp, '/');
+    const char *rest = slash ? slash + 1 : "";
+    const char *ab = scan_abspath(s);
+    size_t al = strlen(ab);
+    while (al > 1 && ab[al - 1] == '/') al--;
+    size_t rl = strlen(rest);
+    char *out = (char *)malloc(al + 1 + rl + 1);
+    if (out) {
+        memcpy(out, ab, al);
+        out[al] = '/';
+        memcpy(out + al + 1, rest, rl + 1);
+    }
+    free(fp);
+    return out;
+}
+
+/* ASCII 大小写不敏感子串查找（"$recycle.bin" 识别用，免分配） */
+static int ci_contains(const char *hay, const char *needle)
+{
+    if (!hay || !needle || !needle[0]) return 0;
+    size_t nl = strlen(needle);
+    for (const char *p = hay; *p; p++) {
+        size_t i = 0;
+        while (i < nl && p[i]) {
+            char a = p[i], b = needle[i];
+            if (a >= 'A' && a <= 'Z') a += 32;
+            if (b >= 'A' && b <= 'Z') b += 32;
+            if (a != b) break;
+            i++;
+        }
+        if (i == nl) return 1;
+    }
+    return 0;
+}
+
 /* 类别卡：同一规则命中的所有目录聚合成一张卡（学 storage-analyzer 的"大户清单"，不是全盘点）。
  * 卡内 top 子项 = 该类别下最大的若干具体目录。 */
 typedef struct TC {
@@ -505,7 +564,7 @@ static void short_path(const char *p, char *buf, size_t bufsz)
 
 #define TIER_TOP_SUBS 10
 
-static void emit_tiers_locked(SB *out)
+static void emit_tiers_locked(SB *out, uint64_t *recycle_bytes, uint64_t *recycle_files)
 {
     TierTotals tot = { 0, 0, 0, 0 };
     TC *cats[3] = { NULL, NULL, NULL };
@@ -517,6 +576,10 @@ static void emit_tiers_locked(SB *out)
             if (!nd || i == root || nd->is_dir || nd->is_trunc) continue;
             char *rel = scan_rel_path(s, i);
             if (!rel) continue;
+            if (recycle_bytes && ci_contains(rel, "$recycle.bin")) {
+                *recycle_bytes += nd->self;
+                if (recycle_files) (*recycle_files)++;
+            }
             int mend = 0, rule = -1;
             Tier t = rules_match(rel, &mend, &rule);
             if (t == TIER_NONE) { tot.other += nd->self; free(rel); continue; }
@@ -585,7 +648,7 @@ static void emit_tiers_locked(SB *out)
         /* 类别按合计大小降序逐张输出（选择法），输出完释放 */
         int emitted = 0;
         for (;;) {
-            TC *best = NULL, *bestprev = NULL, *prev = NULL;
+            TC *best = NULL, *bestprev = NULL;
             for (TC *c = cats[bucket], *pr = NULL; c; pr = c, c = c->next) {
                 if (!best || c->size > best->size) { best = c; bestprev = pr; }
             }
@@ -622,7 +685,7 @@ static void emit_tiers_locked(SB *out)
             uint64_t more_size = 0;
             int more_places = 0;
             for (;;) {
-                TG *bg = NULL, *bprev = NULL, *prv = NULL;
+                TG *bg = NULL, *bprev = NULL;
                 for (TG *g = best->groups, *pr = NULL; g; pr = g, g = g->next) {
                     if (!bg || g->size > bg->size) { bg = g; bprev = pr; }
                 }
@@ -653,14 +716,177 @@ static void emit_tiers_locked(SB *out)
     sb_add(out, num);
 }
 
-static int build_report(SB *out)
+static void send_json_sb(SOCKET c, int code, SB *sb);   /* 定义在下方 */
+static int under_scanned_root(const char *path_utf8, int allow_root);   /* 定义在下方 */
+
+/* 在已扫描树中按绝对路径定位节点（逐段大小写不敏感下行） */
+static int find_node_by_abs(const Scanner *s, const char *abs_utf8, int *out_node)
 {
-    EnterCriticalSection(&g_srv.lock);
-    if (g_srv.scanning || strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0) {
-        LeaveCriticalSection(&g_srv.lock);
-        return 409;
+    char *low = lower_slash(abs_utf8);
+    if (!low) return 0;
+    char *rootlow = lower_slash(scan_abspath(s)); /* 根同步归一化（盘符大小写） */
+    if (!rootlow) { free(low); return 0; }
+    const char *root = rootlow;
+    size_t rl = strlen(root);
+    while (rl > 1 && root[rl - 1] == '/') rl--;
+    int ok = 0;
+    if (strlen(low) >= rl && strncmp(low, root, rl) == 0 && (low[rl] == '/' || low[rl] == 0)) {
+        int cur = scan_root(s);
+        ok = 1;
+        const char *seg = low + rl;
+        while (*seg == '/') seg++;
+        while (ok && *seg) {
+            const char *slash = strchr(seg, '/');
+            size_t sl = slash ? (size_t)(slash - seg) : strlen(seg);
+            const Node *nd = scan_node(s, cur);
+            int child = -1;
+            for (int c = nd->first_child; c >= 0; c = scan_node(s, c)->next_sib) {
+                const char *nm = scan_name(s, c);
+                if (strlen(nm) == sl) {
+                    int eq = 1;
+                    for (size_t i = 0; i < sl; i++) {
+                        char a = seg[i], b = nm[i];
+                        if (a >= 'A' && a <= 'Z') a += 32;
+                        if (b >= 'A' && b <= 'Z') b += 32;
+                        if (a != b) { eq = 0; break; }
+                    }
+                    if (eq) { child = c; break; }
+                }
+            }
+            if (child < 0) { ok = 0; break; }
+            cur = child;
+            seg = slash ? slash + 1 : seg + sl;
+        }
+        if (ok && out_node) *out_node = cur;
     }
-    sb_add(out, "{\"v\":2,\"mode\":");
+    free(rootlow);
+    free(low);
+    return ok;
+}
+
+/* GET /api/list?path=…：目录下钻——返回某已扫目录的子项（按大小降序，最多 100） */
+static void handle_list(SOCKET c, const char *query)
+{
+    SB out; out.buf = NULL; out.len = out.cap = 0;
+    const char *rt = strstr(query, "path=");
+    char *pdec = rt ? url_decode(rt + 5) : NULL;
+    if (!pdec || !pdec[0]) {
+        sb_add(&out, "{\"error\":\"missing path\"}");
+        send_json_sb(c, 400, &out);
+        free(pdec);
+        return;
+    }
+    {
+        char *abs = abs_path(pdec); /* 树里存的是绝对路径：先绝对化再匹配/回显 */
+        if (!abs) { sb_add(&out, "{\"error\":\"bad path\"}"); send_json_sb(c, 400, &out); free(pdec); return; }
+        free(pdec);
+        pdec = abs;
+    }
+    if (!under_scanned_root(pdec, 1)) {
+        sb_add(&out, "{\"error\":\"path not under scanned roots\"}");
+        send_json_sb(c, 400, &out);
+        free(pdec);
+        return;
+    }
+    const Scanner *hit = NULL;
+    int node = -1;
+    for (int r = 0; r < g_srv.nscanners && !hit; r++) {
+        if (find_node_by_abs(g_srv.scanners[r], pdec, &node)) hit = g_srv.scanners[r];
+    }
+    if (!hit) {
+        sb_add(&out, "{\"error\":\"path not in scanned tree\"}");
+        send_json_sb(c, 404, &out);
+        free(pdec);
+        return;
+    }
+    const Node *nd = scan_node(hit, node);
+    typedef struct { int idx; uint64_t size; } Kid;
+    Kid *kids = (Kid *)malloc((size_t)(nd->nchild > 0 ? nd->nchild : 1) * sizeof(Kid));
+    int nk = 0;
+    if (kids)
+        for (int ch = nd->first_child; ch >= 0; ch = scan_node(hit, ch)->next_sib) {
+            kids[nk].idx = ch;
+            kids[nk].size = scan_node(hit, ch)->size;
+            nk++;
+        }
+    for (int a = 1; a < nk; a++) { /* 插入排序按 size 降序 */
+        Kid key = kids[a];
+        int b = a - 1;
+        while (b >= 0 && kids[b].size < key.size) { kids[b + 1] = kids[b]; b--; }
+        kids[b + 1] = key;
+    }
+    char num[96];
+    sb_add(&out, "{\"path\":"); sb_json_str(&out, pdec);
+    {
+        char *up = NULL;
+        if (node != scan_root(hit)) up = abs_of_node(hit, scan_node(hit, node)->parent);
+        sb_add(&out, ",\"parent\":"); sb_json_str(&out, up ? up : "");
+        free(up);
+    }
+    snprintf(num, sizeof num, ",\"total_children\":%d,\"items\":[", nk);
+    sb_add(&out, num);
+    int emit = nk < 100 ? nk : 100;
+    for (int i = 0; i < emit; i++) {
+        int ch = kids[i].idx;
+        const Node *cn = scan_node(hit, ch);
+        if (i) sb_add(&out, ",");
+        sb_add(&out, "{\"name\":"); sb_json_str(&out, scan_name(hit, ch));
+        char *fp = abs_of_node(hit, ch);
+        sb_add(&out, ",\"path\":"); sb_json_str(&out, fp ? fp : "");
+        free(fp);
+        snprintf(num, sizeof num, ",\"size\":%llu,\"dir\":%d,\"trunc\":%d,\"denied\":%d",
+                 (unsigned long long)cn->size, cn->is_dir ? 1 : 0, cn->is_trunc ? 1 : 0, cn->is_denied ? 1 : 0);
+        sb_add(&out, num);
+        if (!cn->is_dir) {
+            char *rel = scan_rel_path(hit, ch);
+            Tier t = rel ? rules_tier_for_path(rel) : TIER_NONE;
+            sb_add(&out, ",\"tier\":"); sb_json_str(&out, rules_tier_name(t));
+            free(rel);
+        } else sb_add(&out, ",\"tier\":\"none\"");
+        sb_add(&out, "}");
+    }
+    sb_add(&out, "]}");
+    free(kids);
+    send_json_sb(c, 200, &out);
+    free(pdec);
+}
+
+/* 回收站占用（Shell 查询，各固定盘） */
+static void emit_recycle(SB *out)
+{
+    wchar_t buf[1024];
+    DWORD n = GetLogicalDriveStringsW(1024, buf);
+    long long total = 0, totaln = 0;
+    sb_add(out, "{\"items\":[");
+    int first = 1;
+    if (n > 0 && n <= 1024) {
+        for (DWORD i = 0; buf[i]; i += wcslen(buf + i) + 1) {
+            if (GetDriveTypeW(buf + i) != DRIVE_FIXED) continue;
+            SHQUERYRBINFO rb;
+            memset(&rb, 0, sizeof rb);
+            rb.cbSize = sizeof rb;
+            long long sz = 0, cnt = 0;
+            if (SUCCEEDED(SHQueryRecycleBinW(buf + i, &rb))) { sz = rb.i64Size; cnt = rb.i64NumItems; }
+            char *lu = fs_utf16_to_utf8(buf + i);
+            if (!first) sb_add(out, ",");
+            first = 0;
+            sb_add(out, "{\"letter\":"); sb_json_str(out, lu ? lu : "");
+            char num[96];
+            snprintf(num, sizeof num, ",\"bytes\":%lld,\"count\":%lld}", sz, cnt);
+            sb_add(out, num);
+            total += sz; totaln += cnt;
+            free(lu);
+        }
+    }
+    char num[96];
+    snprintf(num, sizeof num, "],\"total\":%lld,\"total_count\":%lld}", total, totaln);
+    sb_add(out, num);
+}
+
+/* 报告构建体：只在"结果集不会被动"的前提下调用——扫描线程发布 ready 前预构建进缓存 */
+static void report_build_locked(SB *out)
+{
+    sb_add(out, "{\"v\":3,\"mode\":");
     sb_json_str(out, g_srv.mode);
     sb_add(out, ",\"roots\":[");
     if (g_srv.plan)
@@ -715,7 +941,7 @@ static int build_report(SB *out)
                     const Node *nd = scan_node(s, i);
                     if (!nd || i == root || nd->is_trunc) continue;
                     if (nd->is_dir != (unsigned)want_dir) continue;
-                    char *path = scan_full_path(s, i);
+                    char *path = abs_of_node(s, i);
                     if (!path) continue;
                     TKItem ev;
                     int acc = tk_push_ex(&t, nd->size, path, &ev);
@@ -791,7 +1017,7 @@ static int build_report(SB *out)
                 for (int k = i; k < j; k++) {
                     char **ps = (char **)malloc((size_t)refs[k].g->n * sizeof(char *));
                     if (!ps) continue;
-                    for (int m = 0; m < refs[k].g->n; m++) ps[m] = scan_full_path(refs[k].s, refs[k].g->members[m]);
+                    for (int m = 0; m < refs[k].g->n; m++) ps[m] = abs_of_node(refs[k].s, refs[k].g->members[m]);
                     for (int a = 1; a < refs[k].g->n; a++) {
                         char *v = ps[a]; int b2 = a - 1;
                         while (b2 >= 0 && (!ps[b2] || (v && strcmp(ps[b2], v) > 0))) { ps[b2 + 1] = ps[b2]; b2--; }
@@ -816,55 +1042,16 @@ static int build_report(SB *out)
     snprintf(num, sizeof num, ",\"dup_waste\":%llu", (unsigned long long)dup_waste);
     sb_add(out, num);
 
+    uint64_t rec_bytes = 0, rec_files = 0;
     sb_add(out, ",");
-    emit_tiers_locked(out);
-
-    /* 空间地图：最大根首层 squarified treemap（1000x600 虚拟框） */
-    int big = 0;
-    uint64_t bigsz = 0;
-    for (int r = 0; r < g_srv.nscanners; r++) {
-        const Scanner *s = g_srv.scanners[r];
-        uint64_t sz = scan_node(s, scan_root(s))->size;
-        if (sz > bigsz) { bigsz = sz; big = r; }
-    }
-    {
-        const Scanner *s = g_srv.scanners[big];
-        int root = scan_root(s);
-        const Node *rn = scan_node(s, root);
-        int n = rn->nchild;
-        TMItem *items = (TMItem *)malloc((size_t)(n > 0 ? n : 1) * sizeof(TMItem));
-        int m = 0;
-        if (items) {
-            for (int c = rn->first_child; c >= 0; c = scan_node(s, c)->next_sib) {
-                items[m].id = (void *)(intptr_t)c;
-                items[m].size = scan_node(s, c)->size ? scan_node(s, c)->size : 1;
-                m++;
-            }
-            TMRect box = { 0, 0, 1000, 600 };
-            if (tm_squarify(items, m, box) != 0) m = 0;
-        }
-        sb_add(out, ",\"treemap\":{\"root\":");
-        sb_json_str(out, scan_abspath(s));
-        sb_add(out, ",\"items\":[");
-        for (int i = 0; i < m; i++) {
-            int c = (int)(intptr_t)items[i].id;
-            if (i) sb_add(out, ",");
-            sb_add(out, "{\"name\":"); sb_json_str(out, scan_name(s, c));
-            char *p = scan_full_path(s, c);
-            sb_add(out, ",\"path\":"); sb_json_str(out, p ? p : "");
-            free(p);
-            snprintf(num, sizeof num, ",\"size\":%llu,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}",
-                     (unsigned long long)scan_node(s, c)->size,
-                     items[i].rect.x, items[i].rect.y, items[i].rect.w, items[i].rect.h);
-            sb_add(out, num);
-        }
-        sb_add(out, "]}");
-        free(items);
-    }
+    emit_tiers_locked(out, &rec_bytes, &rec_files);
+    snprintf(num, sizeof num, ",\"recycle_seen\":{\"bytes\":%llu,\"files\":%llu}",
+             (unsigned long long)rec_bytes, (unsigned long long)rec_files);
+    sb_add(out, num);
     sb_add(out, "}");
-    LeaveCriticalSection(&g_srv.lock);
-    return 200;
 }
+
+
 
 /* ---------- HTTP 基础 ---------- */
 static void send_resp_ex(SOCKET c, int code, const char *ctype, const char *body, size_t blen, const char *extra_hdr)
@@ -937,7 +1124,7 @@ static void serve_static(SOCKET c, const char *urlpath, const char *set_cookie)
     free(buf);
 }
 
-static int under_scanned_root(const char *path_utf8)
+static int under_scanned_root(const char *path_utf8, int allow_root)
 {
     char *abs = abs_path(path_utf8);
     if (!abs) return 0;
@@ -950,7 +1137,9 @@ static int under_scanned_root(const char *path_utf8)
         if (!rootlow) continue;
         size_t l = strlen(rootlow);
         while (l > 1 && rootlow[l - 1] == '/') l--;
-        if (strncmp(low, rootlow, l) == 0 && (low[l] == '/' || low[l] == 0) && strlen(low) > l) ok = 1;
+        /* 删除类（allow_root=0）不允许等于根整棵；浏览类（=1）允许停在根上 */
+        if (strncmp(low, rootlow, l) == 0 && (low[l] == '/' || low[l] == 0)
+            && (allow_root || strlen(low) > l)) ok = 1;
         free(rootlow);
     }
     free(low);
@@ -1075,7 +1264,7 @@ int web_serve(int port, const char *autostart_root_utf8)
                 int is_get = strcmp(method, "GET") == 0;
                 int is_post = strcmp(method, "POST") == 0;
 
-                /* 闸门：/ 与 /api/* 必须带 token（Cookie / X-Ds-Token 头 / query t= 任一） */
+                /* 闸门：根路径与 /api 下全部端点必须带 token（Cookie / X-Ds-Token 头 / query t= 任一） */
                 if ((!strcmp(path, "/") || !strncmp(path, "/api/", 5)) && !token_ok(hdr, query)) {
                     if (!strcmp(path, "/")) {
                         static const char *DENY =
@@ -1145,14 +1334,42 @@ int web_serve(int port, const char *autostart_root_utf8)
                              g_srv.roots_done, g_srv.roots_total);
                     sb_add(&out, num);
                     sb_add(&out, "\"cur\":"); sb_json_str(&out, g_srv.cur);
+                    sb_add(&out, ",\"recent\":[");
+                    if (g_srv.scanning && g_srv.recent[0]) {
+                        char *ctx = NULL;
+                        char *line = strtok_s(g_srv.recent, "\n", &ctx);
+                        int firstn = 1;
+                        while (line) {
+                            if (!firstn) sb_add(&out, ",");
+                            firstn = 0;
+                            sb_json_str(&out, line);
+                            line = strtok_s(NULL, "\n", &ctx);
+                        }
+                    }
+                    sb_add(&out, "]");
                     sb_add(&out, ",\"error\":"); sb_json_str(&out, g_srv.error);
                     sb_add(&out, "}");
                     LeaveCriticalSection(&g_srv.lock);
                     send_json_sb(cs, 200, &out);
                 } else if (!strcmp(path, "/api/report") && is_get) {
+                    /* 吐预构建缓存快照：不再请求时现算（大扫描上曾持锁数百毫秒） */
+                    char *snap = NULL;
+                    EnterCriticalSection(&g_srv.lock);
+                    if (!g_srv.scanning && !strcmp(g_srv.phase, "ready") && g_srv.report_cache)
+                        snap = strdup(g_srv.report_cache);
+                    LeaveCriticalSection(&g_srv.lock);
+                    if (snap) { send_json(cs, 200, snap); free(snap); }
+                    else send_json(cs, 409, "{\"error\":\"not ready\"}");
+                } else if (!strcmp(path, "/api/list") && is_get) {
+                    handle_list(cs, query);
+                } else if (!strcmp(path, "/api/recycle") && is_get) {
                     SB out; out.buf = NULL; out.len = out.cap = 0;
-                    int rc = build_report(&out);
-                    send_json_sb(cs, rc, &out);
+                    emit_recycle(&out);
+                    send_json_sb(cs, 200, &out);
+                } else if (!strcmp(path, "/api/recycle/open") && is_post) {
+                    int okopen = (INT_PTR)ShellExecuteW(NULL, L"open", L"shell:RecycleBinFolder", NULL, NULL, SW_SHOWNORMAL) > 32;
+                    if (okopen) send_json(cs, 200, "{\"ok\":1}");
+                    else send_json(cs, 500, "{\"error\":\"open failed\"}");
                 } else if (!strcmp(path, "/api/trash") && is_post) {
                     char *pathj = json_get_string(body, "path");
                     SB out; out.buf = NULL; out.len = out.cap = 0;
@@ -1162,7 +1379,7 @@ int web_serve(int port, const char *autostart_root_utf8)
                     } else if (strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0) {
                         sb_add(&out, "{\"error\":\"no completed scan\"}");
                         send_json_sb(cs, 409, &out);
-                    } else if (!under_scanned_root(pathj)) {
+                    } else if (!under_scanned_root(pathj, 0)) {
                         sb_add(&out, "{\"error\":\"path not under scanned roots\"}");
                         send_json_sb(cs, 400, &out);
                     } else {
@@ -1188,7 +1405,7 @@ int web_serve(int port, const char *autostart_root_utf8)
                     if (!pdec || !pdec[0]) {
                         sb_add(&out, "{\"error\":\"missing path\"}");
                         send_json_sb(cs, 400, &out);
-                    } else if (strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0 || !under_scanned_root(pdec)) {
+                    } else if (strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0 || !under_scanned_root(pdec, 0)) {
                         sb_add(&out, "{\"error\":\"path not allowed\"}");
                         send_json_sb(cs, 400, &out);
                     } else {

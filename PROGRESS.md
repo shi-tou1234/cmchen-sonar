@@ -165,3 +165,12 @@
 - 小修：pollStatus 失联提示（服务被关不再静默）；SetConsoleOutputCP(65001) 控制台 UTF-8；Top 榜 pagefile/hiberfil/swapfile.sys 标「系统文件，别动」。
 - 回归：accept_web WEB ACCEPT PASS (16)；run_tests ALL PASS assertions=66 skipped=0（新基线 66）。
 - 补充：重复文件组摘要带首份文件名；列表>50 组时注明"只展开最大的 50 组"。
+
+## 领导拍板第三轮：下钻+回收站+缓存+文件流（2026-09-19 ✅）
+- 去除空间地图（服务端不再输出 treemap；treemap.c 保留——冻结单测仍覆盖）。
+- 目录下钻：/api/list?path=（abs_path 归一化→under_scanned_root(allow_root=1)→find_node_by_abs 逐段大小写不敏感下行→子项按大小降序 Top100，文件带三灯着色，含 parent 回跳）；前端「文件夹浏览」面板（面包屑+上一级+目录「打开」/文件「移到回收站」），入口=排行行/三灯子项/去重成员点击。
+- 回收站：/api/recycle（SHQueryRecycleBinW 各固定盘）+ POST /api/recycle/open（shell:RecycleBinFolder）；报告新增 recycle_seen（ci_contains "$recycle.bin" 统计扫描内回收站内容）；前端「回收站」卡（系统占用+扫描所见+打开按钮）。
+- 报告预构建缓存：report_build_locked 在扫描线程发布 ready 前（scanning 仍为 1，结果集独占）构建进 report_cache；/api/report 吐 strdup 快照——大扫描不再持锁现算。
+- 实时文件流（领导圈选动画）：scan.c 加 12 槽环形名缓冲（handle_entry 推入）+ scan_recent()；status JSON 加 recent[]；前端进度卡逐条浮现渐隐。
+- 排坑三件：①scan_full_path 首段=根名是相对路径→abs_of_node 统一换 abspath 前缀（top/去重/下钻全改）；②find_node_by_abs 盘符大小写→根同步 lower_slash；③curl 从工具 shell 发中文=GBK 字节（CFEE C4BF）——测试工具编码问题非产品 bug，浏览器 UTF-8 链路实测正常（页面输入 D:\项目 扫 13.6GB 成功）。
+- 回归：accept_web 21 断言 PASS（新增 list_root/list_dup/recycle_ok/skipdup_ready/skip_dup_ok）；run_tests ALL PASS assertions=71 skipped=0（新基线 71）。浏览器实测：Temp/下钻/D:\项目 13.6GB 全通过。

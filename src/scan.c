@@ -27,6 +27,7 @@ typedef struct {
     char **ex;       /* 排除前缀（小写、'/' 风格、无尾分隔符） */
     int nex;
     int excluded;    /* 命中排除而整棵跳过的目录数 */
+    char ring[12][96]; int ring_n, ring_i; /* 最近条目名（文件流动画用），线程内自用 */
 } ScanImpl;
 
 /* Scanner 是 scan.h 中的不透明前向声明；本文件内以 ScanImpl 为真实布局 */
@@ -203,6 +204,16 @@ static void handle_entry(ScanImpl *s, int dir_node, WIN32_FIND_DATAW *fd)
             }
         }
     }
+    /* 最近条目名：环形覆盖（网页文件流动画用） */
+    if (nm[0] && !is_rep) {
+        int cap = (int)sizeof(s->ring[0]) - 1;
+        const char *src = nm;
+        size_t sl = strlen(src);
+        if ((int)sl > cap) src += sl - (size_t)cap; /* 长名取尾部 */
+        strcpy(s->ring[s->ring_i], src);
+        s->ring_i = (s->ring_i + 1) % 12;
+        if (s->ring_n < 12) s->ring_n++;
+    }
     free(nm);
 }
 
@@ -323,6 +334,23 @@ void scan_progress(const Scanner *hs, uint64_t *files, uint64_t *dirs, uint64_t 
             }
         }
     }
+}
+
+void scan_recent(const Scanner *hs, char *out, size_t outsz)
+{
+    ScanImpl *s = (ScanImpl *)hs;
+    size_t off = 0;
+    if (outsz) out[0] = 0;
+    for (int k = 0; k < s->ring_n && off + 2 < outsz; k++) {
+        int idx = (s->ring_i - s->ring_n + k + 24) % 12; /* 旧 → 新 */
+        const char *nm = s->ring[idx];
+        size_t l = strlen(nm);
+        if (off + l + 2 >= outsz) break;
+        if (off) out[off++] = '\n';
+        memcpy(out + off, nm, l);
+        off += l;
+    }
+    out[off] = 0;
 }
 
 const char *scan_name(const Scanner *hs, int node) { return name_of((const ScanImpl *)hs, node); }

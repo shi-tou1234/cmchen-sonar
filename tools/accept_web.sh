@@ -104,7 +104,50 @@ CODE2=$(curl -s -H "$AUTH" -o /dev/null -w "%{http_code}" -X POST "$B/api/trash"
 [ "$CODE2" = "400" ] && ok trash_outside_rejected || bad "trash_outside_rejected($CODE2)"
 rm -rf "$PROBE" 2>/dev/null
 
-# 8. 反向断言：无 token 的 API 请求必须 403（防恶意网页驱动删除接口）
+# 8. /api/list 下钻：根与子目录
+curl -sf -H "$AUTH" "$B/api/list?path=tests/fixture_data/fixture" -o build/rt_list_root.json
+python - <<'PY2' && ok list_root || bad list_root
+import json
+d = json.load(open("build/rt_list_root.json", encoding="utf-8"))
+assert d["parent"] == "" and d["total_children"] >= 1 and len(d["items"]) >= 1, d.get("total_children")
+PY2
+curl -sf -H "$AUTH" "$B/api/list?path=tests/fixture_data/fixture/dup" -o build/rt_list_dup.json
+python - <<'PY2' && ok list_dup || bad list_dup
+import json
+d = json.load(open("build/rt_list_dup.json", encoding="utf-8"))
+assert d["parent"] != "", d
+files = [i for i in d["items"] if not i["dir"]]
+assert len(files) >= 5, files
+PY2
+
+# 9. /api/recycle：至少一块盘，字段齐全
+curl -sf -H "$AUTH" "$B/api/recycle" -o build/rt_recycle.json
+python - <<'PY2' && ok recycle_ok || bad recycle_ok
+import json
+d = json.load(open("build/rt_recycle.json", encoding="utf-8"))
+assert len(d["items"]) >= 1, d
+for x in d["items"]:
+    assert {"letter", "bytes", "count"} <= set(x), x
+PY2
+
+# 10. 跳过去重：skipDup=true 重扫后 dup.groups 必须为 0
+curl -sf -H "$AUTH" -X POST "$B/api/scan" -d '{"mode":"custom","root":"tests/fixture_data/fixture","skipDup":true}' >/dev/null
+READY2=0
+for i in $(seq 1 60); do
+  PH=$(curl -sf -H "$AUTH" "$B/api/status" | python -c "import json,sys; print(json.load(sys.stdin)['phase'])" 2>/dev/null)
+  [ "$PH" = "ready" ] && READY2=1 && break
+  sleep 0.5
+done
+[ "$READY2" = "1" ] && ok skipdup_ready || bad "skipdup_ready($PH)"
+curl -sf -H "$AUTH" "$B/api/report" -o build/rt_skipdup.json
+python - <<'PY2' && ok skip_dup_ok || bad skip_dup_ok
+import json
+r = json.load(open("build/rt_skipdup.json", encoding="utf-8"))
+assert r["dup"]["groups"] == 0, r["dup"]
+assert r["tiers"]["green"]["items"], "跳过去重不影响三灯"
+PY2
+
+# 11. 反向断言：无 token 的 API 请求必须 403（防恶意网页驱动删除接口）
 NT=$(curl -s -o /dev/null -w "%{http_code}" "$B/api/status")
 [ "$NT" = "403" ] && ok token_enforced || bad "token_enforced($NT)"
 

@@ -36,24 +36,37 @@
   <section class="card hidden" id="progress-card">
     <div class="bar"><div id="prog-fill" class="prog-fill"></div></div>
     <p id="prog-text" class="muted prog-text">准备中…</p>
+    <div id="file-stream" class="file-stream" aria-hidden="true"></div>
   </section>
 
-  <!-- ① 磁盘总览（纯数据） -->
+  <!-- ① 磁盘总览（纯数据）+ 回收站 -->
   <section class="card hidden" id="overview">
     <h2 class="card-title">磁盘总览</h2>
     <div id="overview-body"></div>
     <details class="more-details">
-      <summary>详细信息（其他盘 / 文件统计 / 空间地图）</summary>
+      <summary>详细信息（其他盘 / 文件统计）</summary>
       <div id="overview-extra"></div>
-      <div class="sub-title2">空间地图（最大的扫描根，块越大占得越多）</div>
-      <div id="treemap" class="treemap"></div>
     </details>
   </section>
 
-  <!-- ② 占用排行 -->
+  <!-- ② 回收站 -->
+  <section class="card hidden" id="recycle">
+    <h2 class="card-title">回收站</h2>
+    <div id="recycle-body"></div>
+  </section>
+
+  <!-- ③ 占用排行 -->
   <section class="card hidden" id="toplists">
     <h2 class="card-title">占用排行 Top 10 <span class="count-badge" data-field="topcount"></span></h2>
+    <p class="muted" style="font-size:12px;margin:0 0 6px">点任意一行，钻进去看这个文件夹里是谁。</p>
     <div id="top-body"></div>
+  </section>
+
+  <!-- ③b 文件夹浏览（下钻面板） -->
+  <section class="card hidden" id="browser">
+    <h2 class="card-title">文件夹浏览 <button id="brow-close" class="ghost-btn" title="关闭">✕</button></h2>
+    <div id="brow-crumbs" class="crumbs"></div>
+    <div id="brow-body"></div>
   </section>
 
   <!-- ③ 重复文件 -->

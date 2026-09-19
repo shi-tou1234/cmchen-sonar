@@ -16,6 +16,12 @@ function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
 
+/* 调试出口：任何运行时错误写进标签页标题，一眼可见 */
+window.onerror = (m) => { document.title = "ERR:" + m; };
+window.addEventListener("unhandledrejection", (e) => {
+  document.title = "ERR:" + ((e.reason && e.reason.message) || e.reason);
+});
+
 /* 明暗切换：默认跟随系统，点一下强制切换并记住 */
 $("theme-btn").onclick = () => {
   const dark = document.body.classList.toggle("dark-mode");
@@ -88,11 +94,21 @@ function pollStatus() {
          (st.roots_total > 1 ? `（第 ${st.roots_done + 1}/${st.roots_total} 块盘）` : "") :
        st.phase === "scanning" ?
          `已看 ${st.files.toLocaleString()} 个文件，合计 ${human(st.bytes)}` +
-         (st.roots_total > 1 ? `（第 ${st.roots_done + 1}/${st.roots_total} 块盘）` : "") +
-         (st.cur ? `\n正在看：${st.cur}` : "") :
+         (st.roots_total > 1 ? `（第 ${st.roots_done + 1}/${st.roots_total} 块盘）` : "") :
        st.phase === "error" ? "扫描出错：" + st.error : "准备中…");
     $("prog-fill").style.width =
       st.roots_total > 0 ? Math.round(((st.roots_done + (st.phase === "dedup" ? 1 : 0)) / st.roots_total) * 100) + "%" : "8%";
+    /* 实时文件流：最近发现的条目名，旧的淡出新的一进来 */
+    const stream = $("file-stream");
+    if (st.recent && st.recent.length) {
+      stream.innerHTML = st.recent.slice(-9).map((n, i, arr) => {
+        const ic = /\.(dll|exe|sys|lnk|url|msi|bat|cmd)$/i.test(n) ? "📄" : "🗂";
+        return `<div class="fs-line" style="opacity:${(0.25 + 0.75 * (i + 1) / arr.length).toFixed(2)}">${ic} ${esc(n)}</div>`;
+      }).join("");
+      stream.classList.add("on");
+    } else if (st.phase !== "scanning") {
+      stream.classList.remove("on");
+    }
     if (st.phase === "ready") { $("progress-card").classList.add("hidden"); loadReport(); return; }
     if (st.phase === "error") {
       $("prog-text").textContent = "扫描出错：" + st.error + "（可以换个范围再试）";
@@ -110,11 +126,13 @@ async function loadReport() {
   if (!r.ok) { pollStatus(); return; }
   const rep = JSON.parse(t);
   renderOverview(rep, disks);
+  renderRecycle(rep);
   renderTop(rep);
   renderDup(rep);
   renderAdvice(rep);
   renderTiers(rep);
-  ["overview", "toplists", "dups", "advice", "tiers", "longterm"].forEach((id) => $(id).classList.remove("hidden"));
+  ["overview", "recycle", "toplists", "dups", "advice", "tiers", "longterm"].forEach((id) => $(id).classList.add("hidden"));
+  ["overview", "recycle", "toplists", "dups", "advice", "tiers", "longterm"].forEach((id) => $(id).classList.remove("hidden"));
   if (lastScan) $("rescan").classList.remove("hidden");
 }
 
@@ -167,21 +185,30 @@ function renderOverview(rep, disks) {
     (rep.stats.truncated ? ` · ${rep.stats.truncated} 个联接/快捷方式已停步` : "") +
     (rep.stats.excluded ? ` · ${rep.stats.excluded} 个系统目录按规则跳过` : "") + `</div>`;
   $("overview-extra").innerHTML = extra;
+}
 
-  const tm = $("treemap");
-  tm.innerHTML = "";
-  (rep.treemap.items || []).forEach((it) => {
-    const d = document.createElement("div");
-    d.className = "tm-item";
-    d.style.left = it.x / 10 + "%";
-    d.style.top = it.y / 6 + "%";
-    d.style.width = it.w / 10 + "%";
-    d.style.height = it.h / 6 + "%";
-    d.style.background = `hsl(${28 + ((it.size % 7) * 9)}, 45%, ${28 + ((it.size % 5) * 7)}%)`;
-    d.textContent = `${it.name} ${human(it.size)}`;
-    d.title = `${it.path} — ${human(it.size)}`;
-    tm.appendChild(d);
-  });
+/* 回收站卡：Shell 查询的系统当前占用 + 本次扫描内看到的 $RECYCLE.BIN 内容 */
+async function renderRecycle(rep) {
+  const body = $("recycle-body");
+  let sys = null;
+  try {
+    const [, t] = await api("/api/recycle");
+    sys = JSON.parse(t);
+  } catch (e) { sys = null; }
+  const seen = rep.recycle_seen || { bytes: 0, files: 0 };
+  const parts = [];
+  if (sys && sys.total > 0) parts.push(`系统回收站现在装着 <b>约 ${human(sys.total)}</b>（${sys.total_count} 项）——<b>清空回收站才真正释放空间</b>。`);
+  else parts.push(`系统回收站目前是空的（或查不到）。`);
+  if (seen.bytes > 0) parts.push(`本次扫描范围内看到回收站内容约 <b>${human(seen.bytes)}</b>（${seen.files} 个文件）。`);
+  body.innerHTML = `<p style="margin:2px 0 8px">${parts.join(" ")}</p>`;
+  const btn = document.createElement("button");
+  btn.className = "ghost-btn";
+  btn.textContent = "🗑 打开系统回收站";
+  btn.onclick = async () => {
+    const [r] = await api("/api/recycle/open", { method: "POST" });
+    if (!r.ok) alert("没能打开回收站窗口");
+  };
+  body.appendChild(btn);
 }
 
 function renderTop(rep) {
@@ -192,11 +219,93 @@ function renderTop(rep) {
   rep.top_dirs.slice(0, 10).forEach((it, i) => {
     const name = it.path.split("/").pop() || it.path;
     const tag = SYS.test(name) ? ` <span class="sys-tag">系统文件，别动</span>` : "";
-    html += `<tr><td class="rk">${i + 1}</td><td class="sz">${human(it.size)}</td>` +
+    html += `<tr class="rowlink" data-path="${esc(it.path)}"><td class="rk">${i + 1}</td><td class="sz">${human(it.size)}</td>` +
       `<td class="pt" title="${esc(it.path)}">${esc(it.path)}${tag}</td></tr>`;
   });
   html += `</table>`;
   $("top-body").innerHTML = html;
+  $("top-body").querySelectorAll("tr.rowlink").forEach((tr) => {
+    tr.onclick = () => browse(tr.dataset.path);
+  });
+}
+
+/* ---------- 文件夹浏览（下钻） ---------- */
+async function browse(path) {
+  const [r, t] = await api("/api/list?path=" + encodeURIComponent(path));
+  if (!r.ok) {
+    const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "打不开"; } })();
+    alert("钻不进去：" + msg);
+    return;
+  }
+  const data = JSON.parse(t);
+  $("browser").classList.remove("hidden");
+  /* 面包屑：按段拆分，每段可点 */
+  const segs = data.path.split("/").filter(Boolean);
+  let crumbs = `<span class="crumb" data-p="">⌂ 扫描根</span>`;
+  let acc = "";
+  segs.forEach((sg, i) => {
+    acc = i === 0 ? sg : acc + "/" + sg;
+    crumbs += ` <span class="crumb-sep">›</span> <span class="crumb${i === segs.length - 1 ? " cur" : ""}" data-p="${esc(i === segs.length - 1 ? data.path : acc)}">${esc(sg)}</span>`;
+  });
+  $("brow-crumbs").innerHTML = crumbs;
+  $("brow-crumbs").querySelectorAll(".crumb:not(.cur)").forEach((el) => {
+    el.onclick = () => browse(el.dataset.p);
+  });
+  const up = data.parent;
+  let html = data.items.length ? `<table class="top-table">` : `<p class="muted" style="font-size:13px">这个文件夹是空的（或内容都被上面的规则归了灯）。</p>`;
+  data.items.forEach((it) => {
+    const icon = it.dir ? "📁" : it.trunc ? "🔗" : "📄";
+    const dn = it.dir
+      ? ` <button class="ghost-btn mini" data-p="${esc(it.path)}">打开</button>`
+      : ` <button class="primary-btn mini" data-p="${esc(it.path)}">移到回收站</button>`;
+    html += `<tr class="rowlink" data-p="${esc(it.dir ? it.path : "")}">` +
+      `<td class="sz">${human(it.size)}</td>` +
+      `<td class="pt"><span class="ic">${icon}</span> ${esc(it.name)}${it.denied ? ` <span class="sys-tag">无权限</span>` : ""}${it.trunc && !it.dir ? ` <span class="sys-tag">联接</span>` : ""}</td>` +
+      `<td class="act">${dn}</td></tr>`;
+  });
+  if (data.items.length) html += `</table>`;
+  if (data.total_children > data.items.length) {
+    html += `<p class="muted" style="font-size:12px;margin:6px 0 0">只显示最大的 ${data.items.length} 个（共 ${data.total_children} 项）。</p>`;
+  }
+  $("brow-body").innerHTML = html;
+  $("brow-body").querySelectorAll("tr.rowlink[data-p]").forEach((tr) => {
+    if (!tr.dataset.p) return;
+    tr.querySelector(".pt").onclick = (e) => { e.stopPropagation(); browse(tr.dataset.p); };
+    tr.querySelector(".ic").onclick = (e) => { e.stopPropagation(); browse(tr.dataset.p); };
+  });
+  $("brow-body").querySelectorAll("button[data-p]").forEach((b) => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      if (b.classList.contains("ghost-btn")) browse(b.dataset.p);
+      else trashPath(b.dataset.p, b);
+    };
+  });
+  if (up) {
+    const upBtn = document.createElement("button");
+    upBtn.className = "ghost-btn";
+    upBtn.textContent = "↑ 上一级";
+    upBtn.style.marginLeft = "8px";
+    upBtn.onclick = () => browse(up);
+    $("brow-crumbs").appendChild(upBtn);
+  }
+  $("browser").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+$("brow-close").onclick = () => $("browser").classList.add("hidden");
+
+/* 回收站安全网之外的所有删除都走这里：确认 → API → 视觉反馈 */
+async function trashPath(path, btn) {
+  if (!confirm(`把这个移到回收站？\n${path}\n\n后悔了可以去回收站还原。`)) return;
+  const [r, t] = await api("/api/trash", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  if (r.ok && btn) {
+    btn.textContent = "已进回收站 ✓";
+    btn.disabled = true;
+  } else if (!r.ok) {
+    const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "失败"; } })();
+    alert("没能移到回收站：" + msg);
+  }
 }
 
 /* 重复文件明细：每组一张折叠卡，首份标「建议保留」，其余可逐个移到回收站 */
@@ -213,19 +322,25 @@ function renderDup(rep) {
     const d = document.createElement("details");
     d.className = "tier-item";
     const waste = grp.size * (grp.members.length - 1);
-    const base0 = (grp.members[0] || "").split("/").pop() || "文件";
+    const memPath = (m) => (typeof m === "string" ? m : m && m.path) || "";
+    const base0 = memPath(grp.members[0]).split("/").pop() || "文件";
     d.innerHTML = `<summary><span class="t-label">同内容 × ${grp.members.length} 份（${esc(base0)}）</span>` +
       `<span class="t-size">约 ${human(grp.size)} / 份 · 可省 ${human(waste)}</span></summary>` +
       `<div class="t-body"><div class="sub-list"></div></div>`;
     const list = d.querySelector(".sub-list");
-    grp.members.forEach((p, i) => {
+    grp.members.forEach((m, i) => {
+      const p = memPath(m);
       const row = document.createElement("div");
       row.className = "sub-row";
       const info = document.createElement("span");
       info.className = "sub-info";
       const keep = i === 0 ? ` <span class="keep-tag">建议保留</span>` : "";
+      const parentDir = p.slice(0, p.lastIndexOf("/"));
       info.innerHTML = `<span class="sub-size">${human(grp.size)}</span>` +
-        ` <span class="p" title="${esc(p)}">${esc(p)}</span>${keep}`;
+        ` <span class="p" title="${esc(p)}">📄 ${esc(p)}</span>${keep}`;
+      info.style.cursor = "pointer";
+      info.title = "点开看它所在的文件夹";
+      info.onclick = () => browse(parentDir);
       row.appendChild(info);
       const act = document.createElement("span");
       act.className = "t-actions";
@@ -312,7 +427,10 @@ function tierCard(tier, item) {
     const info = document.createElement("span");
     info.className = "sub-info";
     info.innerHTML = `<span class="sub-size">${human(sub.size)}</span>` +
-      ` <span class="p" title="${esc(sub.path)}">${esc(sub.path)}</span>`;
+      ` <span class="p" title="${esc(sub.path)}">📂 ${esc(sub.path)}</span>`;
+    info.style.cursor = "pointer";
+    info.title = "点开看这个文件夹里面";
+    info.onclick = () => browse(sub.path);
     row.appendChild(info);
     const act = document.createElement("span");
     act.className = "t-actions";
@@ -391,7 +509,7 @@ function renderTiers(rep) {
       $("progress-card").classList.remove("hidden");
       pollStatus();
     }
-  } catch (e) { /* 服务没起来就停在入口页 */ }
+  } catch (e) { document.title = "ERR:" + (e && e.message ? e.message : e); /* 临时调试 */ }
 })();
 
 /* 重新扫描：用与上次相同的模式/范围再跑一遍（删完东西刷新数字用） */
