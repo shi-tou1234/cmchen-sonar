@@ -32,6 +32,8 @@ jobs:
           # --codepage=65001：.rc 是 UTF-8，不加这个 windres 会把版本信息里的中文丢掉
           windres --codepage=65001 assets\resources.rc -O coff -o build\resources.o
           if ($LASTEXITCODE -ne 0) { throw "windres failed" }
+          # 注意：-Wl,... 里的逗号会被 PowerShell 当数组分隔符解析，必须整体加引号
+          # （不加就是 "Missing argument in parameter list"，构建直接死在解析阶段）
           gcc -std=c99 -O2 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -D_WIN32_WINNT=0x0A00 `
             -fno-ident -fno-asynchronous-unwind-tables -fno-unwind-tables -ffunction-sections -fdata-sections `
             -Ithird_party `
@@ -39,11 +41,11 @@ jobs:
             src\xxh_impl.c src\rules.c src\trash.c src\snap.c src\webcrypt.c src\webserver.c `
             src\webassets.c src\dsight.c `
             build\resources.o -static -s `
-            -Wl,--gc-sections -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va `
+            '-Wl,--gc-sections' '-Wl,--nxcompat' '-Wl,--dynamicbase' '-Wl,--high-entropy-va' `
             -o build\cmchen-sonar.exe -lbcrypt -lshell32 -lole32 -lws2_32
           if ($LASTEXITCODE -ne 0) { throw "gcc failed" }
           # .comment 里写着 GCC 版本串，对逆向者是白送的线索；抹掉（抹失败不影响产物）
-          objcopy --remove-section=.comment --remove-section=.note.gnu.gold-version build\cmchen-sonar.exe
+          objcopy '--remove-section=.comment' '--remove-section=.note.gnu.gold-version' build\cmchen-sonar.exe
 
       - name: Sanity checks (plan + embedded assets)
         shell: pwsh
