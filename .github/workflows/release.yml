@@ -47,29 +47,65 @@ jobs:
           # .comment 里写着 GCC 版本串，对逆向者是白送的线索；抹掉（抹失败不影响产物）
           objcopy '--remove-section=.comment' '--remove-section=.note.gnu.gold-version' build\cmchen-sonar.exe
 
-      - name: Sanity checks (plan + embedded assets)
+      - name: Sanity checks (plan + embedded assets + no plaintext)
         shell: pwsh
         run: |
           $env:Path = "C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin;" + $env:Path
+
           & .\build\cmchen-sonar.exe --plan quick
           if ($LASTEXITCODE -ne 0) { throw "plan check failed" }
-          # 内嵌资源必须能解出来且与清单一致：加密写错了不该等到用户开网页才发现
-          & .\build\cmchen-sonar.exe --assets-info | Tee-Object -Variable assets
-          if ($LASTEXITCODE -ne 0) { throw "assets check failed" }
-          $manifest = Get-Content tools\asset_manifest.json | ConvertFrom-Json
-          foreach ($p in $manifest.PSObject.Properties) {
-            $name = "/" + $p.Name
-            $want = "ASSET $name gz=$($p.Value.gz_len) fnv1a32=$($p.Value.fnv1a32)"
-            if (-not ($assets -match [regex]::Escape($want))) { throw "asset mismatch: $want" }
-          }
-          Write-Host "assets ok"
-          # 反爬自查：exe 里不该找到任何一段明文界面代码
+
+          # 1) 内嵌资源必须都解得出来（加密或密钥掩码写错时这里立刻炸，不用等用户开网页）。
+          #    刻意不比对哈希：不同机器的 zlib 输出字节并不保证一致，比哈希是脆检查；
+          #    内容对不对交给下面第 3 步真取一次页面对账。
+          $assets = & .\build\cmchen-sonar.exe --assets-info
+          if ($LASTEXITCODE -ne 0) { throw "assets-info failed" }
+          if ($assets -match "ASSET_FAIL") { throw "asset decrypt failed: $($assets -join '; ')" }
+          $n = ($assets | Where-Object { $_ -like "ASSET *" }).Count
+          if ($n -ne 5) { throw "expected 5 embedded assets, got $n" }
+          Write-Host "assets decrypt ok ($n)"
+
+          # 2) 反爬自查：exe 里不该有明文界面代码 / 密钥原文 / 未加密的 gzip 流
           $bytes = [IO.File]::ReadAllBytes("build\cmchen-sonar.exe")
           $text = [Text.Encoding]::ASCII.GetString($bytes)
-          foreach ($needle in @("<!DOCTYPE html", "cmchen-sonar/web/assets", "--life")) {
+          foreach ($needle in @('data-field=', 'id="toasts"', 'expand-tip', 't-chev',
+                                '@media (prefers-color-scheme', 'cmchen-sonar/web/assets')) {
             if ($text.Contains($needle)) { throw "plaintext leak in exe: $needle" }
           }
+          if ($text.Contains([char]0x1F + [char]0x8B)) { throw "unencrypted gzip stream left in exe" }
           Write-Host "no plaintext assets in exe"
+
+          # 3) 端到端：把 exe 放进没有 web/ 的目录里跑，界面只能来自"解密出来的内嵌资源"；
+          #    再把取回来的四件套与仓库里的源文件逐字节对账——加解密往返 + 单 exe 分发路径一次验穿。
+          $iso = "build\iso"
+          New-Item -ItemType Directory -Force $iso | Out-Null
+          Copy-Item build\cmchen-sonar.exe "$iso\"
+          $env:DS_NO_OPEN = "1"
+          $proc = Start-Process -FilePath "$iso\cmchen-sonar.exe" -ArgumentList "--serve", "--port", "0" `
+                    -WorkingDirectory "$iso" -PassThru -RedirectStandardOutput "$iso\serve.log"
+          $port = $null; $token = $null
+          for ($i = 0; $i -lt 60 -and -not $port; $i++) {
+            Start-Sleep -Milliseconds 300
+            if (Test-Path "$iso\serve.log") {
+              $line = Get-Content "$iso\serve.log" -Raw
+              if ($line -match "127\.0\.0\.1:(\d+)") { $port = $Matches[1] }
+              if ($line -match "t=([0-9a-f]{32})") { $token = $Matches[1] }
+            }
+          }
+          if (-not $port -or -not $token) { throw "isolated server did not start" }
+          Write-Host "isolated server up on port $port"
+          $B = "http://127.0.0.1:$port"
+          $H = "X-Ds-Token: $token"
+          foreach ($pair in @(@("index.html", "web\index.html"), @("style.css", "web\style.css"),
+                              @("app.js", "web\app.js"), @("brand.png", "web\brand.png"))) {
+            $got = "$iso\got_$($pair[0])"
+            curl.exe -s --compressed -H $H "$B/$($pair[0])" -o $got
+            if ((Get-FileHash $got -Algorithm SHA256).Hash -ne (Get-FileHash $pair[1] -Algorithm SHA256).Hash) {
+              throw "decrypted $($pair[0]) does not match the source file"
+            }
+            Write-Host "round-trip ok: $($pair[0])"
+          }
+          Stop-Process -Id $proc.Id -Force
 
       - name: Attach to release
         uses: softprops/action-gh-release@v2
