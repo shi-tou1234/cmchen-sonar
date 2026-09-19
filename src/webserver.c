@@ -17,6 +17,7 @@
 #include "treemap.h"
 #include <windows.h>
 #include <shellapi.h>
+#include <bcrypt.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -140,6 +141,25 @@ static char *json_get_string(const char *body, const char *key)
     return NULL;
 }
 
+/* 请求体 JSON 取布尔值（true/false 字面量）；缺失返回 dflt */
+static int json_get_bool(const char *body, const char *key, int dflt)
+{
+    if (!body) return dflt;
+    size_t klen = strlen(key);
+    for (const char *p = body; (p = strstr(p, key)) != NULL; p += klen) {
+        if (!(p > body && p[-1] == '"' && p[klen] == '"')) continue;
+        const char *v = p + klen + 1;
+        while (*v == ' ' || *v == '\t') v++;
+        if (*v != ':') continue;
+        v++;
+        while (*v == ' ' || *v == '\t') v++;
+        if (!strncmp(v, "true", 4)) return 1;
+        if (!strncmp(v, "false", 5)) return 0;
+        return dflt;
+    }
+    return dflt;
+}
+
 static char *url_decode(const char *s)
 {
     SB out; out.buf = NULL; out.len = out.cap = 0;
@@ -225,6 +245,7 @@ typedef struct {
     volatile LONG scanning;        /* 0=空闲 1=忙 */
     char phase[16];                /* idle|scanning|dedup|ready|error */
     char mode[8];
+    int skip_dup;                  /* 本次扫描跳过去重阶段 */
     uint64_t files, bytes;
     char cur[500];
     int roots_total, roots_done;
@@ -236,6 +257,43 @@ typedef struct {
 } Srv;
 
 static Srv g_srv;
+
+/* ---------- 访问令牌（防浏览器里恶意网页驱动删除接口，即 CSRF） ----------
+ * 启动生成随机 token：页面经 /?t=<token> 进入时种下 HttpOnly Cookie；
+ * / 与 /api/* 三通道任一即可：Cookie、X-Ds-Token 头、query t=。
+ * 跨源网页既读不到 Cookie 也带不了自定义头（会被 CORS 预检拦下），无 token 一律 403。 */
+static char g_token[33];
+
+static void token_generate(void)
+{
+    unsigned char raw[16] = { 0 };
+    if (BCryptGenRandom(NULL, raw, sizeof raw, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) {
+        ULONGLONG t = GetTickCount64(); /* 随机源不可用时的本地兜底 */
+        for (int i = 0; i < 16; i++) { raw[i] = (unsigned char)(t ^ (t >> (i % 8))); t *= 0x9E3779B97F4A7C15ULL; }
+    }
+    static const char *HEXD = "0123456789abcdef";
+    for (int i = 0; i < 16; i++) {
+        g_token[i * 2] = HEXD[raw[i] >> 4];
+        g_token[i * 2 + 1] = HEXD[raw[i] & 0xF];
+    }
+    g_token[32] = 0;
+}
+
+static int token_ok(const char *hdr, const char *query)
+{
+    char pat[80];
+    snprintf(pat, sizeof pat, "ds_token=%s", g_token);
+    if (hdr && strstr(hdr, pat)) return 1;
+    snprintf(pat, sizeof pat, "X-Ds-Token: %s", g_token);
+    if (hdr && strstr(hdr, pat)) return 1;
+    if (query) {
+        const char *t = NULL;
+        if (strncmp(query, "t=", 2) == 0) t = query + 2;
+        else { const char *amp = strstr(query, "&t="); if (amp) t = amp + 3; }
+        if (t && strncmp(t, g_token, 32) == 0) return 1;
+    }
+    return 0;
+}
 
 static void status_set(const char *phase, const char *err)
 {
@@ -326,6 +384,20 @@ static DWORD WINAPI scan_thread(LPVOID arg)
         }
     }
     status_set("dedup", NULL);
+    /* 可选跳过去重（整盘时最慢的一步，勾选后直接出报告） */
+    {
+        EnterCriticalSection(&g_srv.lock);
+        int skip = g_srv.skip_dup;
+        LeaveCriticalSection(&g_srv.lock);
+        if (skip) {
+            EnterCriticalSection(&g_srv.lock);
+            snprintf(g_srv.phase, sizeof g_srv.phase, "ready");
+            g_srv.scanning = 0;
+            g_srv.cur[0] = 0;
+            LeaveCriticalSection(&g_srv.lock);
+            return 0;
+        }
+    }
     /* 去重是重活（要读文件内容），必须在锁外跑；每完成一块盘持锁发布一次，
      * 否则整段去重期间 /api/status 全部被堵死——页面表现为"扫一半卡住"（已实测复现过）。 */
     for (int i = 0; i < g_srv.nscanners; i++) {
@@ -345,7 +417,7 @@ static DWORD WINAPI scan_thread(LPVOID arg)
     return 0;
 }
 
-static int start_scan(const char *mode, const char *root)
+static int start_scan(const char *mode, const char *root, int skip_dup)
 {
     if (InterlockedCompareExchange(&g_srv.scanning, 1, 0) != 0) return 409;
     ScanPlan *p = plan_build(mode, root);
@@ -356,6 +428,7 @@ static int start_scan(const char *mode, const char *root)
     EnterCriticalSection(&g_srv.lock);
     free_results_locked();
     g_srv.plan = p;
+    g_srv.skip_dup = skip_dup;
     snprintf(g_srv.mode, sizeof g_srv.mode, "%.7s", mode ? mode : "");
     LeaveCriticalSection(&g_srv.lock);
     HANDLE h = CreateThread(NULL, 0, scan_thread, NULL, 0, NULL);
@@ -794,16 +867,17 @@ static int build_report(SB *out)
 }
 
 /* ---------- HTTP 基础 ---------- */
-static void send_resp(SOCKET c, int code, const char *ctype, const char *body, size_t blen)
+static void send_resp_ex(SOCKET c, int code, const char *ctype, const char *body, size_t blen, const char *extra_hdr)
 {
-    char hdr[512];
+    char hdr[700];
     const char *reason = code == 200 ? "OK" : code == 202 ? "Accepted" : code == 400 ? "Bad Request"
+                       : code == 403 ? "Forbidden"
                        : code == 404 ? "Not Found" : code == 405 ? "Method Not Allowed"
                        : code == 409 ? "Conflict" : code == 500 ? "Server Error" : "Error";
     int hl = snprintf(hdr, sizeof hdr,
                       "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %llu\r\n"
-                      "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
-                      code, reason, ctype, (unsigned long long)blen);
+                      "Cache-Control: no-store\r\nConnection: close\r\n%s\r\n",
+                      code, reason, ctype, (unsigned long long)blen, extra_hdr ? extra_hdr : "");
     send(c, hdr, hl, 0);
     size_t off = 0;
     while (off < blen) {
@@ -811,6 +885,10 @@ static void send_resp(SOCKET c, int code, const char *ctype, const char *body, s
         if (n <= 0) break;
         off += (size_t)n;
     }
+}
+static void send_resp(SOCKET c, int code, const char *ctype, const char *body, size_t blen)
+{
+    send_resp_ex(c, code, ctype, body, blen, NULL);
 }
 static void send_json(SOCKET c, int code, const char *json)
 {
@@ -824,7 +902,7 @@ static void send_json_sb(SOCKET c, int code, SB *sb)
     sb->buf = NULL;
 }
 
-static void serve_static(SOCKET c, const char *urlpath)
+static void serve_static(SOCKET c, const char *urlpath, const char *set_cookie)
 {
     if (strstr(urlpath, "..")) { send_json(c, 404, "{\"error\":\"not found\"}"); return; }
     if (!strcmp(urlpath, "/") || !strcmp(urlpath, "")) urlpath = "/index.html"; /* 先落位，再判 MIME */
@@ -855,7 +933,7 @@ static void serve_static(SOCKET c, const char *urlpath)
     if (!buf) { fclose(f); send_json(c, 500, "{\"error\":\"oom\"}"); return; }
     size_t rd = fread(buf, 1, (size_t)sz, f);
     fclose(f);
-    send_resp(c, 200, mime, buf, rd);
+    send_resp_ex(c, 200, mime, buf, rd, set_cookie);
     free(buf);
 }
 
@@ -883,9 +961,11 @@ static int under_scanned_root(const char *path_utf8)
 int web_serve(int port, const char *autostart_root_utf8)
 {
     WSADATA wsa;
+    SetConsoleOutputCP(65001); /* 控制台按 UTF-8 显示（SERVE 行的中文路径不再乱码） */
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { printf("SERVE_FAIL wsastartup\n"); return 1; }
     InitializeCriticalSection(&g_srv.lock);
     snprintf(g_srv.phase, sizeof g_srv.phase, "idle");
+    token_generate();
 
     /* webroot：exe 目录/web、exe 目录/../web、CWD/web 依次找 */
     {
@@ -937,14 +1017,14 @@ int web_serve(int port, const char *autostart_root_utf8)
     getsockname(ls, (struct sockaddr *)&got, &glen);
     int real_port = ntohs(got.sin_port);
     if (listen(ls, 8) != 0) { printf("SERVE_FAIL listen\n"); return 1; }
-    printf("SERVE http://127.0.0.1:%d webroot=%s\n", real_port, g_srv.webroot);
+    printf("SERVE http://127.0.0.1:%d/?t=%s webroot=%s\n", real_port, g_token, g_srv.webroot);
     fflush(stdout);
     if (!getenv("DS_NO_OPEN")) {
-        char url[128];
-        snprintf(url, sizeof url, "http://127.0.0.1:%d", real_port);
+        char url[192];
+        snprintf(url, sizeof url, "http://127.0.0.1:%d/?t=%s", real_port, g_token);
         ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
     }
-    if (autostart_root_utf8 && autostart_root_utf8[0]) start_scan("custom", autostart_root_utf8);
+    if (autostart_root_utf8 && autostart_root_utf8[0]) start_scan("custom", autostart_root_utf8, 0);
 
     for (;;) {
         SOCKET cs = accept(ls, NULL, NULL);
@@ -995,6 +1075,25 @@ int web_serve(int port, const char *autostart_root_utf8)
                 int is_get = strcmp(method, "GET") == 0;
                 int is_post = strcmp(method, "POST") == 0;
 
+                /* 闸门：/ 与 /api/* 必须带 token（Cookie / X-Ds-Token 头 / query t= 任一） */
+                if ((!strcmp(path, "/") || !strncmp(path, "/api/", 5)) && !token_ok(hdr, query)) {
+                    if (!strcmp(path, "/")) {
+                        static const char *DENY =
+                            "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+                            "<title>dsight</title></head>"
+                            "<body style=\"font-family:sans-serif;background:#f8f0dd;color:#2c2416;padding:48px;line-height:1.8\">"
+                            "<h2>校验失败，请从 dsight 自己的窗口进入</h2>"
+                            "<p>启动窗口里打印了完整地址（含 <code>?t=…</code>），把那一整行复制到浏览器地址栏即可。</p>"
+                            "</body></html>";
+                        send_resp_ex(cs, 403, "text/html; charset=utf-8", DENY, strlen(DENY), NULL);
+                    } else {
+                        send_json(cs, 403, "{\"error\":\"bad or missing token\"}");
+                    }
+                    free(body);
+                    closesocket(cs);
+                    continue;
+                }
+
                 if (!strcmp(path, "/api/disks") && is_get) {
                     SB out; out.buf = NULL; out.len = out.cap = 0;
                     emit_disks(&out);
@@ -1029,7 +1128,8 @@ int web_serve(int port, const char *autostart_root_utf8)
                 } else if (!strcmp(path, "/api/scan") && is_post) {
                     char *mode = json_get_string(body, "mode");
                     char *root = json_get_string(body, "root");
-                    int rc = start_scan(mode ? mode : "", root);
+                    int skip_dup = json_get_bool(body, "skipDup", 0);
+                    int rc = start_scan(mode ? mode : "", root, skip_dup);
                     if (rc == 202) send_json(cs, 202, "{\"started\":1}");
                     else if (rc == 409) send_json(cs, 409, "{\"error\":\"scan already running\"}");
                     else send_json(cs, rc, "{\"error\":\"bad request\"}");
@@ -1113,7 +1213,12 @@ int web_serve(int port, const char *autostart_root_utf8)
                     }
                     free(pdec);
                 } else if (is_get) {
-                    serve_static(cs, path);
+                    char cookie_hdr[160];
+                    cookie_hdr[0] = 0;
+                    if (!strcmp(path, "/") && g_token[0])
+                        snprintf(cookie_hdr, sizeof cookie_hdr,
+                                 "Set-Cookie: ds_token=%s; Path=/; HttpOnly; SameSite=Strict\r\n", g_token);
+                    serve_static(cs, path, cookie_hdr);
                 } else {
                     send_json(cs, 405, "{\"error\":\"method not allowed\"}");
                 }

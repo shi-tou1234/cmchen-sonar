@@ -155,3 +155,12 @@
   treemap 块悬停提亮；prefers-reduced-motion 全关。
 - README 重写到当前真貌（宽幅+动效、类别卡两级聚合、互动细节、答辩演示动线）。
 - 回归：accept_web WEB ACCEPT PASS (14)、run_tests ALL PASS assertions=64 skipped=0。
+
+## 领导拍板三连：token+功能+小修（2026-09-19）
+- 清理：主目录 54 个临时产物移回收站（迷宫/Godot 日志+地图实验残留）；仓库删 tools/font_cover.py 与 third_party/raylib+raygui（2.8MB 零引用）。
+- CSRF 修复（领导拍板加 token）：启动 BCryptGenRandom 生成 32 位 hex token；SERVE 行带 ?t=；/ 与 /api/* 三通道校验
+  （HttpOnly Cookie / X-Ds-Token 头 / query t=），无 token 403；accept_web 新增 token_issued+token_enforced 断言（14→16）。
+- 新功能（领导圈选）：①跳过去重勾选（POST /api/scan skipDup，后台跳过 dedup 直出报告）②重复文件明细卡
+  （每组折叠卡：首份「建议保留」、其余逐个移回收站）③执行建议卡「↻ 重新扫描」按钮（复用 lastScan）。
+- 小修：pollStatus 失联提示（服务被关不再静默）；SetConsoleOutputCP(65001) 控制台 UTF-8；Top 榜 pagefile/hiberfil/swapfile.sys 标「系统文件，别动」。
+- 回归：accept_web WEB ACCEPT PASS (16)；run_tests ALL PASS assertions=66 skipped=0（新基线 66）。

@@ -48,7 +48,9 @@ $("custom-go").onclick = () => {
 
 async function startScan(mode, root) {
   if (mode === "full" && !confirm("全盘扫描会遍历所有固定硬盘，可能要几分钟，继续吗？")) return;
+  const skipDup = !$("opt-dedup").checked;
   const body = root ? { mode, root } : { mode };
+  body.skipDup = skipDup;
   const [r, t] = await api("/api/scan", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -62,7 +64,8 @@ async function startScan(mode, root) {
     return;
   }
   lastScan = { mode, root };
-  ["overview", "toplists", "advice", "tiers", "longterm"].forEach((id) => $(id).classList.add("hidden"));
+  $("rescan").classList.remove("hidden");
+  ["overview", "toplists", "dups", "advice", "tiers", "longterm"].forEach((id) => $(id).classList.add("hidden"));
   $("progress-card").classList.remove("hidden");
   pollStatus();
 }
@@ -70,8 +73,16 @@ async function startScan(mode, root) {
 function pollStatus() {
   if (pollTimer) clearTimeout(pollTimer);
   pollTimer = setTimeout(async () => {
-    const [r, t] = await api("/api/status");
-    const st = JSON.parse(t);
+    let st = null;
+    try {
+      const [r, t] = await api("/api/status");
+      st = JSON.parse(t);
+    } catch (e) { st = null; }
+    if (!st) {
+      $("prog-text").textContent = "服务没响应了——黑窗可能被关掉了。重新双击 dsight.exe 即可恢复。";
+      $("prog-fill").style.width = "100%";
+      return;
+    }
     $("prog-text").textContent =
       (st.phase === "dedup" ? "正在找重复文件…（要读文件内容，这一步最慢，别关）" +
          (st.roots_total > 1 ? `（第 ${st.roots_done + 1}/${st.roots_total} 块盘）` : "") :
@@ -100,9 +111,11 @@ async function loadReport() {
   const rep = JSON.parse(t);
   renderOverview(rep, disks);
   renderTop(rep);
+  renderDup(rep);
   renderAdvice(rep);
   renderTiers(rep);
-  ["overview", "toplists", "advice", "tiers", "longterm"].forEach((id) => $(id).classList.remove("hidden"));
+  ["overview", "toplists", "dups", "advice", "tiers", "longterm"].forEach((id) => $(id).classList.remove("hidden"));
+  if (lastScan) $("rescan").classList.remove("hidden");
 }
 
 function driveOf(root) {
@@ -174,13 +187,82 @@ function renderOverview(rep, disks) {
 function renderTop(rep) {
   document.querySelector('[data-field="topcount"]').textContent =
     `大文件夹 · 共 ${rep.top_dirs.length} 个`;
+  const SYS = /^(pagefile|hiberfil|swapfile)\.sys$/i;
   let html = `<table class="top-table">`;
   rep.top_dirs.slice(0, 10).forEach((it, i) => {
+    const name = it.path.split("/").pop() || it.path;
+    const tag = SYS.test(name) ? ` <span class="sys-tag">系统文件，别动</span>` : "";
     html += `<tr><td class="rk">${i + 1}</td><td class="sz">${human(it.size)}</td>` +
-      `<td class="pt" title="${esc(it.path)}">${esc(it.path)}</td></tr>`;
+      `<td class="pt" title="${esc(it.path)}">${esc(it.path)}${tag}</td></tr>`;
   });
   html += `</table>`;
   $("top-body").innerHTML = html;
+}
+
+/* 重复文件明细：每组一张折叠卡，首份标「建议保留」，其余可逐个移到回收站 */
+function renderDup(rep) {
+  document.querySelector('[data-field="dupcount"]').textContent =
+    rep.dup.groups > 0 ? `共 ${rep.dup.groups} 组 · 处理掉最多可省约 ${human(rep.dup_waste)}` : "";
+  const body = $("dup-body");
+  body.innerHTML = "";
+  if (!rep.dup.groups) {
+    body.innerHTML = `<p class="muted" style="font-size:13px;margin:4px 0">这次扫描没发现重复文件。</p>`;
+    return;
+  }
+  (rep.dup.items || []).forEach((grp) => {
+    const d = document.createElement("details");
+    d.className = "tier-item";
+    const waste = grp.size * (grp.members.length - 1);
+    d.innerHTML = `<summary><span class="t-label">同内容 × ${grp.members.length} 份</span>` +
+      `<span class="t-size">约 ${human(grp.size)} / 份 · 可省 ${human(waste)}</span></summary>` +
+      `<div class="t-body"><div class="sub-list"></div></div>`;
+    const list = d.querySelector(".sub-list");
+    grp.members.forEach((p, i) => {
+      const row = document.createElement("div");
+      row.className = "sub-row";
+      const info = document.createElement("span");
+      info.className = "sub-info";
+      const keep = i === 0 ? ` <span class="keep-tag">建议保留</span>` : "";
+      info.innerHTML = `<span class="sub-size">${human(grp.size)}</span>` +
+        ` <span class="p" title="${esc(p)}">${esc(p)}</span>${keep}`;
+      row.appendChild(info);
+      const act = document.createElement("span");
+      act.className = "t-actions";
+      if (i > 0) {
+        const btn = document.createElement("button");
+        btn.className = "primary-btn";
+        btn.textContent = "移到回收站";
+        btn.onclick = async () => {
+          if (!confirm(`把这个重复副本移到回收站？\n${p}\n\n组内还有别的副本，删这份不影响使用；后悔可还原。`)) return;
+          const [r, t] = await api("/api/trash", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: p }),
+          });
+          if (r.ok) {
+            row.classList.add("done");
+            btn.classList.add("hidden");
+            const ok = document.createElement("span");
+            ok.className = "act-done";
+            ok.textContent = "已进回收站 ✓";
+            act.appendChild(ok);
+          } else {
+            const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "失败"; } })();
+            alert("没能移到回收站：" + msg);
+          }
+        };
+        act.appendChild(btn);
+      } else {
+        const hint = document.createElement("span");
+        hint.className = "muted";
+        hint.style.fontSize = "12px";
+        hint.textContent = "保留这份";
+        act.appendChild(hint);
+      }
+      row.appendChild(act);
+      list.appendChild(row);
+    });
+    body.appendChild(d);
+  });
 }
 
 function renderAdvice(rep) {
@@ -303,3 +385,9 @@ function renderTiers(rep) {
     }
   } catch (e) { /* 服务没起来就停在入口页 */ }
 })();
+
+/* 重新扫描：用与上次相同的模式/范围再跑一遍（删完东西刷新数字用） */
+$("rescan").onclick = () => {
+  if (!lastScan) { $("rescan").classList.add("hidden"); return; }
+  startScan(lastScan.mode, lastScan.root);
+};

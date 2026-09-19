@@ -16,6 +16,8 @@
 | **快速扫描** | C 盘常用位置，整棵跳过 `C:\Windows\` 系统目录 | 日常清理，最快 |
 | **自定义…** | 展开输入框，填一个文件夹（例如 `D:\下载`） | 只想细看某个地方 |
 
+入口下方有一个勾选框「**同时找重复文件**」：整盘扫描时去重要读文件内容、是最慢的一步，急着先看占用分布可以去掉勾，跳过它。
+
 扫描过程只读不删；扫描中显示实时进度（动态条纹进度条 + 文件数/累计大小/当前目录）。`C 计划` 也可用 CLI 预检：`--plan full|quick|custom --root 路径` 打印生效的"扫哪里/跳哪里"清单。
 
 ## 结果页怎么读（自上而下一条线）
@@ -23,8 +25,9 @@
 1. **磁盘总览**——三列大数字（总容量/已用/可用）+ 一根按"清理难易"分色的构成条 + 四个胶囊（🟢可自动清/🟡需手动判/🔴谨慎清理/系统及其他）。其他盘容量、文件统计、空间地图（squarified treemap）折在「详细信息」里。
 2. **占用排行 Top 10**——最大的文件夹一张紧凑表，鼠标扫过整行点亮。
 3. **执行建议**——编号清单：先清什么、再看什么、别碰什么，重复文件能再省多少。
-4. **清理建议 · 三盏灯**——**同类合并成一张卡**（所有临时文件一张卡、所有 npm 缓存一张卡），一行式折叠卡：展开第一句是这台机器的实情（"散落在 7 处，合计约 1.5 GB；最大一处在 …\Temp\Turn10Temp"），下面是"能不能删/删了会怎样/怎么删"三段人话 + **具体位置逐行列表**（从大到小，🟢 每行可单独移到回收站、🟡 每行可打开位置、🔴 无按钮只给正规途径）。
-5. **长期好习惯**——四条不打折的实话（回收站要清空才真释放……）。
+4. **重复文件**——C 核心按"大小分桶→抽样哈希→全量哈希"找出同内容多份的文件，每组一张折叠卡：首份标「建议保留」，其余逐个「移到回收站」（删一份不影响使用，可还原）。
+5. **清理建议 · 三盏灯**——**同类合并成一张卡**（所有临时文件一张卡、所有 npm 缓存一张卡），一行式折叠卡：展开第一句是这台机器的实情（"散落在 7 处，合计约 1.5 GB；最大一处在 …\Temp\Turn10Temp"），下面是"能不能删/删了会怎样/怎么删"三段人话 + **具体位置逐行列表**（从大到小，🟢 每行可单独移到回收站、🟡 每行可打开位置、🔴 无按钮只给正规途径）。
+6. **长期好习惯**——四条不打折的实话（回收站要清空才真释放……）。
 
 交互与动效：卡片进场逐段浮现、悬停浮起加深阴影、展开箭头旋转过渡、排行行/子项行悬停点亮、进度条动态条纹、`prefers-reduced-motion` 下全部自动关闭。
 
@@ -33,8 +36,8 @@
 ```bat
 build.bat cli          :: 产物 build\dsight_cli.exe，并复制一份 build\dsight.exe（双击即用，自动开浏览器）
 build.bat clean        :: 清 build 中间产物
-bash tools/run_tests.sh:: 一条命令全量验收（末行 ALL PASS assertions=64 skipped=0）
-bash tools/accept_web.sh :: 网页端单独验收（起服务→API/页面/trash 探针 14 断言）
+bash tools/run_tests.sh:: 一条命令全量验收（末行 ALL PASS assertions=66 skipped=0）
+bash tools/accept_web.sh :: 网页端单独验收（起服务→token/页面/API/trash 探针 16 断言）
 ```
 
 CLI 旗标（自动化/答辩演示用）：
@@ -62,7 +65,8 @@ CLI 旗标（自动化/答辩演示用）：
 - **删除只有回收站一条路**：SHFileOperationW + FOF_ALLOWUNDO 硬编码在 src/trash.c 唯一入口；`grep -E "DeleteFileW|remove\(|_unlink" src/` 必须 0 命中（run_tests 断言）。
 - 网页删除前先弹确认框，写明"可还原"；🟢🟡 的删除/打开操作只接受**已扫描根目录之内**的路径，越权路径 API 直接拒绝（验收断言）。
 - 扫描全程只读；被拒绝的目录计入"未知占用"显示，不隐藏。
-- 空间数字**重新扫描前不更新**（删除后页面明说），避免"数字变了但其实没盘账"的假账。
+- 空间数字**重新扫描前不更新**：执行建议卡里有「↻ 重新扫描」按钮，一键用相同范围刷新。
+- **接口带随机令牌**：服务启动生成一次性 token，页面经 `?t=` 进入时种下 HttpOnly Cookie；`/` 与 `/api/*` 三通道任一校验（Cookie / X-Ds-Token 头 / query），无 token 一律 403——浏览器里的恶意网页拿不到 token，无法偷偷调删除接口（验收断言）。
 - 去重/扫描重活全部在锁外跑（曾实测锁内跑导致页面冻结 17 秒，已修并有回归）。
 
 ## 目录
@@ -72,7 +76,7 @@ src/        C 源码（scan/plan/treemap/topk/dedup/rules/trash/snap/fsutil/webs
 web/        网页三件套（index.html / style.css / app.js，原生无构建）
 tools/      make_fixture.py（造 3014 文件基准树）/ fixture_check.py / accept_web.sh / run_tests.sh
 tests/      冻结判卷：test_treemap.c / test_dedup_check.py / test_tiers_check.py / test_snap_check.py / test_plan_check.py
-third_party xxhash（单头文件）；raylib/raygui 遗留文件（网页版不再链接，仅保留历史）
+third_party xxhash（单头文件，去重用）
 build.bat   cli | clean
 docs/       taskbook_diskvision.md（任务书）
 ```

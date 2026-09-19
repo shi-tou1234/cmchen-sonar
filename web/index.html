@@ -28,6 +28,7 @@
       <input id="custom-root" type="text" placeholder="填一个文件夹路径，例如 D:\下载">
       <button id="custom-go" class="primary-btn">扫这个文件夹</button>
     </div>
+    <label class="chk"><input type="checkbox" id="opt-dedup" checked> 同时找重复文件（要读文件内容，整盘时较慢）</label>
     <p class="muted entry-note">扫描只读不删；删除永远只进回收站，可还原。</p>
   </section>
 
@@ -55,12 +56,22 @@
     <div id="top-body"></div>
   </section>
 
-  <!-- ③ 执行建议 -->
+  <!-- ③ 重复文件 -->
+  <section class="card hidden" id="dups">
+    <h2 class="card-title">重复文件 <span class="count-badge" data-field="dupcount"></span></h2>
+    <p class="muted" style="font-size:12px;margin:0 0 6px">同一份内容存了好几遍。每组建议保留一份（标了「建议保留」），多余的点「移到回收站」。</p>
+    <div id="dup-body"></div>
+  </section>
+
+  <!-- ④ 执行建议 -->
   <section class="card hidden" id="advice">
     <h2 class="card-title">执行建议</h2>
     <p id="advice-lead" class="advice"></p>
     <ol id="advice-list" class="advice-list"></ol>
     <div id="denied-note" class="note hidden"></div>
+    <div class="advice-foot">
+      <button id="rescan" class="ghost-btn hidden">↻ 重新扫描（刷新数字）</button>
+    </div>
   </section>
 
   <!-- ④ 三级清理建议 -->

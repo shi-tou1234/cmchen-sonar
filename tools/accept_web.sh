@@ -23,9 +23,12 @@ for i in $(seq 1 50); do
 done
 if [ -n "$PORT" ]; then ok serve_up; else bad serve_up; echo "WEB ACCEPT FAILED"; exit 1; fi
 B="http://127.0.0.1:$PORT"
+TOKEN=$(grep -o "t=[0-9a-f]*" build/rt_serve.log | head -1 | cut -d= -f2)
+if [ -n "$TOKEN" ]; then ok token_issued; else bad token_issued; echo "WEB ACCEPT FAILED"; exit 1; fi
+AUTH="X-Ds-Token: $TOKEN"
 
 # 2. 静态页：三灯关键词 / 四段人话渲染标记 / 三模式入口 / 明暗模式 / JS
-IDX=$(curl -sf "$B/")
+IDX=$(curl -sf "$B/?t=$TOKEN")
 if echo "$IDX" | grep -q "可自动清理" && echo "$IDX" | grep -q "需人工判断" && echo "$IDX" | grep -q "谨慎清理"; then
   ok html_three_lights; else bad html_three_lights; fi
 if echo "$IDX" | grep -q 'data-field="what"' && echo "$IDX" | grep -q 'data-field="can_delete"' \
@@ -34,11 +37,11 @@ if echo "$IDX" | grep -q 'data-field="what"' && echo "$IDX" | grep -q 'data-fiel
 if echo "$IDX" | grep -q 'data-mode="full"' && echo "$IDX" | grep -q 'data-mode="quick"' \
    && echo "$IDX" | grep -q 'data-mode="custom"'; then
   ok html_three_modes; else bad html_three_modes; fi
-curl -sf "$B/style.css" | grep -q "prefers-color-scheme" && ok html_dark_mode || bad html_dark_mode
-curl -sf "$B/app.js" | grep -q "api/report" && ok html_app_js || bad html_app_js
+curl -sf -H "$AUTH" "$B/style.css" | grep -q "prefers-color-scheme" && ok html_dark_mode || bad html_dark_mode
+curl -sf -H "$AUTH" "$B/app.js" | grep -q "api/report" && ok html_app_js || bad html_app_js
 
 # 3. /api/disks：≥1 块盘且字段齐全
-curl -sf "$B/api/disks" -o build/rt_disks.json
+curl -sf -H "$AUTH" "$B/api/disks" -o build/rt_disks.json
 python - <<'PYEOF' && ok disks_ok || bad disks_ok
 import json
 d = json.load(open("build/rt_disks.json", encoding="utf-8"))["disks"]
@@ -48,14 +51,14 @@ for x in d:
 PYEOF
 
 # 4. /api/plan：quick 排除 Windows（大小写不敏感）、full 全固定盘
-curl -sf "$B/api/plan?mode=quick" -o build/rt_plan_q.json
+curl -sf -H "$AUTH" "$B/api/plan?mode=quick" -o build/rt_plan_q.json
 python - <<'PYEOF' && ok plan_api_quick || bad plan_api_quick
 import json
 p = json.load(open("build/rt_plan_q.json", encoding="utf-8"))
 assert p["roots"] == ["C:\\"], p
 assert any(e.lower().replace("/", "\\") == "c:\\windows\\" for e in p["excluded"]), p
 PYEOF
-curl -sf "$B/api/plan?mode=full" -o build/rt_plan_f.json
+curl -sf -H "$AUTH" "$B/api/plan?mode=full" -o build/rt_plan_f.json
 python - <<'PYEOF' && ok plan_api_full || bad plan_api_full
 import json
 p = json.load(open("build/rt_plan_f.json", encoding="utf-8"))
@@ -63,10 +66,10 @@ assert len(p["roots"]) >= 1 and all(len(r) == 3 and r[1] == ":" for r in p["root
 PYEOF
 
 # 5. 扫描 fixture → status 到 ready
-curl -sf -X POST "$B/api/scan" -d '{"mode":"custom","root":"tests/fixture_data/fixture"}' >/dev/null
+curl -sf -H "$AUTH" -X POST "$B/api/scan" -d '{"mode":"custom","root":"tests/fixture_data/fixture"}' >/dev/null
 READY=0
 for i in $(seq 1 120); do
-  PH=$(curl -sf "$B/api/status" | python -c "import json,sys; print(json.load(sys.stdin)['phase'])" 2>/dev/null)
+  PH=$(curl -sf -H "$AUTH" "$B/api/status" | python -c "import json,sys; print(json.load(sys.stdin)['phase'])" 2>/dev/null)
   [ "$PH" = "ready" ] && READY=1 && break
   [ "$PH" = "error" ] && break
   sleep 0.5
@@ -74,12 +77,13 @@ done
 [ "$READY" = "1" ] && ok scan_ready || bad "scan_ready($PH)"
 
 # 6. /api/report：topk≥1、总量>0、三灯都有项且四段人话全非空
-curl -sf "$B/api/report" -o build/rt_web_report.json
+curl -sf -H "$AUTH" "$B/api/report" -o build/rt_web_report.json
 python - <<'PYEOF' && ok report_ok || bad report_ok
 import json
 r = json.load(open("build/rt_web_report.json", encoding="utf-8"))
 assert len(r["top_files"]) >= 1 and len(r["top_dirs"]) >= 1, "topk"
 assert r["stats"]["total_size"] > 0
+assert "dup" in r and "groups" in r["dup"]
 n = 0
 for k in ("green", "yellow", "red"):
     assert r["tiers"][k]["items"], k
@@ -93,12 +97,16 @@ PYEOF
 # 7. trash 探针：临时拷贝 → 移回收站 → 原位消失；越权路径被拒
 mkdir -p "$PROBE"
 printf 'accept probe' > "$PROBE/probe.bin"
-CODE=$(curl -s -o build/rt_trash.json -w "%{http_code}" -X POST "$B/api/trash" -d "{\"path\":\"$PROBE/probe.bin\"}")
+CODE=$(curl -s -H "$AUTH" -o build/rt_trash.json -w "%{http_code}" -X POST "$B/api/trash" -d "{\"path\":\"$PROBE/probe.bin\"}")
 [ "$CODE" = "200" ] && ok trash_api_200 || bad "trash_api_200($CODE)"
 [ ! -f "$PROBE/probe.bin" ] && ok trash_gone || bad trash_gone
-CODE2=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$B/api/trash" -d '{"path":"README.md"}')
+CODE2=$(curl -s -H "$AUTH" -o /dev/null -w "%{http_code}" -X POST "$B/api/trash" -d '{"path":"README.md"}')
 [ "$CODE2" = "400" ] && ok trash_outside_rejected || bad "trash_outside_rejected($CODE2)"
 rm -rf "$PROBE" 2>/dev/null
+
+# 8. 反向断言：无 token 的 API 请求必须 403（防恶意网页驱动删除接口）
+NT=$(curl -s -o /dev/null -w "%{http_code}" "$B/api/status")
+[ "$NT" = "403" ] && ok token_enforced || bad "token_enforced($NT)"
 
 kill $SRV 2>/dev/null
 echo
