@@ -174,3 +174,28 @@
 - 实时文件流（领导圈选动画）：scan.c 加 12 槽环形名缓冲（handle_entry 推入）+ scan_recent()；status JSON 加 recent[]；前端进度卡逐条浮现渐隐。
 - 排坑三件：①scan_full_path 首段=根名是相对路径→abs_of_node 统一换 abspath 前缀（top/去重/下钻全改）；②find_node_by_abs 盘符大小写→根同步 lower_slash；③curl 从工具 shell 发中文=GBK 字节（CFEE C4BF）——测试工具编码问题非产品 bug，浏览器 UTF-8 链路实测正常（页面输入 D:\项目 扫 13.6GB 成功）。
 - 回归：accept_web 21 断言 PASS（新增 list_root/list_dup/recycle_ok/skipdup_ready/skip_dup_ok）；run_tests ALL PASS assertions=71 skipped=0（新基线 71）。浏览器实测：Temp/下钻/D:\项目 13.6GB 全通过。
+
+## 领导令：全面体检+清理（2026-09-19 ✅）
+- build/ 大扫除（约 146MB → 250KB 级）：raylib 时代全套退役物（rlsrc 76MB/raylib-src.zip 43MB/rlzip/raylib55.zip/probe*.exe/
+  dsight_gui_console.exe/rl55.json/rg_*.txt/raygui_probe.png/scan.c.bak/ds_probe_*.txt）、一次性调试产物（t_probe.json 15.5MB/
+  dump*.json/snap*.dsnk/ui_*.png/treemap_shot.png/pert.txt/gui_log.txt）、旧测试输出（rt_*/test_treemap.exe）全部移出；
+  仅存 dsight.exe/dsight_cli.exe 当前产物。build.bat clean 规则补全（png/txt/bak/zip/rlsrc/rlzip）。
+- 修 run_tests.sh T2 真 bug：`say "T2 treemap unit"gcc …` say 与 gcc 粘连同一行 → gcc 编译**从未执行**，T2 一直在跑
+  build 里的陈旧 test_treemap.exe（本次先删该 exe 再修复，重编译后 9+bad 全 PASS 证实）。新指纹登记见下。
+- 安全修复 under_scanned_root（webserver.c）：删除类路径先剥尾分隔符再比对，堵住 `"C:/"` 尾斜杠绕过
+  allow_root=0 删除整根的越权；浏览类（allow_root=1）语义不变。ASCII 临时根五连冒烟：根(带/不带斜杠)400、
+  子文件 200、根外 400、浏览根 200 —— SMOKE_PASS。
+- 修 /api/list、/api/open 的 query 参数解析：原 `strstr(query,"path=")` 整段解码会把 `&t=token` 拼进路径
+  （token 走 query 通道时 list/open 必 400）；新增 query_param() 按 & 分段定位+只解码该段。
+- 效率：报告 Top-K 循环改"先比后建路径"（堆未满或大于堆顶才 abs_of_node），百万文件省百万次 malloc+拼路径，报告构建秒级→亚秒。
+- web/：删 .treemap/.tm-item 死样式（服务端已不输出树图）；pollStatus 失联时进度条原地变淡而非假 100%；
+  loadReport 冗余 add+remove hidden 收敛为单 remove。README：run_tests 66→71、accept_web 16→21、treemap 行注明"Web 版不渲染，仅单测覆盖"。
+- 已知非问题（沿用第三轮结论）：curl 从工具 shell 发中文=GBK 字节是测试工具编码坑，浏览器 UTF-8 链路正常——
+  本次冒烟用纯 ASCII 临时根规避后全部通过。
+- 回归：run_tests.sh ALL PASS assertions=71 skipped=0（连跑三次稳定；中间一次 SOMETHING FAILED 系冒烟残留服务进程占端口，清进程后复绿）。
+- 新指纹：run_tests.sh=e4ebe42fa2953cb4971d4baa2b7e1452e3ce8bedff20a1771593719cc6a5f55a、
+  webserver.c=24c7cc753ec8ad01ae21dedd9bc610616dcbb6addaafe037bd2ddc0d95225c9a、
+  app.js=49b71afbbf569c5462077a12cdd9f056928907dcc4f573eff20c807f4084128d、
+  style.css=0c31b5984374df7c5ae442336185dd687cfd2b6e3ea1833330a61ed92dba5800、
+  README.md=0f9ba8399ea8078e8df5e7c9d4facf5530809c00b5f99d1aae0a33248c749588、
+  build.bat=928b27b1e7f58b06fdc2bc17019729ebb6f09454f4c5f588bcbcc3a5814086cc

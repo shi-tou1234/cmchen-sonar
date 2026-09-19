@@ -160,14 +160,6 @@ button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 .other-disk .od-num { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .stat-line { color: var(--muted); font-size: 12px; margin: 10px 0 0; }
 
-.treemap { position: relative; width: 100%; aspect-ratio: 1000 / 600; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-top: 8px; }
-.tm-item {
-  position: absolute; overflow: hidden; border: 1px solid var(--bg);
-  font-size: 11px; color: #fff8ec; padding: 2px 4px; white-space: nowrap; text-overflow: ellipsis;
-  transition: filter 0.18s, transform 0.18s;
-}
-.tm-item:hover { filter: brightness(1.22); z-index: 2; }
-
 /* 排行：紧凑表（整行悬停高亮） */
 .top-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .top-table td { padding: 7px 10px; border-top: 1px dashed var(--border); transition: background-color 0.15s; }

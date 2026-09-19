@@ -175,6 +175,28 @@ static char *url_decode(const char *s)
     return out.buf;
 }
 
+/* query 参数取值：按 '&' 分段定位 name=，只解码该段（防 "path=X&t=T" 把后续参数拼进路径） */
+static char *query_param(const char *query, const char *name)
+{
+    size_t nl = strlen(name);
+    for (const char *p = query; p; ) {
+        if (strncmp(p, name, nl) == 0 && p[nl] == '=') {
+            const char *v = p + nl + 1;
+            const char *pe = strchr(v, '&');
+            size_t n = pe ? (size_t)(pe - v) : strlen(v);
+            char *seg = (char *)malloc(n + 1);
+            if (!seg) return NULL;
+            memcpy(seg, v, n); seg[n] = 0;
+            char *dec = url_decode(seg);
+            free(seg);
+            return dec;
+        }
+        const char *amp = strchr(p, '&');
+        p = amp ? amp + 1 : NULL;
+    }
+    return NULL;
+}
+
 /* ---------- 路径工具 ---------- */
 static char *lower_slash(const char *path)
 {
@@ -768,8 +790,7 @@ static int find_node_by_abs(const Scanner *s, const char *abs_utf8, int *out_nod
 static void handle_list(SOCKET c, const char *query)
 {
     SB out; out.buf = NULL; out.len = out.cap = 0;
-    const char *rt = strstr(query, "path=");
-    char *pdec = rt ? url_decode(rt + 5) : NULL;
+    char *pdec = query_param(query, "path");
     if (!pdec || !pdec[0]) {
         sb_add(&out, "{\"error\":\"missing path\"}");
         send_json_sb(c, 400, &out);
@@ -941,12 +962,16 @@ static void report_build_locked(SB *out)
                     const Node *nd = scan_node(s, i);
                     if (!nd || i == root || nd->is_trunc) continue;
                     if (nd->is_dir != (unsigned)want_dir) continue;
-                    char *path = abs_of_node(s, i);
-                    if (!path) continue;
-                    TKItem ev;
-                    int acc = tk_push_ex(&t, nd->size, path, &ev);
-                    if (acc == 0) free(path);
-                    else if (acc == 2) free((void *)ev.path);
+                    /* 先比后建：确定能入堆（堆未满或大于堆顶）才构建完整路径，
+                       免得百万文件每个都 malloc+拼路径再 free */
+                    if (t.n < t.cap || nd->size > t.buf[0].size) {
+                        char *path = abs_of_node(s, i);
+                        if (!path) continue;
+                        TKItem ev;
+                        int acc = tk_push_ex(&t, nd->size, path, &ev);
+                        if (acc == 0) free(path);
+                        else if (acc == 2) free((void *)ev.path);
+                    }
                 }
                 TKItem sorted[TOPK];
                 int cnt = tk_sorted(&t, sorted, TOPK);
@@ -1131,15 +1156,18 @@ static int under_scanned_root(const char *path_utf8, int allow_root)
     char *low = lower_slash(abs);
     free(abs);
     if (!low) return 0;
+    size_t pl = strlen(low);
+    while (pl > 1 && low[pl - 1] == '/') low[--pl] = 0; /* 剥尾斜杠："C:/" 不再冒充子路径 */
     int ok = 0;
     for (int r = 0; r < g_srv.nscanners && !ok; r++) {
         char *rootlow = lower_slash(scan_abspath(g_srv.scanners[r])); /* 根也归一化，防盘符大小写差 */
         if (!rootlow) continue;
         size_t l = strlen(rootlow);
         while (l > 1 && rootlow[l - 1] == '/') l--;
-        /* 删除类（allow_root=0）不允许等于根整棵；浏览类（=1）允许停在根上 */
+        /* 删除类（allow_root=0）不允许等于根整棵；浏览类（=1）允许停在根上。
+           low 已剥尾斜杠：low[l]==0 即等于根本身，仅子路径（low[l]=='/'）才对删除类放行 */
         if (strncmp(low, rootlow, l) == 0 && (low[l] == '/' || low[l] == 0)
-            && (allow_root || strlen(low) > l)) ok = 1;
+            && (allow_root || low[l] == '/')) ok = 1;
         free(rootlow);
     }
     free(low);
@@ -1399,8 +1427,7 @@ int web_serve(int port, const char *autostart_root_utf8)
                     }
                     free(pathj);
                 } else if (!strcmp(path, "/api/open") && is_get) {
-                    const char *rt = strstr(query, "path=");
-                    char *pdec = rt ? url_decode(rt + 5) : NULL;
+                    char *pdec = query_param(query, "path");
                     SB out; out.buf = NULL; out.len = out.cap = 0;
                     if (!pdec || !pdec[0]) {
                         sb_add(&out, "{\"error\":\"missing path\"}");

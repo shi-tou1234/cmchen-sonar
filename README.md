@@ -38,8 +38,8 @@
 ```bat
 build.bat cli          :: 产物 build\dsight_cli.exe，并复制一份 build\dsight.exe（双击即用，自动开浏览器）
 build.bat clean        :: 清 build 中间产物
-bash tools/run_tests.sh:: 一条命令全量验收（末行 ALL PASS assertions=66 skipped=0）
-bash tools/accept_web.sh :: 网页端单独验收（起服务→token/页面/API/trash 探针 16 断言）
+bash tools/run_tests.sh:: 一条命令全量验收（末行 ALL PASS assertions=71 skipped=0）
+bash tools/accept_web.sh :: 网页端单独验收（起服务→token/页面/API/trash 探针 21 断言）
 ```
 
 接口一览（自动化/答辩演示用）：`/api/disks`、`/api/list?path=`（下钻）、`/api/recycle`、`POST /api/recycle/open`、`POST /api/scan`（支持 `skipDup`）、`/api/status`（含 `recent` 文件流）、`/api/report`（预构建缓存，秒回）、`POST /api/trash`、`/api/open`；全部要求令牌（Cookie / X-Ds-Token 头 / query `t=` 任一），无令牌 403。
@@ -54,7 +54,7 @@ CLI 旗标（自动化/答辩演示用）：
 | 目录树（arena+链式索引） | 节点存进动态数组，父子兄弟用 int 索引串联（src/scan.c） | 递归指针树在几十万文件下栈会爆；索引森林可序列化（快照直接落盘）、缓存友好 |
 | 显式句柄栈扫描器 | FindFirstFileExW 逐目录压栈/弹栈，分批推进（后台线程 40ms 批） | 单线程扫描逻辑无线程同步坑；junction/符号链接硬闸防无限递归（reparse 过滤，反向验证过） |
 | 扫描计划 + 排除前缀匹配 | `--plan full/quick/custom` 生成"扫哪里/跳哪里"，排除按"全路径=前缀或前缀+\，大小写不敏感"匹配（src/plan.c） | 快速扫描跳过 C:\Windows 就是这张表；计划本身可 `--plan` 打印做机器断言 |
-| squarified treemap | Bruls 经典分行，先归一像素面积再整数铺满（src/treemap.c 纯函数） | 长宽比<2 的可验证性质让"面积=大小"诚实可读；纯函数可手算单测（逐像素覆盖法验证铺满不重叠） |
+| squarified treemap | Bruls 经典分行，先归一像素面积再整数铺满（src/treemap.c 纯函数；Web 版已不渲染树图，保留供冻结单测覆盖） | 长宽比<2 的可验证性质让"面积=大小"诚实可读；纯函数可手算单测（逐像素覆盖法验证铺满不重叠） |
 | 定长 K 小顶堆 Top-K | 容量 K 的小顶堆全遍历取最大 K 个（src/topk.c） | 百万文件取前 20 是 O(n log K)，排序是 O(n log n)；不占额外内存 |
 | 三级哈希分桶去重 | 大小分桶→头尾 4KB 抽样 xxh64→全量 xxh64，硬链接(卷号+索引)去重（src/dedup.c） | 99% 文件在第一级就被免费排除；抽样先筛避免大文件全量读，业内 jdupes/rmlint 同款流水线 |
 | 开放寻址+链式哈希表（手写） | 槽链+精确键分组（dedup.c 内部） | 键=尺寸/哈希值天然 uint64；踩过的真坑：把槽链当同组会出假阳性，已按精确键分组并有陷阱对测试把关 |

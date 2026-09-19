@@ -18,6 +18,8 @@ echo CLI_BUILD_OK
 exit /b 0
 
 :clean
-del /q build\*.exe build\*.json build\*.dsnk build\*.log 2>nul
+if exist build\rlsrc rmdir /s /q build\rlsrc
+if exist build\rlzip rmdir /s /q build\rlzip
+del /q build\*.exe build\*.json build\*.dsnk build\*.log build\*.png build\*.txt build\*.bak build\*.zip 2>nul
 echo CLEAN_OK
 exit /b 0
