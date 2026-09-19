@@ -1,5 +1,5 @@
 /* cmchen DiskScope — 应用图标与版本信息（windres 编译） */
-1 ICON "app.ico"
+1 ICON "assets/app.ico"
 
 1 VERSIONINFO
 FILEVERSION     1,0,0,0

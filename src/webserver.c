@@ -269,7 +269,7 @@ typedef struct {
     char phase[16];                /* idle|scanning|dedup|ready|error */
     char mode[8];
     int skip_dup;                  /* 本次扫描跳过去重阶段 */
-    uint64_t files, bytes;
+    uint64_t files, bytes, bytes_total; /* bytes_total=预测量得到的范围总大小（百分比分母） */
     char cur[500];
     char recent[1600];             /* 最近条目名（'\n' 分隔），扫描文件流动画用 */
     char *report_cache;            /* 扫描完成后预构建的报告 JSON（/api/report 直接吐它） */
@@ -355,11 +355,18 @@ static DWORD WINAPI scan_thread(LPVOID arg)
     g_srv.roots_total = n;
     g_srv.roots_done = 0;
     g_srv.files = g_srv.bytes = 0;
+    g_srv.bytes_total = 0;
     LeaveCriticalSection(&g_srv.lock);
 
     uint64_t prev_files = 0, prev_bytes = 0;
     for (int i = 0; i < n; i++) {
-        status_set("scanning", NULL);
+        status_set("measuring", NULL);
+        /* 先预测量本根范围大小（只枚举不建树）——准确百分比的分母 */
+        uint64_t denom = scan_measure_root(plan->roots[i],
+                (const char *const *)plan->excluded, plan->nexcluded);
+        EnterCriticalSection(&g_srv.lock);
+        g_srv.bytes_total += denom;
+        LeaveCriticalSection(&g_srv.lock);
         Scanner *s = scan_begin(plan->roots[i]);
         if (!s) {
             char msg[160];
@@ -1374,6 +1381,8 @@ int web_serve(int port, const char *autostart_root_utf8)
                              g_srv.roots_done, g_srv.roots_total);
                     sb_add(&out, num);
                     sb_add(&out, "\"cur\":"); sb_json_str(&out, g_srv.cur);
+                    snprintf(num, sizeof num, ",\"bytes_total\":%llu", (unsigned long long)g_srv.bytes_total);
+                    sb_add(&out, num);
                     sb_add(&out, ",\"recent\":[");
                     if (g_srv.scanning && g_srv.recent[0]) {
                         char *ctx = NULL;

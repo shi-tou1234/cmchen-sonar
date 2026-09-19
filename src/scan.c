@@ -353,6 +353,120 @@ void scan_recent(const Scanner *hs, char *out, size_t outsz)
     out[off] = 0;
 }
 
+/* ---- 预测量（进度分母）：显式栈 DFS，只累加文件大小，不建树 ---- */
+typedef struct { unsigned char v; } unused_t;
+
+static void measure_normalize_ex(const char *src, char **out, size_t cap)
+{
+    size_t l = strlen(src);
+    while (l > 0 && (src[l - 1] == '/' || src[l - 1] == 92)) l--;
+    if (l > cap - 1) l = cap - 1;
+    for (size_t k = 0; k < l; k++) {
+        char c = src[k] == 92 ? '/' : src[k];
+        out[0][k] = (char)tolower((unsigned char)c);
+    }
+    out[0][l] = 0;
+}
+
+static int measure_excluded(const char *full_low, char **ex, int nex)
+{
+    for (int i = 0; i < nex; i++) {
+        size_t l = strlen(ex[i]);
+        if (strncmp(full_low, ex[i], l) == 0 && (full_low[l] == 0 || full_low[l] == '/')) return 1;
+    }
+    return 0;
+}
+
+uint64_t scan_measure_root(const char *root_path_utf8, const char *const *excludes_utf8, int n)
+{
+    /* 排除前缀归一化 */
+    char **ex = NULL; int nex = 0;
+    if (n > 0 && excludes_utf8) {
+        ex = (char **)calloc((size_t)n, sizeof(char *));
+        if (ex) {
+            for (int i = 0; i < n; i++) {
+                if (!excludes_utf8[i] || !excludes_utf8[i][0]) continue;
+                char *d = (char *)malloc(strlen(excludes_utf8[i]) + 1);
+                if (!d) continue;
+                measure_normalize_ex(excludes_utf8[i], &d, strlen(excludes_utf8[i]) + 1);
+                ex[nex++] = d;
+            }
+        }
+    }
+    uint64_t total = 0;
+    /* 待枚举目录栈（堆字符串，'/' 风格，无尾分隔符） */
+    char **stack = NULL; size_t sn = 0, scap = 0;
+    wchar_t *w0 = fs_utf8_to_utf16(root_path_utf8, -1);
+    if (w0) {
+        size_t need = GetFullPathNameW(w0, 0, NULL, NULL);
+        wchar_t *wa = (wchar_t *)malloc((need + 2) * sizeof(wchar_t));
+        if (wa && GetFullPathNameW(w0, (DWORD)need + 2, wa, NULL)) {
+            char *rp = fs_utf16_to_utf8(wa);
+            if (rp) {
+                for (char *q = rp; *q; q++) if (*q == 92) *q = '/';
+                size_t l = strlen(rp);
+                while (l > 1 && rp[l - 1] == '/') rp[--l] = 0;
+                if (scap == 0) { scap = 16; stack = (char **)malloc(scap * sizeof(char *)); }
+                if (stack) stack[sn++] = rp; else free(rp);
+            }
+        }
+        free(wa); free(w0);
+    }
+    while (sn > 0) {
+        char *dir = stack[--sn];
+        wchar_t *pat = fs_to_extended(dir);
+        if (!pat) { free(dir); continue; }
+        size_t pl = wcslen(pat);
+        wchar_t *with = (wchar_t *)realloc(pat, (pl + 3) * sizeof(wchar_t));
+        if (!with) { free(pat); free(dir); continue; }
+        wcscpy(with + pl, L"\\*");
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileExW(with, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, FIND_FIRST_EX_LARGE_FETCH);
+        free(with);
+        if (h == INVALID_HANDLE_VALUE) { free(dir); continue; }
+        do {
+            if (fd.cFileName[0] == L'.' && (fd.cFileName[1] == 0 || (fd.cFileName[1] == L'.' && fd.cFileName[2] == 0))) continue;
+            char *nm = fs_utf16_to_utf8(fd.cFileName);
+            if (!nm) continue;
+            size_t dl = strlen(dir), nl = strlen(nm);
+            char *child = (char *)malloc(dl + 1 + nl + 1);
+            if (child) {
+                memcpy(child, dir, dl); child[dl] = '/'; memcpy(child + dl + 1, nm, nl + 1);
+                char *clow = (char *)malloc(dl + nl + 2);
+                if (clow) {
+                    for (size_t k = 0; k <= dl + nl; k++) {
+                        char c = child[k] == 92 ? '/' : child[k];
+                        clow[k] = (char)tolower((unsigned char)c);
+                    }
+                    int exc = measure_excluded(clow, ex, nex);
+                    free(clow);
+                    if (exc) { free(child); free(nm); continue; }
+                }
+                if (fs_fd_is_dir(&fd) && !fs_fd_is_reparse(&fd)) {
+                    if (sn == scap) {
+                        scap *= 2;
+                        char **ns = (char **)realloc(stack, scap * sizeof(char *));
+                        if (!ns) { free(child); free(nm); continue; }
+                        stack = ns;
+                    }
+                    stack[sn++] = child;
+                } else if (!fs_fd_is_reparse(&fd)) {
+                    total += fs_find_data_size64(&fd);
+                    free(child);
+                } else free(child);
+            } else free(child);
+            free(nm);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+        free(dir);
+    }
+    for (int i = 0; i < nex; i++) free(ex[i]);
+    free(ex);
+    for (size_t i = 0; i < sn; i++) free(stack[i]);
+    free(stack);
+    return total;
+}
+
 const char *scan_name(const Scanner *hs, int node) { return name_of((const ScanImpl *)hs, node); }
 char *scan_full_path(const Scanner *hs, int node) { return scan_full_path_impl((ScanImpl *)hs, node); }
 

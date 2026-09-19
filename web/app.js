@@ -143,7 +143,8 @@ function pollStatus() {
       return;
     }
     $("prog-text").textContent =
-      (st.phase === "dedup" ? "正在找重复文件…（要读文件内容，这一步最慢，别关）" +
+      (st.phase === "measuring" ? "正在预估扫描范围的大小…（用于计算准确进度）" :
+       st.phase === "dedup" ? "正在找重复文件…（要读文件内容，这一步最慢，别关）" +
          (st.roots_total > 1 ? `（第 ${st.roots_done + 1}/${st.roots_total} 块盘）` : "") :
        st.phase === "scanning" ?
          `已看 ${st.files.toLocaleString()} 个文件，合计 ${human(st.bytes)}` +
@@ -151,8 +152,12 @@ function pollStatus() {
        st.phase === "error" ? "扫描出错：" + st.error : "准备中…");
     /* 百分比口径：扫描中=已完成盘数+当前盘按半程计（封顶 99，避免"没完却 100%"）；
      * 找重复/完成=100。旧公式在去重阶段 +1 会单盘冲到 200%。 */
-    const pct = st.phase === "dedup" ? 100
-      : st.roots_total > 0 ? Math.min(99, Math.round(((st.roots_done + (st.phase === "scanning" ? 0.5 : 0)) / st.roots_total) * 100))
+    /* 百分比口径：分母=预测量得到的范围总大小（bytes_total），分子=已扫字节。
+     * 预测量阶段/无分母时退化为按盘计数；找重复与完成=100。 */
+    const pct = st.phase === "measuring" ? 0
+      : st.phase === "dedup" ? 100
+      : st.bytes_total > 0 && st.phase === "scanning" ? Math.min(99, Math.round(st.bytes / st.bytes_total * 100))
+      : st.roots_total > 0 ? Math.min(99, Math.round(st.roots_done / st.roots_total * 100))
       : 8;
     $("prog-fill").style.width = Math.min(100, pct) + "%";
     $("prog-pct").textContent = pct;                       /* 舞台大百分比 */

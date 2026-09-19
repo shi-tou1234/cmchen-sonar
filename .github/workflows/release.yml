@@ -1,0 +1,49 @@
+name: build-release
+
+# 打 v* 标签或手动触发：云端用 MinGW-w64 构建，自动把 exe 挂到对应 Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MinGW-w64
+        shell: pwsh
+        run: choco install mingw -y --no-progress
+
+      - name: Regenerate embedded web assets
+        run: python tools/embed_assets.py
+
+      - name: Build (icon resource + single exe)
+        shell: pwsh
+        run: |
+          $env:Path = "C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin;" + $env:Path
+          gcc --version | Select-Object -First 1
+          if (-not (Test-Path build)) { New-Item -ItemType Directory build | Out-Null }
+          windres assets\resources.rc -O coff -o build\resources.o
+          gcc -std=c99 -O2 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -D_WIN32_WINNT=0x0A00 -Ithird_party `
+            src\fsutil.c src\cli_wargs.c src\plan.c src\scan.c src\topk.c src\treemap.c src\dedup.c `
+            src\xxh_impl.c src\rules.c src\trash.c src\snap.c src\webserver.c src\webassets.c src\dsight.c `
+            build\resources.o -o build\cmchen-diskscope.exe -lbcrypt -lshell32 -lole32 -lws2_32
+
+      - name: Sanity check (--plan quick)
+        shell: pwsh
+        run: |
+          $env:Path = "C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin;" + $env:Path
+          & .\build\cmchen-diskscope.exe --plan quick
+          if ($LASTEXITCODE -ne 0) { throw "plan check failed" }
+
+      - name: Attach to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: build/cmchen-diskscope.exe
+          overwrite_files: true
