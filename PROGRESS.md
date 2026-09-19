@@ -148,3 +148,10 @@
   Top20 双 tab → Top10 大文件夹单表(文件榜砍，重复文件由 dup 区管)；guide 大卡 → 一行 help-text；
   三灯区标题带「N 项 · 约 X」徽记；summary 只留 label+约X GB。
 - accept_web 14 断言不动全过（三灯关键词/四字段标记/三模式入口均在静态 HTML）；run_tests ALL PASS 64。
+
+## 领导令：加宽+动效+README 重写（2026-09-19）
+- 版面 760→1080px 宽幅单列；全套 CSS 动效（零依赖）：卡片进场逐段浮现(rise 交错延迟)、悬停浮起+阴影加深、
+  三灯展开箭头旋转过渡+正文下滑入场、排行/子项整行点亮、进度条动态斜纹+文案呼吸、pill/主题钮/输入框聚焦环、
+  treemap 块悬停提亮；prefers-reduced-motion 全关。
+- README 重写到当前真貌（宽幅+动效、类别卡两级聚合、互动细节、答辩演示动线）。
+- 回归：accept_web WEB ACCEPT PASS (14)、run_tests ALL PASS assertions=64 skipped=0。
