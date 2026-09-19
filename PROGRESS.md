@@ -107,3 +107,9 @@
 - tools/accept_web.sh 14 断言全过：WEB ACCEPT PASS (14)。
 - 反向验证：临时把 trash 路由改 /api/trashX → WEB ACCEPT FAILED: 3 → 还原 → PASS (14)。
 - 红线 grep -rnE "DeleteFileW|remove\(|_unlink" src/ = 0 命中。
+
+## 浏览器实测补记（2026-09-19，UI 走查）
+- 真 Edge 实测全页面：页头/三模式入口/总览(分段条+pills+legend)/空间地图(treemap+tooltip)/Top20(双 tab)/执行建议/三灯折叠卡(四段人话+按钮)/长期建议 全部正确渲染。
+- 抓到并修复 2 个真 bug：①serve_static 先判 MIME 后替换 /→/index.html，首页被当下载（浏览器"无标题"+下载弹层）；②app.js 页面加载时无"恢复已完成扫描"入口，报告区不出现。
+- 顺手去掉 loadReport 的 scrollIntoView（把页头滚出视口）。
+- 走查时误点了一次真「快速扫描」（C 盘元数据只读，已立即终止，无任何写入）。

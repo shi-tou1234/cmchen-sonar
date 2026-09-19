@@ -730,6 +730,7 @@ static void send_json_sb(SOCKET c, int code, SB *sb)
 static void serve_static(SOCKET c, const char *urlpath)
 {
     if (strstr(urlpath, "..")) { send_json(c, 404, "{\"error\":\"not found\"}"); return; }
+    if (!strcmp(urlpath, "/") || !strcmp(urlpath, "")) urlpath = "/index.html"; /* 先落位，再判 MIME */
     const char *mime = "application/octet-stream";
     const char *ext = strrchr(urlpath, '.');
     if (ext) {
@@ -742,7 +743,6 @@ static void serve_static(SOCKET c, const char *urlpath)
         else if (!strcmp(ext, ".ico")) mime = "image/x-icon";
         else if (!strcmp(ext, ".woff2")) mime = "font/woff2";
     }
-    if (!strcmp(urlpath, "/") || !strcmp(urlpath, "")) urlpath = "/index.html";
     char full[2048];
     snprintf(full, sizeof full, "%s%s", g_srv.webroot, urlpath);
     wchar_t *w = fs_utf8_to_utf16(full, -1);

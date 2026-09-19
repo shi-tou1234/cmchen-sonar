@@ -98,7 +98,6 @@ async function loadReport() {
   renderAdvice(rep);
   renderTiers(rep);
   ["overview", "toplists", "advice", "tiers", "longterm"].forEach((id) => $(id).classList.remove("hidden"));
-  $("scan-entry").scrollIntoView({ behavior: "smooth" });
 }
 
 function renderOverview(rep) {
@@ -236,3 +235,16 @@ function renderTiers(rep) {
     items.forEach((it) => box.appendChild(tierCard(tier, it)));
   });
 }
+
+/* 页面加载时恢复现场：服务端已有完成的扫描就直接出报告，正在扫就接上进度 */
+(async () => {
+  try {
+    const [, t] = await api("/api/status");
+    const st = JSON.parse(t);
+    if (st.phase === "ready") { loadReport(); return; }
+    if (st.phase === "scanning" || st.phase === "dedup") {
+      $("progress-card").classList.remove("hidden");
+      pollStatus();
+    }
+  } catch (e) { /* 服务没起来就停在入口页 */ }
+})();
