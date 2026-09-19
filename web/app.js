@@ -16,6 +16,20 @@ function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
 
+/* 数字滚动：rAF 缓动到目标值；减动效或异常值直接落定 */
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function countup(el, target, fmt) {
+  fmt = fmt || human;
+  if (REDUCED || !isFinite(target) || target <= 0) { el.textContent = fmt(target); return; }
+  const t0 = performance.now(), dur = 900;
+  const tick = (t) => {
+    const p = Math.min(1, (t - t0) / dur);
+    el.textContent = fmt(target * (1 - Math.pow(1 - p, 4))); /* ease-out-quart */
+    if (p < 1) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
 /* 调试出口：任何运行时错误写进标签页标题，一眼可见 */
 window.onerror = (m) => { document.title = "ERR:" + m; };
 window.addEventListener("unhandledrejection", (e) => {
@@ -87,6 +101,7 @@ function pollStatus() {
     if (!st) {
       $("prog-text").textContent = "服务没响应了——黑窗可能被关掉了。重新双击 dsight.exe 即可恢复。";
       $("prog-fill").style.opacity = "0.25"; /* 进度条原地变淡表示失联，不再假装 100% */
+      $("prog-pct").parentElement.style.opacity = ".35";
       return;
     }
     $("prog-text").textContent =
@@ -96,8 +111,11 @@ function pollStatus() {
          `已看 ${st.files.toLocaleString()} 个文件，合计 ${human(st.bytes)}` +
          (st.roots_total > 1 ? `（第 ${st.roots_done + 1}/${st.roots_total} 块盘）` : "") :
        st.phase === "error" ? "扫描出错：" + st.error : "准备中…");
-    $("prog-fill").style.width =
-      st.roots_total > 0 ? Math.round(((st.roots_done + (st.phase === "dedup" ? 1 : 0)) / st.roots_total) * 100) + "%" : "8%";
+    const pct = st.roots_total > 0
+      ? Math.round(((st.roots_done + (st.phase === "dedup" ? 1 : 0)) / st.roots_total) * 100) : 8;
+    $("prog-fill").style.width = pct + "%";
+    $("prog-pct").textContent = pct;                       /* 舞台大百分比 */
+    $("prog-files").textContent = (st.files || 0).toLocaleString();
     /* 实时文件流：最近发现的条目名，旧的淡出新的一进来 */
     const stream = $("file-stream");
     if (st.recent && st.recent.length) {
@@ -132,6 +150,11 @@ async function loadReport() {
   renderAdvice(rep);
   renderTiers(rep);
   ["overview", "recycle", "toplists", "dups", "advice", "tiers", "longterm"].forEach((id) => $(id).classList.remove("hidden"));
+  /* 报告揭晓：三个大数字滚动 + 轻微一跳，仪式感 */
+  document.querySelectorAll("#overview .stat .num").forEach((el) => {
+    countup(el, +el.dataset.v || 0);
+    el.closest(".stat").classList.add("bump");
+  });
   if (lastScan) $("rescan").classList.remove("hidden");
 }
 
@@ -150,9 +173,9 @@ function renderOverview(rep, disks) {
   const seg = (v) => `<span class="${v.cls}" style="width:${(v.v / total * 100).toFixed(2)}%"></span>`;
 
   let html = `<div class="stat-row">
-    <div class="stat"><div class="lab">${esc(rootDrive)} 总容量</div><div class="num">${human(disk.total)}</div></div>
-    <div class="stat"><div class="lab">已用</div><div class="num">${human(disk.used)}</div></div>
-    <div class="stat"><div class="lab">可用</div><div class="num">${human(disk.free)}</div></div>
+    <div class="stat"><div class="lab">${esc(rootDrive)} 总容量</div><div class="num" data-v="${disk.total}">–</div></div>
+    <div class="stat"><div class="lab">已用</div><div class="num" data-v="${disk.used}">–</div></div>
+    <div class="stat"><div class="lab">可用</div><div class="num" data-v="${disk.free}">–</div></div>
   </div>
   <div class="muted" style="font-size:12px;margin-bottom:6px">本次扫描 ${esc(rep.roots.join("、"))}，扫到 ${human(rep.stats.total_size)}，构成按清理难易分段着色：</div>
   <div class="seg-bar">` +
@@ -516,3 +539,33 @@ $("rescan").onclick = () => {
   if (!lastScan) { $("rescan").classList.add("hidden"); return; }
   startScan(lastScan.mode, lastScan.root);
 };
+
+/* ---------- 沉浸编排：滚动逐卡进场 + 模式卡 3D 微倾 ---------- */
+(() => {
+  try {
+    const cards = [...document.querySelectorAll("main .card")];
+    cards.forEach((c) => c.classList.add("reveal")); /* JS 注入才隐藏：脚本失效内容照常显示 */
+    const io = new IntersectionObserver((es) => {
+      es.forEach((e) => {
+        if (!e.isIntersecting) return;
+        e.target.style.setProperty("--d", (cards.indexOf(e.target) % 3) * 0.09 + "s"); /* 同屏相邻卡交错 */
+        e.target.classList.add("in");
+        io.unobserve(e.target);
+      });
+    }, { threshold: 0.1 });
+    cards.forEach((c) => io.observe(c));
+  } catch (e) {
+    document.querySelectorAll("main .card").forEach((c) => c.classList.remove("reveal")); /* 兜底直出 */
+  }
+  if (!REDUCED && matchMedia("(hover: hover)").matches) {
+    document.querySelectorAll(".mode-btn").forEach((b) => {
+      b.addEventListener("mousemove", (ev) => {
+        const r = b.getBoundingClientRect();
+        const x = (ev.clientX - r.left) / r.width - 0.5;
+        const y = (ev.clientY - r.top) / r.height - 0.5;
+        b.style.transform = `perspective(700px) rotateX(${(-y * 3).toFixed(2)}deg) rotateY(${(x * 4).toFixed(2)}deg) translateY(-1px)`;
+      });
+      b.addEventListener("mouseleave", () => { b.style.transform = ""; });
+    });
+  }
+})();

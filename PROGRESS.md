@@ -199,3 +199,25 @@
   style.css=0c31b5984374df7c5ae442336185dd687cfd2b6e3ea1833330a61ed92dba5800、
   README.md=0f9ba8399ea8078e8df5e7c9d4facf5530809c00b5f99d1aae0a33248c749588、
   build.bat=928b27b1e7f58b06fdc2bc17019729ebb6f09454f4c5f588bcbcc3a5814086cc
+
+## 领导令：UI「书房账本」全面升级（2026-09-19 ✅）
+- 目标：更高级、更沉浸。视觉语言从「米黄纸工具页」升到「书房账本」：暖纸噪点材质（feTurbulence SVG data URI）+
+  沉浸暗角、卡片顶缘鎏金线（hover scaleX 生长）、衬线大数字排版（Georgia/STZhongsong，编辑杂志风）、
+  章节编号系统 00 开始体检～08 长期好习惯（kicker+延伸细线）、三张模式卡 hover 顶部强调条从左生长+箭头滑入+3D 微倾。
+- 扫描舞台化：进度卡重构为舞台——78px 衬线大百分比 + 呼吸光晕（stage-glow）+ 鎏金流动条纹进度条 +
+  「已看 N 个文件」+ 实时文件流渐隐蒙版；失联时大数字变淡不再假装在跑。
+- 沉浸编排（app.js 尾部 IIFE）：IntersectionObserver 滚动逐卡进场（transform/opacity only，ease-out quart/quint/expo
+  曲线族）；报告揭晓时三个大数字 countup 滚动（rAF ease-out-quart 900ms）+ bump 轻跳仪式感。
+- 暗色「深夜书房」打磨（双轨 prefers-color-scheme + .dark-mode 同步）：三灯文字色全部提亮
+  （green #63bd80 / yellow #d4a63f / red #e0715f / blue #82aac9，暗底对比度 ≥4.5:1 达 WCAG AA）、
+  鎏金提亮 #c99c48；子卡层次=内衬加深至 rgba(0,0,0,.22) + 淡金描边 rim light rgba(236,224,196,.09)
+  （tier-item 三边描边、左边保留灯色强调）；sub-row 虚线提亮可见。
+- 无障碍与兜底：prefers-reduced-motion 全部静止内容直出；IO 注入 .reveal 才隐藏（JS 失效内容照常显示，fails-open）；
+  只动 transform/opacity 保证合成器动画。
+- 视觉验证：agent-browser 明/暗两轮截图（总览大数字、三灯子卡、重复文件建议保留标签、分段条）全部正常；
+  暗色修复后绿/黄/红文字清晰可读、子卡与父卡层次分明。
+- 回归：run_tests.sh ALL PASS assertions=71 skipped=0（含 T9 web_accept 21 断言；style.css 字面 prefers-color-scheme、
+  app.js 字面 api/report 等静态断言均保留）。
+- 新指纹：style.css=da5819d8657df15059b68035780d1b2042afa748362e578d033144c1e40ca777、
+  index.html=46dce5fb47f8efc48240b1d059297160b0bf752ccc0c52583164d2b6ac885314、
+  app.js=abfac78b7dbc5a5b389fbec6a10aec149e239b78cc6e8868042c48e49378c2a3

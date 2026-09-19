@@ -9,39 +9,53 @@
 <body>
 <header class="topbar">
   <div class="brand">
-    <h1 class="logo">DiskSight</h1>
-    <span class="tagline">看看磁盘被什么吃掉了，哪些能放心删</span>
+    <div class="brand-mark">◈</div>
+    <div>
+      <h1 class="logo">DiskSight</h1>
+      <span class="tagline">看看磁盘被什么吃掉了，哪些能放心删</span>
+    </div>
   </div>
   <button id="theme-btn" class="ghost-btn" title="切换明暗">🌓</button>
 </header>
 
 <main class="page">
 
-  <!-- 扫描入口：一行轻按钮 -->
+  <!-- 扫描入口：三张模式卡 -->
   <section id="scan-entry" class="entry">
+    <div class="kicker"><span class="no">00</span>开始体检</div>
+    <h2 class="entry-title">选一种方式，看穿你的磁盘</h2>
+    <p class="entry-sub">扫描只读不删；删除永远只进回收站，随时可还原。</p>
     <div class="modes">
-      <button class="mode-btn" data-mode="full" title="所有固定硬盘都看一遍，最全面">全盘扫描</button>
-      <button class="mode-btn" data-mode="quick" title="C 盘常用位置，整棵跳过 Windows 系统目录，最快">快速扫描</button>
-      <button class="mode-btn" data-mode="custom" id="mode-custom" title="自己挑一个文件夹细看">自定义…</button>
+      <button class="mode-btn" data-mode="full" title="所有固定硬盘都看一遍，最全面">全盘扫描<span class="go-arrow">→</span><span class="hint">所有固定硬盘都看一遍，最全面</span></button>
+      <button class="mode-btn" data-mode="quick" title="C 盘常用位置，整棵跳过 Windows 系统目录，最快">快速扫描<span class="go-arrow">→</span><span class="hint">C 盘常用位置，跳过系统目录，最快</span></button>
+      <button class="mode-btn" data-mode="custom" id="mode-custom" title="自己挑一个文件夹细看">自定义…<span class="go-arrow">→</span><span class="hint">自己挑一个文件夹细看</span></button>
     </div>
     <div id="custom-box" class="custom-box hidden">
       <input id="custom-root" type="text" placeholder="填一个文件夹路径，例如 D:\下载">
       <button id="custom-go" class="primary-btn">扫这个文件夹</button>
     </div>
     <label class="chk"><input type="checkbox" id="opt-dedup" checked> 同时找重复文件（要读文件内容，整盘时较慢）</label>
-    <p class="muted entry-note">扫描只读不删；删除永远只进回收站，可还原。</p>
   </section>
 
-  <!-- 扫描进度 -->
+  <!-- 扫描舞台 -->
   <section class="card hidden" id="progress-card">
-    <div class="bar"><div id="prog-fill" class="prog-fill"></div></div>
-    <p id="prog-text" class="muted prog-text">准备中…</p>
+    <div class="stage-glow" aria-hidden="true"></div>
+    <div class="kicker"><span class="no">LIVE</span>扫描进行中</div>
+    <div class="prog-hero">
+      <div class="prog-pct"><span id="prog-pct">0</span><em>%</em></div>
+      <div class="prog-side">
+        <p id="prog-text" class="prog-text">准备中…</p>
+        <p class="prog-note">已看 <b id="prog-files">0</b> 个文件</p>
+      </div>
+    </div>
+    <div class="bar prog"><div id="prog-fill" class="prog-fill"></div></div>
     <div id="file-stream" class="file-stream" aria-hidden="true"></div>
   </section>
 
   <!-- ① 磁盘总览（纯数据）+ 回收站 -->
   <section class="card hidden" id="overview">
-    <h2 class="card-title">磁盘总览</h2>
+    <div class="kicker"><span class="no">01</span>磁盘总览</div>
+    <h2 class="card-title">总览</h2>
     <div id="overview-body"></div>
     <details class="more-details">
       <summary>详细信息（其他盘 / 文件统计）</summary>
@@ -51,12 +65,14 @@
 
   <!-- ② 回收站 -->
   <section class="card hidden" id="recycle">
+    <div class="kicker"><span class="no">02</span>回收站</div>
     <h2 class="card-title">回收站</h2>
     <div id="recycle-body"></div>
   </section>
 
   <!-- ③ 占用排行 -->
   <section class="card hidden" id="toplists">
+    <div class="kicker"><span class="no">03</span>占用排行</div>
     <h2 class="card-title">占用排行 Top 10 <span class="count-badge" data-field="topcount"></span></h2>
     <p class="muted" style="font-size:12px;margin:0 0 6px">点任意一行，钻进去看这个文件夹里是谁。</p>
     <div id="top-body"></div>
@@ -64,6 +80,7 @@
 
   <!-- ③b 文件夹浏览（下钻面板） -->
   <section class="card hidden" id="browser">
+    <div class="kicker"><span class="no">04</span>下钻</div>
     <h2 class="card-title">文件夹浏览 <button id="brow-close" class="ghost-btn" title="关闭">✕</button></h2>
     <div id="brow-crumbs" class="crumbs"></div>
     <div id="brow-body"></div>
@@ -71,6 +88,7 @@
 
   <!-- ③ 重复文件 -->
   <section class="card hidden" id="dups">
+    <div class="kicker"><span class="no">05</span>重复文件</div>
     <h2 class="card-title">重复文件 <span class="count-badge" data-field="dupcount"></span></h2>
     <p class="muted" style="font-size:12px;margin:0 0 6px">同一份内容存了好几遍。每组建议保留一份（标了「建议保留」），多余的点「移到回收站」。</p>
     <div id="dup-body"></div>
@@ -78,6 +96,7 @@
 
   <!-- ④ 执行建议 -->
   <section class="card hidden" id="advice">
+    <div class="kicker"><span class="no">06</span>执行建议</div>
     <h2 class="card-title">执行建议</h2>
     <p id="advice-lead" class="advice"></p>
     <ol id="advice-list" class="advice-list"></ol>
@@ -89,15 +108,17 @@
 
   <!-- ④ 三级清理建议 -->
   <section class="card hidden" id="tiers">
+    <div class="kicker"><span class="no">07</span>三盏灯</div>
     <h2 class="card-title">清理建议 · 三盏灯</h2>
     <p class="light-help">🟢 可自动清理＝缓存等可再生，放心删 · 🟡 需人工判断＝先看一眼再定 · 🔴 谨慎清理＝别手动删，走正规途径</p>
-    <div id="tier-green" class="tier-block"></div>
-    <div id="tier-yellow" class="tier-block"></div>
-    <div id="tier-red" class="tier-block"></div>
+    <div id="tier-green" class="tier-block green-block"></div>
+    <div id="tier-yellow" class="tier-block yellow-block"></div>
+    <div id="tier-red" class="tier-block red-block"></div>
   </section>
 
   <!-- ⑤ 长期建议 -->
   <section class="card hidden" id="longterm">
+    <div class="kicker"><span class="no">08</span>长期好习惯</div>
     <h2 class="card-title">长期好习惯</h2>
     <ul class="lt-list">
       <li>回收站里的东西<b>要清空才真正释放空间</b>；删除前想清楚，进去的还能还原。</li>
@@ -127,6 +148,7 @@
   </template>
 
   <footer class="foot">
+    <span class="rule"></span>
     DiskSight — 数据结构课程设计 · 单进程纯 C 计算内核 + 本机网页界面 · 删除只进回收站
   </footer>
 </main>
