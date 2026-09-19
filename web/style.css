@@ -650,3 +650,9 @@ html.ds-anim body { animation: ds-settle 0.36s ease-out both; }
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
+
+/* 子项行里的"多少项"：让用户在点删除之前就看出目标有多大 */
+.sub-count {
+  font-size: 11.5px; color: var(--ink-3); white-space: nowrap;
+  border: 1px solid var(--line-2); border-radius: 999px; padding: 0 7px;
+}

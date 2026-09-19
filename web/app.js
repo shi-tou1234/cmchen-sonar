@@ -54,7 +54,7 @@ function countup(el, target, fmt) {
 
 /* 界面版本：页脚会印出来。用户报问题时让 TA 念一下这行，
  * 就能立刻判断"是不是旧页面 / 旧 exe"——省掉一轮猜谜。 */
-const UI_VERSION = "1.1.1";
+const UI_VERSION = "1.1.2";
 
 /* 醒目横幅：页面和程序对不上（令牌失效 / 旧页面）时必须一眼看见下一步怎么办 */
 function showTopAlert(text) {
@@ -498,17 +498,30 @@ function arm(btn) {
    * 这时候"只清没被占用的文件"往往又快又够用，直接把这条路摆出来。 */
   const files = parseInt((row && row.dataset.files) || "0", 10);
   if (files > BIG_DIR_FILES) {
-    rowNote(row, "arm", `再点一次就删除（4 秒内有效）。注意：这里约 ${files.toLocaleString()} 个文件，`
-      + `整目录搬进回收站会慢（可能几分钟）。只想腾空间的话，「只清里面没被占用的文件」快得多。`);
+    rowNote(row, "arm", `再点一次就删除（几秒内有效）。这里约 ${files.toLocaleString()} 个文件，`
+      + `整目录搬进回收站要 ${estTrashTime(files)}——回收站要为每个文件登记原大小，快不了。`
+      + `只想腾空间的话，「只清里面没被占用的文件」几秒就行（正在用的自动跳过）。`);
     offerIdle(row, files);
   } else {
     rowNote(row, "arm", "再点一次这个按钮就删除（4 秒内有效，防误点）");
   }
   clearTimeout(btn._disarmTimer);
-  btn._disarmTimer = setTimeout(() => disarm(btn), 6000); /* 字多了，给长一点的阅读时间 */
+  btn._disarmTimer = setTimeout(() => disarm(btn), 7000); /* 字多了，给长一点的阅读时间 */
 }
 
 const BIG_DIR_FILES = 2000;   /* 超过这个数就算"大目录"，先提醒 */
+
+/* 整目录移进回收站的耗时估算。
+ * 实测（同机 NTFS）：回收站约 0.13 毫秒/文件、永久删除约 0.09 毫秒/文件——两者都与
+ * **文件个数**成正比，跟用哪个 API 无关。（回收站其实是把整个文件夹当一条记录搬一次，
+ * 但为了在回收站里显示"原始大小"，它要逐个文件 stat 一遍，这段才是大头。）
+ * 所以"删得慢"不是实现问题，是文件太多；提前把预计时间说出来，用户就不会以为卡死了。 */
+function estTrashTime(files) {
+  const s = files * 0.00013;
+  if (s < 3) return "几秒";
+  if (s < 60) return `约 ${Math.round(s)} 秒`;
+  return `约 ${Math.round(s / 60)} 分钟`;
+}
 
 /* 在行内摆一个"只清没被占用的文件"入口（大目录提示 / 删除失败时都用它） */
 function offerIdle(row, files) {
@@ -844,6 +857,7 @@ function tierCard(tier, item, autoOpen) {
     const info = document.createElement("span");
     info.className = "sub-info";
     info.innerHTML = `<span class="sub-size">${human(sub.size)}</span>` +
+      (sub.files ? ` <span class="sub-count">${sub.files.toLocaleString()} 项</span>` : "") +
       ` <span class="p" title="${esc(sub.path)}">📂 ${esc(sub.path)}</span>`;
     info.style.cursor = "pointer";
     info.title = "点开看这个文件夹里面";
