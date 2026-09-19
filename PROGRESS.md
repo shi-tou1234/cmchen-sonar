@@ -113,3 +113,12 @@
 - 抓到并修复 2 个真 bug：①serve_static 先判 MIME 后替换 /→/index.html，首页被当下载（浏览器"无标题"+下载弹层）；②app.js 页面加载时无"恢复已完成扫描"入口，报告区不出现。
 - 顺手去掉 loadReport 的 scrollIntoView（把页头滚出视口）。
 - 走查时误点了一次真「快速扫描」（C 盘元数据只读，已立即终止，无任何写入）。
+
+## 任务 4 记录（2026-09-19 ✅）
+- 旧 raylib UI 退役：src/gui_main.c、render.c/.h、font.c/.h 删除（git 历史可找回）；dsight.c 去 --shot 与 render.h；
+  build.bat 收敛为 cli|clean（不再链 raylib/opengl/gdi/winmm，留 bcrypt/shell32/ole32/ws2_32），cli 目标同时产出 build\dsight.exe（双击即用）。
+- run_tests.sh：删 build_guic/font_cover/T8 shots+frames/wiring 六段（只属旧 GUI），核心段原样，挂 T9 accept_web(14)。
+- 新基线冻结 N=64：`bash tools/run_tests.sh` → ALL PASS assertions=64 skipped=0（2026-09-19 实测）。
+- README 重写（小白向：是什么/三扫描/三盏灯/构建运行/数据结构表/安全口径/已知边界）；原字体管线一行随模块退役移除，
+  新增 扫描计划+排除前缀 / 跨盘去重精确合并 / winsock HTTP 三行。
+- BLOCKED.md 更新：本次无阻塞；历史两项已解决留档；写明请领导人手点回收站还原一轮。

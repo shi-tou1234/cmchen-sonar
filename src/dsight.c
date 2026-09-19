@@ -1,4 +1,4 @@
-/* DiskSight CLI（验收/无头入口）。GUI 入口在 gui_main.c（T8）。 */
+/* DiskSight 主入口：CLI 验收旗标 + --serve 本机网页服务。 */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -6,7 +6,6 @@
 #include "fsutil.h"
 #include "scan.h"
 #include "topk.h"
-#include "render.h"
 #include "dedup.h"
 #include "rules.h"
 #include "trash.h"
@@ -69,17 +68,6 @@ int main(void)
             free(dig);
             if (tf) free_top(tf, ntf);
             if (td) free_top(td, ntd);
-            scan_free(s);
-        }
-    } else if (a.argc >= 4 && strcmp(a.argv[1], "--shot") == 0) {
-        Scanner *s = scan_begin(a.argv[2]);
-        if (!s) { printf("SCAN_FAIL oom\n"); rc = 1; }
-        else {
-            while (!scan_done(s)) scan_step_ms(s, 5000);
-            ds_glctx_begin();
-            rc = ds_render_treemap_png(s, a.argv[3]) == 0 ? 0 : 1;
-            ds_glctx_end();
-            printf("%s\n", rc ? "SHOT_FAIL" : "SHOT_OK");
             scan_free(s);
         }
     } else if (a.argc >= 4 && strcmp(a.argv[1], "--tiers-json") == 0) {
@@ -172,7 +160,7 @@ int main(void)
             scan_free(s);
         }
     } else {
-        printf("usage: --dump-json|--shot|--dup-json <root> <out> | --plan <full|quick|custom> [--root PATH] | --serve\n");
+        printf("usage: --dump-json|--dup-json <root> <out> | --plan <full|quick|custom> [--root PATH] | --serve [--port N] [--root PATH] | --tiers-json|--snap-*|--trash\n");
         rc = 2;
     }
     fflush(stdout);

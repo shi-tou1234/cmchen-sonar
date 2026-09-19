@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DiskSight 总验收（T8 定稿后冻结）：一条命令跑全套，末行 ALL PASS / SOMETHING FAILED。
+# DiskSight 总验收（网页版重构后定稿）：一条命令跑全套，末行 ALL PASS / SOMETHING FAILED。
 # 判定只依赖：build.bat、tests/、tools/ 冻结脚本 + 文件系统。任何 SKIP 不允许出现。
 set -u
 cd "$(dirname "$0")/.."
@@ -10,10 +10,6 @@ say() { echo "--- $1"; }
 
 say "build"
 if cmd //c build.bat cli 2>&1 | grep -q CLI_BUILD_OK; then ok build_cli; else bad build_cli; fi
-if cmd //c build.bat guic 2>&1 | grep -q GUIC_BUILD_OK; then ok build_guic; else bad build_guic; fi
-
-say "font cover"
-if python tools/font_cover.py >/dev/null 2>&1; then ok font_cover; else bad font_cover; fi
 
 say "T1 fixture scan"
 python tools/make_fixture.py >/dev/null || bad fixture_gen
@@ -66,27 +62,8 @@ PYEOF
 [ $? -eq 5 ] && ok snap_crc_reject || bad snap_crc_reject
 rm -f tests/fixture_data/fixture/g/00/extra10m.bin
 
-say "T8 shots + frames"
-( cd build && DS_HIDDEN=1 DS_FRAMES=600 DS_SHOTS=rt DS_ROOT="../tests/fixture_data/fixture" ./dsight_gui_console.exe 2>rt_log.txt )
-SH_EXIT=$?
-[ "$SH_EXIT" = "0" ] && ok gui_600_frames || bad gui_600_frames
-EG=$(grep -c ERROR build/rt_log.txt || true)
-[ "${EG:-0}" = "0" ] && ok gui_zero_error || bad "gui_zero_error($EG)"
-JUD=$(python - <<'PYEOF'
-from PIL import Image
-import numpy as np
-n=0
-for k in ('main','tree','dup'):
-    im=np.asarray(Image.open(f'build/rt_{k}.png').convert('RGB')).reshape(-1,3)
-    if len(np.unique(im,axis=0))>=3000: n+=1
-print(n)
-PYEOF
-)
-[ "$JUD" = "3" ] && ok shots_color_judge 3 || bad "shots_color_judge($JUD/3)"
-
-say "T8 wiring"
-grep -q "GetMouseWheelMove" src/gui_main.c && grep -q "scroll_list" src/gui_main.c && ok gui_scroll_wired || bad gui_scroll_wired
-grep -q "MOUSE_BUTTON_RIGHT" src/gui_main.c && grep -q "draw_rmenu" src/gui_main.c && ok gui_context_menu_wired || bad gui_context_menu_wired
+say "T9 web accept"
+if bash tools/accept_web.sh >/dev/null 2>&1; then ok web_accept 14; else bad web_accept; fi
 
 echo
 if [ "$FAIL" = "0" ]; then
