@@ -1,5 +1,5 @@
 @echo off
-rem cmchen DiskScope build. Usage: build.bat [cli|clean] (default cli). Single exe, web UI embedded.
+rem cmchen Panorama build. Usage: build.bat [cli|clean] (default cli). Single exe, web UI embedded.
 setlocal
 set GCC=D:\mingw64\bin\gcc.exe
 set WINDRES=D:\mingw64\bin\windres.exe
@@ -19,7 +19,7 @@ if "%1"=="clean" goto clean
 goto cli
 
 :cli
-%GCC% %FLAGS% -Ithird_party %CLI_SRC% build\resources.o -o build\cmchen-diskscope.exe -lbcrypt -lshell32 -lole32 -lws2_32
+%GCC% %FLAGS% -Ithird_party %CLI_SRC% build\resources.o -o build\cmchen-panorama.exe -lbcrypt -lshell32 -lole32 -lws2_32
 if errorlevel 1 exit /b 1
 echo BUILD_OK
 exit /b 0

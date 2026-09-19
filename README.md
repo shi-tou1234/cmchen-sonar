@@ -1,4 +1,4 @@
-# cmchen DiskScope · 磁盘空间管家
+# cmchen Panorama · 磁盘空间管家
 
 **一个双击就能用的磁盘清理助手：不用安装、不用联网，双击后自动打开一个本地网页，告诉你硬盘被什么吃掉了、哪些能放心删、哪些千万别动。**
 
@@ -10,7 +10,7 @@
 
 ## 快速开始（30 秒）
 
-1. 拿到 `cmchen-diskscope.exe`，随便放哪儿，**双击**
+1. 拿到 `cmchen-panorama.exe`，随便放哪儿，**双击**
 2. 会弹出一个黑色小窗（这是程序本体，别关），浏览器自动打开页面
 3. 点 **快速扫描**（最快）或 **全盘扫描**（最全），等进度跑完
 4. 从上往下看报告，按建议清理；清理完点「↻ 重新扫描」刷新数字
@@ -66,7 +66,7 @@
 ## 构建与验收
 
 ```bat
-build.bat cli          :: 产出 build\cmchen-diskscope.exe（图标+内嵌界面已打进 exe）
+build.bat cli          :: 产出 build\cmchen-panorama.exe（图标+内嵌界面已打进 exe）
 build.bat clean        :: 清理中间产物
 bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=71 skipped=0
 bash tools/accept_web.sh    :: 网页端 21 项断言（token/页面/API/删除安全）
@@ -96,4 +96,4 @@ build.bat   cli | clean
 
 ---
 
-cmchen DiskScope · 数据结构课程设计 · 删除只进回收站
+cmchen Panorama · 数据结构课程设计 · 删除只进回收站

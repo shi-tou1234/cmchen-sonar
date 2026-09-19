@@ -1,4 +1,4 @@
-/* cmchen DiskScope — 应用图标与版本信息（windres 编译） */
+/* cmchen Panorama — 应用图标与版本信息（windres 编译） */
 1 ICON "assets/app.ico"
 
 1 VERSIONINFO
@@ -9,11 +9,11 @@ BEGIN
   BEGIN
     BLOCK "080404B0"
     BEGIN
-      VALUE "FileDescription", "cmchen DiskScope - 磁盘空间管家"
-      VALUE "ProductName",     "cmchen DiskScope"
+      VALUE "FileDescription", "cmchen Panorama - 磁盘空间管家"
+      VALUE "ProductName",     "cmchen Panorama"
       VALUE "FileVersion",     "1.0.0.0"
       VALUE "ProductVersion",  "1.0.0.0"
-      VALUE "OriginalFilename","cmchen-diskscope.exe"
+      VALUE "OriginalFilename","cmchen-panorama.exe"
       VALUE "LegalCopyright",  "cmchen"
     END
   END
