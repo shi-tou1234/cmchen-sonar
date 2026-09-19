@@ -2,6 +2,7 @@
 # 网页版验收（任务 2/3）：起服务 → 静态页断言 → API 逐条断言 → trash 探针。
 # 全过末行打印 WEB ACCEPT PASS；任何一项失败 exit 1。
 # 探针用 fixture 内临时目录（进回收站=原位消失，fixture 口径不破坏）。
+# 注意：界面走"内嵌资源优先"，服务端一律带 Content-Encoding: gzip，所以静态抓取都要 --compressed。
 set -u
 cd "$(dirname "$0")/.."
 PASS=0; FAIL=0
@@ -28,7 +29,7 @@ if [ -n "$TOKEN" ]; then ok token_issued; else bad token_issued; echo "WEB ACCEP
 AUTH="X-Ds-Token: $TOKEN"
 
 # 2. 静态页：三灯关键词 / 四段人话渲染标记 / 三模式入口 / 明暗模式 / JS
-IDX=$(curl -sf "$B/?t=$TOKEN")
+IDX=$(curl -sf --compressed "$B/?t=$TOKEN")
 if echo "$IDX" | grep -q "可自动清理" && echo "$IDX" | grep -q "需人工判断" && echo "$IDX" | grep -q "谨慎清理"; then
   ok html_three_lights; else bad html_three_lights; fi
 if echo "$IDX" | grep -q 'data-field="what"' && echo "$IDX" | grep -q 'data-field="can_delete"' \
@@ -37,8 +38,8 @@ if echo "$IDX" | grep -q 'data-field="what"' && echo "$IDX" | grep -q 'data-fiel
 if echo "$IDX" | grep -q 'data-mode="full"' && echo "$IDX" | grep -q 'data-mode="quick"' \
    && echo "$IDX" | grep -q 'data-mode="custom"'; then
   ok html_three_modes; else bad html_three_modes; fi
-curl -sf -H "$AUTH" "$B/style.css" | grep -q "prefers-color-scheme" && ok html_dark_mode || bad html_dark_mode
-curl -sf -H "$AUTH" "$B/app.js" | grep -q "api/report" && ok html_app_js || bad html_app_js
+curl -sf --compressed -H "$AUTH" "$B/style.css" | grep -q "prefers-color-scheme" && ok html_dark_mode || bad html_dark_mode
+curl -sf --compressed -H "$AUTH" "$B/app.js" | grep -q "api/report" && ok html_app_js || bad html_app_js
 
 # 3. /api/disks：≥1 块盘且字段齐全
 curl -sf -H "$AUTH" "$B/api/disks" -o build/rt_disks.json
@@ -167,8 +168,8 @@ grep -qi "X-Content-Type-Options: nosniff" build/rt_headers.txt \
   && ok security_headers || bad security_headers
 
 # 11e. 新图标就位（favicon 与页眉标各来一份）
-curl -sf -H "$AUTH" "$B/favicon.png" -o build/rt_favicon.png
-curl -sf -H "$AUTH" "$B/brand.png" -o build/rt_brand.png
+curl -sf --compressed -H "$AUTH" "$B/favicon.png" -o build/rt_favicon.png
+curl -sf --compressed -H "$AUTH" "$B/brand.png" -o build/rt_brand.png
 python - <<'PY2' && ok icons_served || bad icons_served
 for f in ("build/rt_favicon.png", "build/rt_brand.png"):
     d = open(f, "rb").read()
@@ -223,6 +224,14 @@ if [ -n "$IPORT" ] && [ -n "$ITOK" ]; then
     && cmp -s build/rt_iso_app.js web/app.js && ok iso_app_roundtrip || bad iso_app_roundtrip
   curl -sf --compressed -H "$IAUTH" "$IB/brand.png" -o build/rt_iso_brand.png \
     && cmp -s build/rt_iso_brand.png web/brand.png && ok iso_brand_roundtrip || bad iso_brand_roundtrip
+  # 11j. 令牌 cookie 在"内嵌资源"这条路上也必须发出来。
+  #      漏发一次就够致命：首页拿不到 cookie，后续每个 /api 请求全 403，
+  #      用户看到的是"报告出不来 / 点删除没反应"——单 exe 分发走的全是这条路。
+  curl -s -D build/rt_iso_hdr.txt -o /dev/null -H "$IAUTH" "$IB/?t=$ITOK"
+  grep -qi "^Set-Cookie: ds_token=" build/rt_iso_hdr.txt && ok iso_cookie_set || bad iso_cookie_set
+  CK=$(grep -i "^Set-Cookie:" build/rt_iso_hdr.txt | head -1 | sed 's/^[Ss]et-[Cc]ookie: *//' | cut -d';' -f1)
+  CS=$(curl -s -o /dev/null -w "%{http_code}" -H "Cookie: $CK" "$IB/api/status")
+  [ "$CS" = "200" ] && ok iso_cookie_only_auth || bad "iso_cookie_only_auth($CS)"
 else
   bad "iso_serve_up(port=$IPORT)"
 fi

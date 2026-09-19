@@ -105,6 +105,17 @@ button:focus-visible, .crumb:focus-visible { outline: 2px solid var(--gold); out
 .ghost-btn { background: transparent; color: var(--ink-2); border-color: var(--line-2); }
 .ghost-btn:hover { color: var(--ink); border-color: var(--ink-3); background: rgba(169,126,36,.06); }
 .mini { padding: 3px 12px; font-size: 12.5px; border-radius: 8px; }
+/* 行内二次确认：第一次点，按钮自己变成"再点一次确认"；第二次点才真删。
+   （不用原生 confirm()——它被浏览器"阻止更多对话框"勾掉后会静默失效，按钮就变成摆设） */
+.primary-btn.armed, .ghost-btn.armed {
+  background: linear-gradient(160deg, #a93226, #7c1f16);
+  border-color: rgba(169,50,38,.55); color: #fbe9e4;
+  animation: arm-pulse 1.1s var(--eq) infinite;
+}
+@keyframes arm-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(169,50,38,.4); }
+  55% { box-shadow: 0 0 0 5px rgba(169,50,38,0); }
+}
 
 /* 章节编号 + 小标（编辑排版） */
 .kicker {
@@ -392,6 +403,8 @@ td.act { text-align: right; white-space: nowrap; }
   animation: chip-pop .42s var(--eq5) both;
 }
 @keyframes chip-pop { from { opacity: 0; transform: scale(.7); } 60% { transform: scale(1.08); } to { opacity: 1; transform: none; } }
+/* 被"上一处删除"顺带清掉的行：颜色放淡，跟真正删掉的那行区分开 */
+.act-done.swept { color: var(--ink-3); background: transparent; border-color: var(--line-2); font-weight: 500; }
 /* 行被删掉之后：整行压暗 + 一条从左侧掠过的鎏金光扫，明确"这一行处理完了" */
 .sub-row.done { opacity: .5; }
 .sub-row.settling { animation: row-settle .62s var(--eq) both; }

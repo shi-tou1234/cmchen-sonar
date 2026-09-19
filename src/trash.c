@@ -237,12 +237,26 @@ int ds_trash_ex(const char *path_utf8, char *msg, size_t msgsz)
     }
 
     DWORD rc = 0, le = 0;
-    if (shell_recycle(full, &rc, &le)) { free(full); return DS_TRASH_OK; }
+    if (shell_recycle(full, &rc, &le) && attrs_ext(full) == INVALID_FILE_ATTRIBUTES) {
+        free(full);
+        return DS_TRASH_OK;
+    }
 
     long budget = 200000;            /* 只读是删不掉的头号原因：递归清掉再来一次 */
     clear_readonly_walk(full, 0, &budget);
     Sleep(250);                      /* 瞬时占用（刚关掉的句柄、杀软扫描）等一拍往往就放开 */
-    if (shell_recycle(full, &rc, &le)) { free(full); return DS_TRASH_OK; }
+    DWORD rc2 = 0, le2 = 0;
+    int reported_ok = shell_recycle(full, &rc2, &le2);
+    /* 关键复核：FOF_NOERRORUI 下 shell 可能"报成功却留了尾巴"（里面有文件被占用时只删掉一部分）。
+     * 不复核就会变成"页面说删好了、重扫它还在"——最伤信任的一种表现，所以宁可多说一句。 */
+    if (attrs_ext(full) == INVALID_FILE_ATTRIBUTES) { free(full); return DS_TRASH_OK; }
+    if (reported_ok) {
+        free(full);
+        set_msg(msg, msgsz, "只删掉了一部分：这个文件夹里有文件正被别的程序占用。关掉相关程序（浏览器 / 编辑器）后再点一次即可。");
+        return DS_TRASH_PARTIAL;
+    }
+    rc = rc2;
+    le = le2;
 
     char detail[300] = "";
     explain_shell(rc, le, detail, sizeof detail);
@@ -272,6 +286,7 @@ const char *ds_trash_code_name(int code)
         case DS_TRASH_TOOLONG: return "toolong";
         case DS_TRASH_BUSY: return "busy";
         case DS_TRASH_NORECYCLE: return "norecycle";
+        case DS_TRASH_PARTIAL: return "partial";
         default: return "fail";
     }
 }

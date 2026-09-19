@@ -283,6 +283,7 @@ typedef struct {
     Scanner **scanners; int nscanners, scan_cap;
     DupGroup **dups; int *ndups;
     char webroot[1024];
+    int web_dev;                   /* DS_WEB_DEV=1：网页从磁盘 web/ 读（开发态热改），否则内嵌优先 */
 } Srv;
 
 static Srv g_srv;
@@ -1278,9 +1279,28 @@ static void serve_static(SOCKET c, const char *urlpath, const char *set_cookie)
         else if (!strcmp(ext, ".ico")) mime = "image/x-icon";
         else if (!strcmp(ext, ".woff2")) mime = "font/woff2";
     }
+    /* 默认"内嵌资源优先"：exe 里的界面和 exe 里的接口天生是同一版本。
+     * 老版本是"磁盘 web/ 优先"，于是"旧 exe + 新 web/ 目录"会让页面调一个根本不存在的接口——
+     * 表现就是按钮点了没反应、或者弹一句莫名其妙的"路径不存在"。要热改网页时用 DS_WEB_DEV=1。 */
+    if (!g_srv.web_dev) {
+        for (const WebAsset *a = ds_web_assets; a->path; a++) {
+            if (!strcmp(a->path, urlpath)) {
+                size_t plen = 0;
+                unsigned char *plain = ds_web_asset_plain(a, &plen);
+                if (!plain) { send_json(c, 503, "{\"error\":\"assets protected\"}"); return; }
+                /* set_cookie 必须一起带上：内嵌分支早返回时漏掉它，首页就拿不到令牌 cookie，
+                 * 于是页面之后的每个 /api 请求全 403 —— 表现恰好是"报告出不来 / 按钮点了没反应"。
+                 * （单 exe 分发没有磁盘 web/，走的全是这条路，所以这个漏点把整包都废掉了。） */
+                char hdrs[256];
+                snprintf(hdrs, sizeof hdrs, "Content-Encoding: gzip\r\n%s", set_cookie ? set_cookie : "");
+                send_resp_ex(c, 200, mime, (const char *)plain, plen, hdrs);
+                return;
+            }
+        }
+    }
     char full[2048];
     snprintf(full, sizeof full, "%s%s", g_srv.webroot, urlpath);
-    /* 磁盘优先（开发态可热改 web/）；miss 时回退到内嵌资源——单 exe 分发也带完整界面 */
+    /* 开发态（web_dev=1）走磁盘，改完刷新即可；否则这只是"内嵌表里没有"的兜底 */
     wchar_t *w = fs_utf8_to_utf16(full, -1);
     if (!w) { send_json(c, 404, "{\"error\":\"not found\"}"); return; }
     FILE *f = _wfopen(w, L"rb");
@@ -1354,6 +1374,7 @@ int web_serve(int port, const char *autostart_root_utf8)
     InitializeCriticalSection(&g_srv.lock);
     snprintf(g_srv.phase, sizeof g_srv.phase, "idle");
     token_generate();
+    { const char *d = getenv("DS_WEB_DEV"); g_srv.web_dev = (d && d[0] == '1') ? 1 : 0; }
 
     /* webroot：exe 目录/web、exe 目录/../web、CWD/web 依次找 */
     {
@@ -1633,7 +1654,7 @@ int web_serve(int port, const char *autostart_root_utf8)
                         int r = ds_trash_ex(pathj, msg, sizeof msg);
                         int http = r == DS_TRASH_OK ? 200
                                  : r == DS_TRASH_GONE ? 410
-                                 : r == DS_TRASH_BUSY || r == DS_TRASH_NORECYCLE ? 409
+                                 : r == DS_TRASH_BUSY || r == DS_TRASH_NORECYCLE || r == DS_TRASH_PARTIAL ? 409
                                  : r == DS_TRASH_TOOLONG || r == DS_TRASH_BADPATH ? 400 : 500;
                         sb_add(&out, "{\"code\":");
                         sb_json_str(&out, ds_trash_code_name(r));

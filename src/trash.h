@@ -12,7 +12,8 @@ typedef enum {
     DS_TRASH_TOOLONG = 3,   /* 超过 shell 接口能处理的长路径 */
     DS_TRASH_BUSY = 4,      /* 被占用 / 无权限 */
     DS_TRASH_NORECYCLE = 5, /* 该卷没有可用的回收站（U盘/网络盘/被策略关掉） */
-    DS_TRASH_FAIL = 6       /* 其它 shell 失败 */
+    DS_TRASH_FAIL = 6,      /* 其它 shell 失败 */
+    DS_TRASH_PARTIAL = 7    /* shell 报成功但东西还在（里面有文件被占用，只删掉一部分） */
 } DsTrashCode;
 
 /* 删除主入口：返回 DsTrashCode；msg 收人话说明（可为 NULL） */

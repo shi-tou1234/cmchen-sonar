@@ -78,8 +78,10 @@
 ```bat
 forge.bat cli          :: 产出 build\cmchen-sonar.exe（图标+加密内嵌界面已打进 exe）
 forge.bat clean        :: 清理中间产物
-bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=89 skipped=0
-bash tools/accept_web.sh    :: 网页端 33 项断言（token/Host/安全头/删除分级/加密资源往返）
+bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=93 skipped=0
+bash tools/accept_web.sh    :: 网页端 35 项断言（token/Host/安全头/删除分级/加密资源往返）
+bash tools/accept_ui.sh     :: 真实点击验收：headless Edge + CDP 真的点两下「移到回收站」，断言按钮拉栓、
+                               行标掉、回执弹出、父子行联动、磁盘上真的没了（收尾用 Browser.close，不动你的浏览器）
 ```
 
 需要：MinGW-w64（gcc/windres）、Python 3（重新生成内嵌资源与判卷）、Git Bash。接口一览：`/api/disks`、`/api/list?path=`、`/api/recycle(/open)`、`POST /api/scan`（支持 `skipDup`）、`/api/status`（含 `recent` 文件流）、`/api/report`、`POST /api/trash`、`/api/open`；全部要求随机令牌（Cookie / `X-Ds-Token` 头 / query `t=` 任一），无令牌 403。另有两个自检入口：`--plan <mode>` 打印扫描计划、`--assets-info` 把内嵌资源当场解密并报长度与指纹（本地验收与 CI 都用它对账）。
@@ -90,7 +92,8 @@ bash tools/accept_web.sh    :: 网页端 33 项断言（token/Host/安全头/删
 assets/     应用图标（app.ico / app_256.png）与版本资源
 src/        C 源码（scan/plan/treemap/topk/dedup/rules/trash/snap/fsutil/webserver/webcrypt/webassets/dsight…）
 web/        界面四件套（index.html / style.css / app.js + 图标，构建时加密内嵌进 exe）
-tools/      embed_assets.py（gzip+AES 内嵌）/ make_icons.py（图标加工）/ make_fixture.py / fixture_check.py / accept_web.sh / run_tests.sh
+tools/      embed_assets.py（gzip+AES 内嵌）/ make_icons.py（图标加工）/ make_fixture.py / fixture_check.py
+            accept_web.sh（接口与页面断言）/ accept_ui.sh + uitest_cdp.py（真点一遍的浏览器验收）/ run_tests.sh
 tests/      判卷脚本（treemap / dedup / tiers / snap / plan）
 docs/       代码精读手册（答辩用，逐文件逐函数讲解）
 third_party xxhash 单头文件

@@ -3,7 +3,29 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const api = (p, opt) => fetch(p, opt).then(async (r) => [r, await r.text()]);
+
+/* 令牌：优先用地址栏上的 ?t=…（启动窗口印的那一行就带着它）。
+ * 为什么要自带令牌而不是只靠服务端种的 Cookie：Cookie 可能因为浏览器策略、隐私设置、
+ * 或者"内嵌资源分支漏发 Set-Cookie"这类原因根本没落到页面手上——那时页面每个接口都 403，
+ * 用户看到的就是"报告出不来 / 点按钮没反应"。地址栏里的令牌是页面自己看得见的东西，最稳。 */
+const TOKEN = (() => {
+  try {
+    const m = String(location.search).match(/[?&]t=([0-9a-f]{32})/);
+    if (m) { sessionStorage.setItem("ds-token", m[1]); return m[1]; }
+  } catch (e) { /* 隐私模式下 storage 可能不可用，退回到正则/ Cookie */ }
+  try {
+    const m = String(location.search).match(/[?&]t=([0-9a-f]{32})/);
+    if (m) return m[1];
+    return sessionStorage.getItem("ds-token") || "";
+  } catch (e) { return ""; }
+})();
+
+/* 所有 API 调用都带上令牌头（Cookie 通道仍在，两条路任一条通就行） */
+const api = (p, opt) => {
+  const o = opt ? Object.assign({}, opt) : {};
+  o.headers = Object.assign({}, o.headers || {}, TOKEN ? { "X-Ds-Token": TOKEN } : {});
+  return fetch(p, o).then(async (r) => [r, await r.text()]);
+};
 
 function human(n) {
   if (!isFinite(n) || n <= 0) return "0 B";
@@ -346,8 +368,10 @@ async function browse(path) {
   $("brow-body").querySelectorAll("button[data-p]").forEach((b) => {
     b.onclick = (e) => {
       e.stopPropagation();
-      if (b.classList.contains("ghost-btn")) browse(b.dataset.p);
-      else trashPath(b.dataset.p, b);
+      if (b.classList.contains("ghost-btn")) { browse(b.dataset.p); return; }
+      if (!b.dataset.armed) { arm(b); return; }   /* 行内二次确认，不用原生弹窗 */
+      disarm(b);
+      trashPath(b.dataset.p, b);
     };
   });
   if (up) {
@@ -385,26 +409,64 @@ function toast(kind, title, sub, life) {
   return el;
 }
 
-/* 删除唯一入口：确认 → 请求 → 按服务端给的 code 分流回执。
+/* ---------- 行内二次确认 ----------
+ * 为什么不用原生 confirm()：Chrome/Edge 在用户连续确认几次后会给出"阻止此页面创建更多对话框"，
+ * 一旦被勾上，之后**所有** confirm 都静默返回 false —— 用户看到的就是"点删除没有任何反应"。
+ * 这是真踩过的坑，所以行级删除一律改成"按钮自己变一下、再点一次才算数"。 */
+const ARM_LABEL = "再点一次确认";
+function disarm(btn) {
+  if (!btn || !btn.dataset.armed) return;
+  delete btn.dataset.armed;
+  btn.textContent = btn.dataset.orig || "移到回收站";
+  btn.classList.remove("armed");
+  clearTimeout(btn._disarmTimer);
+}
+function arm(btn) {
+  btn.dataset.armed = "1";
+  btn.dataset.orig = btn.dataset.orig || btn.textContent;
+  btn.textContent = ARM_LABEL;
+  btn.classList.add("armed");
+  clearTimeout(btn._disarmTimer);
+  btn._disarmTimer = setTimeout(() => disarm(btn), 4500); /* 走神了就自动退回，不会一直挂着 */
+}
+/* 两段式点击包装：第一次点=拉栓，第二次点=执行 */
+function twoStep(btn, run) {
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    if (!btn.dataset.armed) { arm(btn); return; }
+    disarm(btn);
+    /* 处理函数里任何异常都要变成一条看得见的回执——静默失败最让人抓狂 */
+    Promise.resolve().then(run)
+      .catch((err) => toast("bad", "操作没能执行", String(err && err.message ? err.message : err)));
+  };
+}
+
+/* 删除唯一入口：请求 → 按服务端给的 code 分流回执。
  * 关键：**路径已经不在了不算错误**——那是"这条不用再删了"，弹红框骂人纯属添堵。 */
-async function doTrash(path, confirmText) {
-  if (confirmText && !confirm(confirmText)) return { ok: false, code: "cancel" };
-  const [r, t] = await api("/api/trash", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ path }),
-  });
+async function doTrash(path) {
+  const name = String(path).split("/").pop() || path;
+  let r, t;
+  try {
+    [r, t] = await api("/api/trash", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path }),
+    });
+  } catch (err) {
+    toast("bad", "请求没能发出去", "黑窗可能被关掉了——重新打开 cmchen Sonar 即可恢复。");
+    return { ok: false, code: "offline" };
+  }
   let d = {};
   try { d = JSON.parse(t); } catch (e) { d = {}; }
   const code = d.code || (r.ok ? "ok" : "fail");
-  const name = String(path).split("/").pop() || path;
   if (r.ok) {
     toast("ok", `已移入回收站 · <b>${esc(name)}</b>`,
-      "需要还原就去系统回收站；清空回收站才真正释放空间。", 4200);
+      "需要还原就去系统回收站；点「↻ 重新扫描」刷新上面的数字。", 4200);
   } else if (code === "gone") {
     toast("warn", "这条已经不用删了", "它已经不在了——可能刚才删过，或已被移走。点「↻ 重新扫描」刷新数字。");
   } else if (code !== "cancel") {
     const bad = code === "busy" || code === "norecycle";
-    const title = code === "busy" ? "没能删除：它正被占用"
+    const title = code === "partial" ? "只删掉了一部分"
+      : code === "busy" ? "没能删除：它正被占用"
       : code === "norecycle" ? "这块盘上的回收站用不了"
       : code === "toolong" ? "路径太长，系统接口删不动"
       : code === "noready" ? "先扫一次再删"
@@ -413,6 +475,32 @@ async function doTrash(path, confirmText) {
     toast(bad ? "bad" : "warn", title, `${d.error || "未知原因"}（${name}）`, 5600);
   }
   return { ok: !!r.ok, code, status: r.status };
+}
+
+/* 删掉一处之后，把"在它底下"的其他行也标掉。
+ * 类别卡里同时列出父目录和它的子目录是很常见的（同一条规则在不同深度命中），
+ * 删了父目录，子项那些行就都失效了——不标掉的话用户再点就是"路径不存在"，
+ * 看起来就像程序坏了。 */
+function sweepNested(removedPath) {
+  const pre = String(removedPath).replace(/\/+$/, "") + "/";
+  let n = 0;
+  document.querySelectorAll(".sub-row[data-path]").forEach((row) => {
+    const p = row.dataset.path;
+    if (!p || p === removedPath || p.indexOf(pre) !== 0 || row.classList.contains("done")) return;
+    row.classList.add("done", "settling");
+    const btn = row.querySelector(".t-actions button");
+    if (btn) btn.remove();
+    const box = row.querySelector(".t-actions") || row;
+    if (!box.querySelector(".act-done")) {
+      const chip = document.createElement("span");
+      chip.className = "act-done swept";
+      chip.textContent = "随上一处一起清掉了";
+      box.appendChild(chip);
+    }
+    setTimeout(() => row.classList.remove("settling"), 760);
+    n++;
+  });
+  return n;
 }
 
 /* 删除成功后的统一收尾：按钮换成对勾胶囊、整行压暗、一道绿光扫过 */
@@ -424,18 +512,23 @@ function markRowDone(row, btn, actBox) {
   chip.innerHTML = `<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="M4.5 12.6l5 5 10-10.4" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>已进回收站`;
   (actBox || row).appendChild(chip);
   setTimeout(() => row.classList.remove("settling"), 760);
+  const sub = row.dataset.path;
+  if (sub) sweepNested(sub);
   return chip;
 }
 
 /* 兼容旧调用（下钻面板里的文件行） */
 async function trashPath(path, btn) {
-  const res = await doTrash(path, `把这个移到回收站？\n${path}\n\n后悔了可以去回收站还原。`);
+  const res = await doTrash(path);
   if (res.ok && btn) {
     const row = btn.closest("tr") || btn.parentElement;
     row.classList.add("done", "settling");
     btn.textContent = "已进回收站";
     btn.disabled = true;
     setTimeout(() => row.classList.remove("settling"), 760);
+    sweepNested(path);
+  } else if (!res.ok && res.code !== "cancel" && btn) {
+    disarm(btn);
   }
 }
 
@@ -463,6 +556,7 @@ function renderDup(rep) {
       const p = memPath(m);
       const row = document.createElement("div");
       row.className = "sub-row";
+      row.dataset.path = p;
       const info = document.createElement("span");
       info.className = "sub-info";
       const keep = i === 0 ? ` <span class="keep-tag">建议保留</span>` : "";
@@ -479,11 +573,11 @@ function renderDup(rep) {
         const btn = document.createElement("button");
         btn.className = "primary-btn";
         btn.textContent = "移到回收站";
-        btn.onclick = async (e) => {
-          e.stopPropagation();
-          const res = await doTrash(p, `把这个重复副本移到回收站？\n${p}\n\n组内还有别的副本，删这份不影响使用；后悔可还原。`);
+        btn.title = "组内还有别的副本，删这份不影响使用";
+        twoStep(btn, async () => {
+          const res = await doTrash(p);
           if (res.ok) markRowDone(row, btn, act);
-        };
+        });
         act.appendChild(btn);
       } else {
         const hint = document.createElement("span");
@@ -555,6 +649,7 @@ function tierCard(tier, item, autoOpen) {
   (item.top || []).forEach((sub) => {
     const row = document.createElement("div");
     row.className = "sub-row";
+    row.dataset.path = sub.path;   /* 删除后据此把"在它底下"的其他行一起标掉 */
     const info = document.createElement("span");
     info.className = "sub-info";
     info.innerHTML = `<span class="sub-size">${human(sub.size)}</span>` +
@@ -573,11 +668,10 @@ function tierCard(tier, item, autoOpen) {
     openBtn.textContent = "打开位置";
     if (tier === "green") {
       act.appendChild(trashBtn);
-      trashBtn.onclick = async (e) => {
-        e.stopPropagation();
-        const res = await doTrash(sub.path, `把这个文件夹移到回收站？\n${sub.path}\n\n后悔了可以去回收站还原。`);
+      twoStep(trashBtn, async () => {
+        const res = await doTrash(sub.path);
         if (res.ok) markRowDone(row, trashBtn, act);
-      };
+      });
     } else if (tier === "yellow") {
       act.appendChild(openBtn);
       openBtn.onclick = () => api("/api/open?path=" + encodeURIComponent(sub.path));
@@ -632,14 +726,24 @@ function renderTiers(rep) {
 
 /* 心跳：页面活着每 5 秒报平安；关闭/离开时发告别信。服务端发现心跳消失或收到告别信
  * → 自动清理本次运行并退出（黑色小窗自己关掉；本程序运行全程零临时文件，退出即净） */
-setInterval(() => { fetch("/api/ping", { keepalive: true }).catch(() => {}); }, 5000);
-window.addEventListener("pagehide", () => { navigator.sendBeacon("/api/bye"); });
-window.addEventListener("beforeunload", () => { navigator.sendBeacon("/api/bye"); });
+const BYE = "/api/bye" + (TOKEN ? "?t=" + TOKEN : "");   /* 告别信走查询参数：sendBeacon 加不了请求头 */
+setInterval(() => { api("/api/ping", { keepalive: true }).catch(() => {}); }, 5000);
+window.addEventListener("pagehide", () => { navigator.sendBeacon(BYE); });
+window.addEventListener("beforeunload", () => { navigator.sendBeacon(BYE); });
 
 /* 页面加载时恢复现场：服务端已有完成的扫描就直接出报告，正在扫就接上进度 */
 (async () => {
   try {
-    const [, t] = await api("/api/status");
+    const [r0, t] = await api("/api/status");
+    if (r0 && r0.status === 403) {
+      /* 令牌没带上：页面自己没法修，但至少把"为什么什么都没有"说清楚 */
+      const e = document.getElementById("brow-body");
+      if (e) e.innerHTML = "";
+      document.querySelector(".entry-sub").innerHTML =
+        "令牌校验没过（浏览器没带上启动时那串 ?t=…）。请回到 cmchen Sonar 的黑窗，把里面印的完整地址" +
+        "复制到地址栏重新打开——或者直接关掉黑窗重新双击程序。";
+      return;
+    }
     const st = JSON.parse(t);
     if (st.phase === "ready") { loadReport(); return; }
     if (st.phase === "scanning" || st.phase === "dedup") {
