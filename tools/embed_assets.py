@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""把 web/ 四件套生成为 src/webassets.c：gzip 压缩 → AES-256-CBC 加密 → C 字节数组。
+"""把 web/ 四件套生成为 src/webassets.c：gzip → 逐字节掩码（按资源名派生密钥流）→ AES-256-CBC → C 字节数组。
 
-为什么不是"gzip 存明文"：gzip 流有固定魔数，十六进制工具里一眼能认出来，扒出来解压就是完整前端源码。
-现在 exe 里只有密文：没有密钥连"这是一段界面代码"都看不出来，解密只发生在运行时、且拒绝在调试器下解密。
+为什么是两层：gzip 有固定魔数，一眼能认出来；AES 密文里连"这是一段界面代码"都看不出来。
+再叠一层按资源名派生的掩码流，是为了让"侥幸挖到 AES 密钥"也不够——还得知道每个资源各自的
+掩码种子才还原得出。密钥本身也拆成 4 段分开存放、中间塞干扰字节。
 
 用法: python tools/embed_assets.py
 （forge.bat / CI 自动重生成；产物 src/webassets.c 随 git 提交，作为没有 Python 时的兜底）
@@ -17,25 +18,33 @@ FILES = [("index.html", "ds_web_index"), ("style.css", "ds_web_style"),
          ("app.js", "ds_web_app"), ("favicon.png", "ds_web_favicon"),
          ("brand.png", "ds_web_brand")]
 
-# ---------- 密钥：编译期派生，运行时在 C 侧还原（掩码存储，strings 里看不到密钥明文） ----------
+# ---------- 密钥：编译期派生，运行时在 C 侧还原 ----------
 PASSPHRASE = b"cmchen-sonar/web/assets/v1"
 KEY = hashlib.sha256(PASSPHRASE).digest()          # 32 字节 = AES-256
 M64 = (1 << 64) - 1
 
 
-def splitmix_byte(i: int) -> int:
-    """splitmix64 输出的最低字节——Python / C 两侧逐字节一致（密钥掩码用）"""
-    x = (i + 0x9E3779B97F4A7C15) & M64
+def sm64(x: int) -> int:
+    """splitmix64 —— Python / C 两侧逐字节一致"""
+    x = (x + 0x9E3779B97F4A7C15) & M64
     x = ((x ^ (x >> 30)) * 0xBF58476D1CE4E5B9) & M64
     x = ((x ^ (x >> 27)) * 0x94D049BB133111EB) & M64
-    return (x ^ (x >> 31)) & 0xFF
+    return (x ^ (x >> 31)) & M64
 
 
-def obf_bytes(data: bytes) -> bytes:
-    return bytes(b ^ splitmix_byte(i) for i, b in enumerate(data))
+def fnv1a32(data: bytes) -> int:
+    h = 0x811C9DC5
+    for b in data:
+        h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+    return h
 
 
-# ---------- 纯 Python AES-256（只做加密；不引入第三方库，CI 上零依赖） ----------
+def mask_stream(data: bytes, seed: int) -> bytes:
+    """第二层：按 (资源名种子 + 位置) 派生掩码流逐字节异或"""
+    return bytes(b ^ (sm64(seed + i) & 0xFF) for i, b in enumerate(data))
+
+
+# ---------- 纯 Python AES-256（只做加密；CI 上零依赖） ----------
 SBOX = [
     0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
     0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
@@ -62,13 +71,12 @@ def _xt(a: int) -> int:
 
 
 def _expand_key(key: bytes):
-    """AES-256 密钥扩展：Nk=8，Nr=14 → 15 组轮密钥，每组 16 字节"""
     w = [list(key[i * 4:i * 4 + 4]) for i in range(8)]
     for i in range(8, 60):
         t = list(w[i - 1])
         if i % 8 == 0:
-            t = t[1:] + t[:1]                       # RotWord
-            t = [SBOX[b] for b in t]                # SubWord
+            t = t[1:] + t[:1]
+            t = [SBOX[b] for b in t]
             t[0] ^= RCON[i // 8 - 1]
         elif i % 8 == 4:
             t = [SBOX[b] for b in t]
@@ -79,12 +87,9 @@ def _expand_key(key: bytes):
 def _encrypt_block(rk, block: bytes) -> bytes:
     s = [block[i] ^ rk[0][i] for i in range(16)]
     for rnd in range(1, 15):
-        s = [SBOX[b] for b in s]                                       # SubBytes
-        # ShiftRows：行 r 左移 r 位。s[4c+r] = 行 r 第 c 列 → 新 [c,r] 取旧 [(c+r)%4, r]
+        s = [SBOX[b] for b in s]
         s = [s[4 * ((c + r) % 4) + r] for c in range(4) for r in range(4)]
         if rnd != 14:
-            # MixColumns：乘循环矩阵 [[2,3,1,1],[1,2,3,1],[1,1,2,3],[3,1,1,2]]
-            # 注意第四行是 3a0^a1^a2^2a3（不是 3a3 结尾），写反了整段密文就全错
             ns = []
             for c in range(4):
                 a0, a1, a2, a3 = s[4 * c:4 * c + 4]
@@ -94,7 +99,7 @@ def _encrypt_block(rk, block: bytes) -> bytes:
                        a0 ^ a1 ^ x2 ^ x3 ^ a3,
                        x0 ^ a0 ^ a1 ^ a2 ^ x3]
             s = ns
-        s = [s[i] ^ rk[rnd][i] for i in range(16)]                     # AddRoundKey
+        s = [s[i] ^ rk[rnd][i] for i in range(16)]
     return bytes(s)
 
 
@@ -109,46 +114,52 @@ def aes_cbc_encrypt(key: bytes, iv: bytes, data: bytes) -> bytes:
     return bytes(out)
 
 
-# ---------- C 数组输出 ----------
 def c_array(data: bytes) -> str:
     return "\n".join("  " + " ".join(f"0x{b:02X}," for b in data[i:i + 16])
                      for i in range(0, len(data), 16))
 
 
-def fnv1a32(data: bytes) -> int:
-    h = 0x811C9DC5
-    for b in data:
-        h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
-    return h
-
+# ---------- 密钥拆段存放（4×8，中间塞干扰）----------
+masked = bytes(b ^ (sm64(i) & 0xFF) for i, b in enumerate(KEY))
+segs = [masked[i * 8:(i + 1) * 8] for i in range(4)]
+noise = bytes((sm64(0x5EED + i) & 0xFF) for i in range(11))
 
 parts = [
     "/* 自动生成：python tools/embed_assets.py —— 请勿手改；源头在 web/ 四件套。",
-    " * 每份资源 = 前 16 字节 IV + AES-256-CBC(gzip(源文件))；密钥掩码见 ds_web_key_masked。 */",
+    " * 每份资源 = 前 16 字节 IV + AES-256-CBC( 按资源名派生的掩码流异或(gzip(源文件)) )：",
+    " * 两层，解开一层还有一层；密钥本身拆成 4 段分开放，段号与掩码见 src/webcrypt.c。 */",
     '#include "webassets.h"',
     "#include <stddef.h>",
     "",
-    "/* 32 字节 AES-256 密钥，按 splitmix64 掩码异或存储（运行时还原） */",
-    "const unsigned char ds_web_key_masked[32] = {",
-    c_array(obf_bytes(KEY)),
-    "};",
-    "",
+    "/* AES-256 密钥：拆成 4 段（每段 8 字节，均已按 splitmix64 掩码），中间另塞干扰字节 */",
+    "const unsigned char ds_key_seg[4][8] = {",
 ]
+for i, sg in enumerate(segs):
+    parts.append("  {" + " ".join(f"0x{b:02X}," for b in sg) + "},")
+parts.append("};")
+parts.append("")
+parts.append("/* 干扰字节：和密钥无关，纯粹让静态扫内存的人多花点时间 */")
+parts.append("const unsigned char ds_key_noise[11] = {")
+parts.append("  " + " ".join(f"0x{b:02X}," for b in noise))
+parts.append("};")
+parts.append("")
+
 emits, manifest = [], {}
 for fname, sym in FILES:
     raw = (WEB / fname).read_bytes()
-    gz = gzip.compress(raw, 9, mtime=0)                                # 先压缩：密文里也看不出结构
-    iv = hashlib.sha256(b"iv:" + fname.encode() + KEY).digest()[:16]   # 确定性 IV（构建可复现）
-    padded = gz + b"\x00" * ((-len(gz)) % 16)
+    gz = gzip.compress(raw, 9, mtime=0)
+    seed = fnv1a32(fname.encode())
+    layer2 = mask_stream(gz, seed)                          # 第二层：按资源名派生掩码
+    iv = hashlib.sha256(b"iv:" + fname.encode() + KEY).digest()[:16]
+    padded = layer2 + b"\x00" * ((-len(layer2)) % 16)
     blob = iv + aes_cbc_encrypt(KEY, iv, padded)
-    print(f"  embed {fname} {len(raw)} -> gzip {len(gz)} -> aes {len(blob)} bytes")
+    print(f"  embed {fname} {len(raw)} -> gzip {len(gz)} -> mask -> aes {len(blob)} bytes (seed={seed})")
     parts.append(f"static const unsigned char {sym}_data[] = {{\n{c_array(blob)}\n}};\n")
-    # 二进制块不能用 sizeof-1（那是字符串结尾 NUL 的旧惯例）：少一字节会让 CBC 长度不对齐、
-    # BCrypt 直接以 STATUS_ACCESS_DENIED 打发我们——踩过一次，别再加回 -1
-    emits.append(f'  {{ "/{fname}", {sym}_data, sizeof({sym}_data), {len(gz)} }},')
-    manifest[fname] = {"gz_len": len(gz), "fnv1a32": fnv1a32(gz), "raw_len": len(raw)}
+    emits.append(f'  {{ "/{fname}", {sym}_data, sizeof({sym}_data), {len(gz)}, {seed}, {fnv1a32(gz)} }},')
+    manifest[fname] = {"gz_len": len(gz), "fnv1a32": fnv1a32(gz), "raw_len": len(raw),
+                       "seed": seed}
 
-parts.append("const WebAsset ds_web_assets[] = {\n" + "\n".join(emits) + "\n  { NULL, NULL, 0, 0 },\n};\n")
+parts.append("const WebAsset ds_web_assets[] = {\n" + "\n".join(emits) + "\n  { NULL, NULL, 0, 0, 0 },\n};\n")
 OUT.write_text("\n".join(parts), encoding="utf-8", newline="\n")
 MANIFEST.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
 print(f"written {OUT}\nwritten {MANIFEST}")

@@ -171,13 +171,6 @@ Tier rules_tier_for_path(const char *rel)
     return rules_match(rel, NULL, NULL);
 }
 
-const char *rules_desc_for_path(const char *rel)
-{
-    int rule = -1;
-    if (rules_match(rel, NULL, &rule) == TIER_NONE) return "";
-    return RULES[rule].desc;
-}
-
 void rules_copy(int rule, RuleCopy *out)
 {
     if (rule < 0 || (size_t)rule >= sizeof(RULES) / sizeof(RULES[0]) - 1 || !RULES[rule].pat) {

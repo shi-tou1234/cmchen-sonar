@@ -1,7 +1,11 @@
 @echo off
 rem cmchen Sonar build. Usage: forge.bat [cli|clean] (default cli). Single exe, web UI embedded.
+rem -mwindows = GUI subsystem: no console window flashes on double-click; stdout is
+rem still fine when redirected (the test scripts capture --serve output that way).
 rem NOTE: keep this file pure ASCII -- cmd.exe reads .bat in the OEM codepage, and UTF-8
 rem Chinese comments shift bytes badly enough to break line parsing (hit for real).
+rem -mwindows = GUI subsystem: no console window flashes on double-click. stdout is
+rem still fine when redirected (the test scripts capture --serve output that way).
 rem HARDEN/LDX = exe hardening: strip symbols, drop compiler fingerprints, gc unused
 rem sections, keep DEP + ASLR + high-entropy VA on.
 setlocal
@@ -10,7 +14,7 @@ set WINDRES=D:\mingw64\bin\windres.exe
 set OBJCOPY=D:\mingw64\bin\objcopy.exe
 set FLAGS=-std=c99 -O2 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -D_WIN32_WINNT=0x0A00
 set HARDEN=-fno-ident -fno-asynchronous-unwind-tables -fno-unwind-tables -ffunction-sections -fdata-sections
-set LDX=-static -s -Wl,--gc-sections -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va
+set LDX=-mwindows -static -s -Wl,--gc-sections -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va
 set CORE=src\fsutil.c src\cli_wargs.c src\plan.c src\scan.c src\topk.c src\treemap.c src\dedup.c src\xxh_impl.c src\rules.c src\trash.c src\purge.c src\pickdir.c src\snap.c src\webcrypt.c src\appwin.c
 set CLI_SRC=%CORE% src\webserver.c src\webassets.c src\dsight.c
 if not exist build mkdir build

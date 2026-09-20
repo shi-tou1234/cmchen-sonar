@@ -97,7 +97,11 @@ static ULONG STDMETHODCALLTYPE title_addref(ICoreWebView2DocumentTitleChangedEve
 static ULONG STDMETHODCALLTYPE title_release(ICoreWebView2DocumentTitleChangedEventHandler *t);
 
 static HRESULT STDMETHODCALLTYPE env_qi(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *t, REFIID r, void **p)
-{ (void)r; *p = t; return S_OK; }
+{
+    *p = NULL;
+    if (IsEqualIID(r, &IID_IUnknown) || IsEqualIID(r, &IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler)) { *p = t; return S_OK; }
+    return E_NOINTERFACE;
+}
 static ULONG STDMETHODCALLTYPE env_addref(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *t)
 { (void)t; return (ULONG)InterlockedIncrement(&g_ref); }
 static ULONG STDMETHODCALLTYPE env_release(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *t)
@@ -128,7 +132,11 @@ static ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandlerVtbl g_envvt = 
     env_qi, env_addref, env_release, env_invoke };
 
 static HRESULT STDMETHODCALLTYPE ctl_qi(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *t, REFIID r, void **p)
-{ (void)r; *p = t; return S_OK; }
+{
+    *p = NULL;
+    if (IsEqualIID(r, &IID_IUnknown) || IsEqualIID(r, &IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler)) { *p = t; return S_OK; }
+    return E_NOINTERFACE;
+}
 static ULONG STDMETHODCALLTYPE ctl_addref(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *t)
 { (void)t; return (ULONG)InterlockedIncrement(&g_ref); }
 static ULONG STDMETHODCALLTYPE ctl_release(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *t)
@@ -184,7 +192,11 @@ static HRESULT STDMETHODCALLTYPE ctl_invoke(ICoreWebView2CreateCoreWebView2Contr
 }
 
 static HRESULT STDMETHODCALLTYPE title_qi(ICoreWebView2DocumentTitleChangedEventHandler *t, REFIID r, void **p)
-{ (void)r; *p = t; return S_OK; }
+{
+    *p = NULL;
+    if (IsEqualIID(r, &IID_IUnknown) || IsEqualIID(r, &IID_ICoreWebView2DocumentTitleChangedEventHandler)) { *p = t; return S_OK; }
+    return E_NOINTERFACE;
+}
 static ULONG STDMETHODCALLTYPE title_addref(ICoreWebView2DocumentTitleChangedEventHandler *t)
 { (void)t; return (ULONG)InterlockedIncrement(&g_ref); }
 static ULONG STDMETHODCALLTYPE title_release(ICoreWebView2DocumentTitleChangedEventHandler *t)
@@ -213,7 +225,11 @@ static HRESULT STDMETHODCALLTYPE nw_invoke(ICoreWebView2NewWindowRequestedEventH
 }
 static ICoreWebView2NewWindowRequestedEventHandlerVtbl g_nwvt = { nw_qi, nw_addref, nw_release, nw_invoke };
 static HRESULT STDMETHODCALLTYPE nw_qi(ICoreWebView2NewWindowRequestedEventHandler *t, REFIID r, void **p)
-{ (void)r; *p = t; return S_OK; }
+{
+    *p = NULL;
+    if (IsEqualIID(r, &IID_IUnknown) || IsEqualIID(r, &IID_ICoreWebView2NewWindowRequestedEventHandler)) { *p = t; return S_OK; }
+    return E_NOINTERFACE;
+}
 static ULONG STDMETHODCALLTYPE nw_addref(ICoreWebView2NewWindowRequestedEventHandler *t)
 { (void)t; return (ULONG)InterlockedIncrement(&g_ref); }
 static ULONG STDMETHODCALLTYPE nw_release(ICoreWebView2NewWindowRequestedEventHandler *t)
@@ -290,7 +306,9 @@ int app_run(void)
     if (!create_env) { printf("APP_FALLBACK no entry point\n"); return 1; }
 
     /* 先起服务：拿到真实端口再让窗口去加载（服务跑在别的线程上，UI 线程留着跑消息循环） */
-    if (web_serve_background(0, NULL, g_url, sizeof g_url, 8000) != 0) {
+    /* DS_APP_ROOT：应用启动后自动扫这个目录（验收脚本用；平时不设就是空着手等用户操作） */
+    const char *approot = getenv("DS_APP_ROOT");
+    if (web_serve_background(0, (approot && approot[0]) ? approot : NULL, g_url, sizeof g_url, 8000) != 0) {
         printf("APP_FALLBACK server not ready\n");
         return 1;
     }
@@ -342,6 +360,16 @@ int app_run(void)
 
     static ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler eh;
     eh.lpVtbl = &g_envvt;
+    /* 调试口走官方支持的环境变量：自造 ICoreWebView2EnvironmentOptions 对象行不通——
+     * 运行时来 QI 的是 Options7 那一代接口，自造的对象答不上来，环境直接建不出来（实测踩过）。 */
+    const char *dbgport = getenv("DS_WEBVIEW_DEBUG_PORT");
+    if (dbgport && dbgport[0]) {
+        char envbuf[128];
+        snprintf(envbuf, sizeof envbuf, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=%s", dbgport);
+        _putenv(envbuf);
+        printf("APP_WEBVIEW_DEBUG_PORT %s\n", dbgport);
+        fflush(stdout);
+    }
     if (FAILED(create_env(NULL, udf, NULL, &eh))) {
         printf("APP_FALLBACK create env failed\n");
         DestroyWindow(g_hwnd);

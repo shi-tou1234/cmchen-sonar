@@ -113,8 +113,10 @@ DRIVE_JS = r"""
 
 
 def main():
-    port, token = sys.argv[1], sys.argv[2]
-    cdp_port = sys.argv[3] if len(sys.argv) > 3 else "9333"
+    app_mode = "--app-mode" in sys.argv
+    pos = [a for a in sys.argv[1:] if not a.startswith("--")]
+    port, token = (pos[0], pos[1]) if len(pos) >= 2 else ("", "")
+    cdp_port = pos[2] if len(pos) > 2 else "9333"
     for _ in range(60):
         try:
             lst = json.load(urllib.request.urlopen("http://127.0.0.1:%s/json/list" % cdp_port, timeout=2))
@@ -129,12 +131,17 @@ def main():
         return 1
     ws = WS(targets[0]["webSocketDebuggerUrl"])
     ws.cmd("Runtime.enable")
-    # 先导航到应用页（带令牌），等加载完
-    url = "http://127.0.0.1:%s/?t=%s" % (port, token)
     ws.cmd("Page.enable")
     ws.cmd("Emulation.setDeviceMetricsOverride", {"width": 1180, "height": 900, "deviceScaleFactor": 1, "mobile": False})
-    ws.cmd("Page.navigate", {"url": url})
-    time.sleep(2.5)
+    if app_mode:
+        # 应用窗口里那个页面已经在跑了：不导航，直接驱动它
+        print("（应用模式：直接驱动应用窗口里已加载的页面）")
+        time.sleep(2)
+    else:
+        # 先导航到应用页（带令牌），等加载完
+        url = "http://127.0.0.1:%s/?t=%s" % (port, token)
+        ws.cmd("Page.navigate", {"url": url})
+        time.sleep(2.5)
     res = ws.cmd("Runtime.evaluate", {"expression": DRIVE_JS, "awaitPromise": True, "returnByValue": True})
     val = res.get("result", {}).get("result", {}).get("value")
     if not val:

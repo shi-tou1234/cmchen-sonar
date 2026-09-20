@@ -2,26 +2,31 @@
   "app.js": {
     "fnv1a32": 4024812656,
     "gz_len": 18843,
-    "raw_len": 53532
+    "raw_len": 53532,
+    "seed": 3036234613
   },
   "brand.png": {
     "fnv1a32": 2139348166,
     "gz_len": 28237,
-    "raw_len": 28209
+    "raw_len": 28209,
+    "seed": 240575375
   },
   "favicon.png": {
     "fnv1a32": 3837648869,
     "gz_len": 9390,
-    "raw_len": 9367
+    "raw_len": 9367,
+    "seed": 674870782
   },
   "index.html": {
     "fnv1a32": 4248537865,
     "gz_len": 3141,
-    "raw_len": 8103
+    "raw_len": 8103,
+    "seed": 4024653090
   },
   "style.css": {
     "fnv1a32": 3555884332,
     "gz_len": 9987,
-    "raw_len": 36655
+    "raw_len": 36655,
+    "seed": 1272220079
   }
 }

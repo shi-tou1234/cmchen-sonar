@@ -79,6 +79,9 @@ if bash tools/accept_web.sh >/dev/null 2>&1; then ok web_accept 51; else bad web
 say "T9c app mode (无参数启动 = 应用窗口，不再开浏览器)"
 if bash tools/accept_app.sh >/dev/null 2>&1; then ok app_accept 5; else bad app_accept; fi
 
+say "T9d app-window UI accept (在应用窗口里真点一遍)"
+if bash tools/accept_app_ui.sh >/dev/null 2>&1; then ok app_ui_accept 4; else bad app_ui_accept; fi
+
 say "T9b real click accept (真点一遍删除按钮)"
 if bash tools/accept_ui.sh >/dev/null 2>&1; then ok ui_accept; else bad ui_accept; fi
 

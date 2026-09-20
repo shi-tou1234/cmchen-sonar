@@ -1,33 +1,105 @@
-/* 内嵌网页资源的运行时解密（AES-256-CBC，密钥由掩码还原）+ 调试器闸门。
+/* 内嵌网页资源的运行时解密（两层：AES-256-CBC + 按资源名派生的掩码流）+ 调试器闸门。
  *
  * 设计取舍（如实说明）：密钥终究要放在 exe 里，所以这不是"绝对加密"，而是把
- * "用十六进制工具翻出前端源码" 变成 "必须先逆出密钥、再写解密工具"。
- * 更关键的一道门是 ds_debugger_present：被调试时干脆拒绝解密——静态扒不动、
- * 动态下断点也拿不到明文，这是本程序能给出的最强保护。 */
+ * "用十六进制工具翻出前端源码" 变成 "得先逆出密钥、再逆出掩码种子、再写解密工具"。
+ * 真正硬的一道门是 ds_debugger_present：被调试时干脆拒绝解密——静态扒不动、
+ * 动态下断点也拿不到明文。
+ *
+ * 另外这一版不再缓存解密结果：每次请求现解、发完立刻擦掉。想让内存 dump 抓到明文，
+ * 得正好卡在某个请求的那几百微秒里。 */
 #define WIN32_LEAN_AND_MEAN 1
 #include "webcrypt.h"
 #include <windows.h>
+#include <tlhelp32.h>
 #include <bcrypt.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
-/* ---------- 密钥还原：与 tools/embed_assets.py 的 splitmix_byte 逐字节一致 ---------- */
-static unsigned sm_byte(unsigned i)
+/* ---------- 与 tools/embed_assets.py 逐字节一致的两把原语 ---------- */
+static uint64_t sm64(uint64_t x)
 {
-    uint64_t x = (uint64_t)i + 0x9E3779B97F4A7C15ULL;
+    x += 0x9E3779B97F4A7C15ULL;
     x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
     x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
-    return (unsigned)((x ^ (x >> 31)) & 0xFF);
+    return x ^ (x >> 31);
 }
 
+static unsigned fnv1a32(const unsigned char *d, size_t n)
+{
+    unsigned h = 0x811C9DC5u;
+    for (size_t i = 0; i < n; i++) { h ^= d[i]; h *= 0x01000193u; }
+    return h;
+}
+
+/* 密钥：4 段分散存放，还原时按 splitmix64 掩码异或（和 Python 侧一致） */
 static void key_bytes(unsigned char out[32])
 {
-    for (int i = 0; i < 32; i++) out[i] = (unsigned char)(ds_web_key_masked[i] ^ sm_byte((unsigned)i));
+    for (int i = 0; i < 32; i++) {
+        unsigned char m = (unsigned char)(sm64((uint64_t)i) & 0xFF);
+        out[i] = (unsigned char)(ds_key_seg[i / 8][i % 8] ^ m);
+    }
 }
 
 /* ---------- 调试器闸门 ---------- */
+/* 常见逆向工具进程名（小写子串）。命中就拒绝解密——正常用户不会开着这些。
+ * 万一误判（自己也开着一个），设 DS_NO_TOOL_SCAN=1 可以跳过这项。 */
+static const char *const RE_TOOLS[] = {
+    "x64dbg", "x32dbg", "windbg", "ollydbg", "ida64", "idaq64", "idaw64",
+    "ghidra", "cheatengine", "scylla", "processhacker", "systeminformer",
+    "dnspy", "ilspy", "megadumper", "extreme dumper", NULL
+};
+
+static int re_tool_running(void)
+{
+    if (getenv("DS_NO_TOOL_SCAN")) return 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W pe;
+    memset(&pe, 0, sizeof pe);
+    pe.dwSize = sizeof pe;
+    if (!Process32FirstW(snap, &pe)) { CloseHandle(snap); return 0; }
+    int hit = 0;
+    do {
+        char name[260];
+        WideCharToMultiByte(CP_UTF8, 0, pe.szExeFile, -1, name, sizeof name, NULL, NULL);
+        for (int i = 0; name[i]; i++) if (name[i] >= 'A' && name[i] <= 'Z') name[i] = (char)(name[i] + 32);
+        for (int t = 0; RE_TOOLS[t] && !hit; t++)
+            if (strstr(name, RE_TOOLS[t])) hit = 1;
+    } while (!hit && Process32NextW(snap, &pe));
+    CloseHandle(snap);
+    return hit;
+}
+
+/* 有没有人给我们下硬件断点（DR0-DR3）——断在解密处是 dump 明文的常见手法 */
+static int hw_breakpoints(void)
+{
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    DWORD self = GetCurrentProcessId(), self_tid = GetCurrentThreadId();
+    THREADENTRY32 te;
+    memset(&te, 0, sizeof te);
+    te.dwSize = sizeof te;
+    int hit = 0;
+    if (Thread32First(snap, &te)) {
+        do {
+            if (te.th32OwnerProcessID != self || te.th32ThreadID == self_tid) continue;
+            HANDLE th = OpenThread(THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, te.th32ThreadID);
+            if (!th) continue;
+            CONTEXT ctx;
+            memset(&ctx, 0, sizeof ctx);
+            ctx.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+            if (GetThreadContext(th, &ctx)) {
+                if (ctx.Dr0 || ctx.Dr1 || ctx.Dr2 || ctx.Dr3) hit = 1;
+            }
+            CloseHandle(th);
+        } while (!hit && Thread32Next(snap, &te));
+    }
+    CloseHandle(snap);
+    return hit;
+}
+
 int ds_debugger_present(void)
 {
     if (IsDebuggerPresent()) return 1;
@@ -41,26 +113,35 @@ int ds_debugger_present(void)
         if (qip) {
             ULONG_PTR v = 0;
             ULONG ret = 0;
-            if (qip(GetCurrentProcess(), 7, &v, sizeof v, &ret) >= 0 && v) return 1;  /* ProcessDebugPort */
+            if (qip(GetCurrentProcess(), 7, &v, sizeof v, &ret) >= 0 && v) return 1;   /* ProcessDebugPort */
             v = 0;
-            if (qip(GetCurrentProcess(), 30, &v, sizeof v, &ret) >= 0 && v) return 1; /* ProcessDebugObjectHandle */
+            if (qip(GetCurrentProcess(), 30, &v, sizeof v, &ret) >= 0 && v) return 1;  /* ProcessDebugObjectHandle */
+            ULONG flags = 1;                                                          /* ProcessDebugFlags */
+            if (qip(GetCurrentProcess(), 31, &flags, sizeof flags, &ret) >= 0 && flags == 0) return 1;
         }
     }
+    if (hw_breakpoints()) return 1;
+    if (re_tool_running()) return 1;
     return 0;
 }
 
-/* ---------- 解密（首次成功后缓存，之后零成本） ---------- */
-#define CACHE_MAX 8
-static struct { const WebAsset *a; unsigned char *plain; size_t len; } g_cache[CACHE_MAX];
-static int g_cache_n;
+/* 把当前线程对调试器藏起来（NtSetInformationThread + ThreadHideFromDebugger）。
+ * 建议在每个我们自己的线程开头调一次：挂上调试器后再启动的线程，调试器看不到。 */
+void ds_hide_thread_from_debugger(void)
+{
+    HMODULE nt = GetModuleHandleA("ntdll.dll");
+    if (!nt) return;
+    typedef LONG (WINAPI *PfnSit)(HANDLE, ULONG, PVOID, ULONG);
+    PfnSit sit = (PfnSit)(void *)GetProcAddress(nt, "NtSetInformationThread");
+    if (sit) sit(GetCurrentThread(), 0x11 /*ThreadHideFromDebugger*/, NULL, 0);
+}
 
+/* ---------- 解密（两层） ---------- */
 unsigned char *ds_web_asset_plain(const WebAsset *a, size_t *out_len)
 {
     if (!a || !a->data) return NULL;
     if (ds_debugger_present()) return NULL;   /* 被调试就不解密：内存里也不给明文 */
-    for (int i = 0; i < g_cache_n; i++)
-        if (g_cache[i].a == a) { if (out_len) *out_len = g_cache[i].len; return g_cache[i].plain; }
-    if (a->len < 16 + 16 || (a->len - 16) % 16) return NULL;
+    if (a->len < 32 || (a->len - 16) % 16) return NULL;
 
     const unsigned char *iv = a->data;
     const unsigned char *ct = a->data + 16;
@@ -93,14 +174,22 @@ unsigned char *ds_web_asset_plain(const WebAsset *a, size_t *out_len)
         free(out);
         goto fail;
     }
-    /* 解出来必须是 gzip 头：密钥不对时这里直接拦下，绝不把乱码当页面发出去 */
-    if (got < 2 || out[0] != 0x1F || out[1] != 0x8B) { free(out); goto fail; }
-    size_t plain = a->plain_len && a->plain_len <= got ? a->plain_len : (size_t)got;
-    if (g_cache_n < CACHE_MAX) {
-        g_cache[g_cache_n].a = a;
-        g_cache[g_cache_n].plain = out;
-        g_cache[g_cache_n].len = plain;
-        g_cache_n++;
+    /* 第二层：按资源名的种子异或回来 */
+    for (ULONG i = 0; i < got; i++) {
+        out[i] = (unsigned char)(out[i] ^ (unsigned char)(sm64((uint64_t)a->seed + i) & 0xFF));
+    }
+    /* 两道自检：gzip 魔数 + 长度/指纹对得上（密钥或种子不对、或有人改了密文，都在这儿拦下） */
+    size_t plain = a->plain_len && a->plain_len <= got ? a->plain_len : 0;
+    if (got < 2 || out[0] != 0x1F || out[1] != 0x8B || plain == 0) {
+        memset(out, 0, got);
+        free(out);
+        goto fail;
+    }
+    /* 指纹只覆盖 gzip 本体，用来发现"密文被人改过" */
+    if (a->fnv && fnv1a32(out, plain) != a->fnv) {
+        memset(out, 0, got);
+        free(out);
+        goto fail;
     }
     if (out_len) *out_len = plain;
     BCryptDestroyKey(hKey);
@@ -111,4 +200,13 @@ fail:
     if (hKey) BCryptDestroyKey(hKey);
     if (hAlg) BCryptCloseAlgorithmProvider(hAlg, 0);
     return NULL;
+}
+
+/* 用完就擦：明文在内存里只活"一个请求"那么久 */
+void ds_web_asset_wipe(unsigned char *buf, size_t len)
+{
+    if (buf) {
+        SecureZeroMemory(buf, len);
+        free(buf);
+    }
 }

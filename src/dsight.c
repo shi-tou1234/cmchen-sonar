@@ -156,6 +156,7 @@ int main(void)
             unsigned char *p = ds_web_asset_plain(w, &n);
             if (!p) { printf("ASSET_FAIL %s\n", w->path); rc = 6; continue; }
             printf("ASSET %s gz=%llu fnv1a32=%u\n", w->path, (unsigned long long)n, fnv1a32(p, n));
+            ds_web_asset_wipe(p, n);   /* 自检也照规矩：用完就擦 */
         }
         printf("ASSETS_DONE\n");
     } else if (a.argc >= 3 && strcmp(a.argv[1], "--plan") == 0) {

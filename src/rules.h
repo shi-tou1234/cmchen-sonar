@@ -27,7 +27,5 @@ void rules_copy(int rule, RuleCopy *out);
 typedef struct { uint64_t green, yellow, red, other; } TierTotals;
 TierTotals rules_scan_totals(const Scanner *s);
 const char *rules_tier_name(Tier t);
-/* 命中该文件归属的规则描述（无匹配返回 ""，静态串） */
-const char *rules_desc_for_path(const char *relpath_utf8);
 
 #endif

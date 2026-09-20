@@ -10,8 +10,14 @@
  * 返回 1=被调试。只在启动与解密前调用，命中即拒绝提供服务。 */
 int ds_debugger_present(void);
 
-/* 取某份内嵌资源的明文（gzip 字节）：首次调用解密并缓存，之后直接给缓存。
- * 返回 malloc 的缓冲区与长度（调用方不要 free，缓存归内部所有）；失败返回 NULL。 */
+/* 取某份内嵌资源的明文（gzip 字节）：每次现解，不缓存。
+ * 返回 malloc 的缓冲区与长度；**用完必须调 ds_web_asset_wipe()**（会先擦再释放）。失败返回 NULL。 */
 unsigned char *ds_web_asset_plain(const WebAsset *a, size_t *out_len);
+
+/* 擦除并释放 ds_web_asset_plain 返回的缓冲区：明文在内存里只活"一个请求"那么久 */
+void ds_web_asset_wipe(unsigned char *buf, size_t len);
+
+/* 把当前线程对调试器藏起来；每个我们自己的线程开头调一次 */
+void ds_hide_thread_from_debugger(void);
 
 #endif

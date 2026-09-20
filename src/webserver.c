@@ -313,6 +313,7 @@ static TrashJob g_tj;
 static DWORD WINAPI trash_thread(LPVOID arg)
 {
     (void)arg;
+    ds_hide_thread_from_debugger();   /* 新线程也对调试器隐身 */
     char msg[300];
     memset(msg, 0, sizeof msg);
     int kind = g_tj.kind;
@@ -369,6 +370,7 @@ static PickJob g_pj;
 static DWORD WINAPI pick_thread(LPVOID arg)
 {
     (void)arg;
+    ds_hide_thread_from_debugger();   /* 新线程也对调试器隐身 */
     char *out = NULL;
     char msg[300];
     msg[0] = 0;
@@ -590,6 +592,7 @@ static void cleanup_run_state(void)
 static DWORD WINAPI scan_thread(LPVOID arg)
 {
     (void)arg;
+    ds_hide_thread_from_debugger();   /* 新线程也对调试器隐身 */
     EnterCriticalSection(&g_srv.lock);
     ScanPlan *plan = g_srv.plan;
     int n = plan ? plan->nroots : 0;
@@ -1457,12 +1460,14 @@ static void serve_static(SOCKET c, const char *urlpath, const char *set_cookie)
                 size_t plen = 0;
                 unsigned char *plain = ds_web_asset_plain(a, &plen);
                 if (!plain) { send_json(c, 503, "{\"error\":\"assets protected\"}"); return; }
+                (void)0;
                 /* set_cookie 必须一起带上：内嵌分支早返回时漏掉它，首页就拿不到令牌 cookie，
                  * 于是页面之后的每个 /api 请求全 403 —— 表现恰好是"报告出不来 / 按钮点了没反应"。
                  * （单 exe 分发没有磁盘 web/，走的全是这条路，所以这个漏点把整包都废掉了。） */
                 char hdrs[256];
                 snprintf(hdrs, sizeof hdrs, "Content-Encoding: gzip\r\n%s", set_cookie ? set_cookie : "");
                 send_resp_ex(c, 200, mime, (const char *)plain, plen, hdrs);
+                ds_web_asset_wipe(plain, plen);   /* 发完就擦：明文在内存里只活这一个请求 */
                 return;
             }
         }
@@ -1495,6 +1500,7 @@ static void serve_static(SOCKET c, const char *urlpath, const char *set_cookie)
             unsigned char *plain = ds_web_asset_plain(a, &plen);
             if (!plain) { send_json(c, 503, "{\"error\":\"assets protected\"}"); return; }
             send_resp_ex(c, 200, mime, (const char *)plain, plen, "Content-Encoding: gzip\r\n");
+            ds_web_asset_wipe(plain, plen);   /* 兜底分支也要擦：漏一处明文就一直在内存里 */
             return;
         }
     }
@@ -1530,6 +1536,7 @@ typedef struct { int port; const char *root; } ServeArgs;
 static DWORD WINAPI serve_thread(LPVOID arg)
 {
     ServeArgs *a = (ServeArgs *)arg;
+    ds_hide_thread_from_debugger();   /* 新线程也对调试器隐身 */
     web_serve(a->port, a->root);
     return 0;
 }
@@ -1557,6 +1564,7 @@ int web_serve(int port, const char *autostart_root_utf8)
 {
     WSADATA wsa;
     SetConsoleOutputCP(65001); /* 控制台按 UTF-8 显示（SERVE 行的中文路径不再乱码） */
+    ds_hide_thread_from_debugger();   /* 主线程对调试器隐身 */
     SetConsoleTitleW(L"cmchen Sonar");
     /* 反调试闸门：界面代码在内存里以明文存在，被调试就等于把明文递到别人手上。
      * 宁可不开，也不在调试器下解密（webcrypt 每次解密前还会再查一次）。 */
