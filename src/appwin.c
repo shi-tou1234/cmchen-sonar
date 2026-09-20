@@ -56,7 +56,8 @@ static int extract_loader(wchar_t *out_path, size_t out_cch)
             }
         }
     }
-    HRSRC res = FindResourceW(NULL, MAKEINTRESOURCEW(IDR_WV2LOADER), RT_RCDATA);
+    /* 显式转 LPCWSTR：新一点的 GCC 把 MAKEINTRESOURCE 的 LPWSTR 当不兼容（本地 8.1 只警告） */
+    HRSRC res = FindResourceW(NULL, (LPCWSTR)MAKEINTRESOURCEW(IDR_WV2LOADER), (LPCWSTR)RT_RCDATA);
     if (!res) return -1;
     DWORD size = SizeofResource(NULL, res);
     HGLOBAL hg = LoadResource(NULL, res);
@@ -133,6 +134,7 @@ static ULONG STDMETHODCALLTYPE ctl_addref(ICoreWebView2CreateCoreWebView2Control
 static ULONG STDMETHODCALLTYPE ctl_release(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *t)
 { (void)t; return (ULONG)InterlockedDecrement(&g_ref); }
 static HRESULT STDMETHODCALLTYPE title_invoke(ICoreWebView2DocumentTitleChangedEventHandler *t, ICoreWebView2 *s, IUnknown *a);
+static ICoreWebView2NewWindowRequestedEventHandlerVtbl g_nwvt;   /* 定义在下方 */
 
 static HRESULT STDMETHODCALLTYPE ctl_invoke(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *t,
                                             HRESULT hr, ICoreWebView2Controller *ctl)
@@ -167,6 +169,11 @@ static HRESULT STDMETHODCALLTYPE ctl_invoke(ICoreWebView2CreateCoreWebView2Contr
     th.lpVtbl = &tvt;
     EventRegistrationToken tok;
     g_wv->lpVtbl->add_DocumentTitleChanged(g_wv, &th, &tok);
+    /* 页面里点外链不该开出新窗口：这程序没有"浏览网页"这回事 */
+    static ICoreWebView2NewWindowRequestedEventHandler nwh;
+    nwh.lpVtbl = &g_nwvt;
+    EventRegistrationToken tok2;
+    g_wv->lpVtbl->add_NewWindowRequested(g_wv, &nwh, &tok2);
     if (g_url[0]) {
         wchar_t wurl[600];
         MultiByteToWideChar(CP_UTF8, 0, g_url, -1, wurl, 600);
@@ -299,7 +306,7 @@ int app_run(void)
     wc.lpfnWndProc = WndProc;
     wc.hInstance = GetModuleHandleW(NULL);
     wc.lpszClassName = L"SonarApp";
-    wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+    wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1));
     wc.hIconSm = wc.hIcon;

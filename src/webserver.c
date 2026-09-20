@@ -922,21 +922,13 @@ static void emit_tiers_locked(SB *out, uint64_t *recycle_bytes, uint64_t *recycl
     snprintf(num, sizeof num, "%llu", (unsigned long long)tot.green);
     sb_add(out, num);
     sb_add(out, ",\"items\":[");
-    const char *heads[3] = { NULL, "]},\"yellow\":{\"total\":[TOT],\"items\":[",
-                             "]},\"red\":{\"total\":[TOT],\"items\":[" };
     for (int bucket = 0; bucket < 3; bucket++) {
         if (bucket > 0) {
-            const char *h = heads[bucket];
-            char tmp[160];
-            snprintf(tmp, sizeof tmp, "%s", h);
-            char *totpos = strstr(tmp, "[TOT]");
-            snprintf(num, sizeof num, "%llu",
+            /* 直接格式化拼接（原来用 [TOT] 占位再就地替换，既容易被截断又难读） */
+            char tmp[192];
+            snprintf(tmp, sizeof tmp, "]},\"%s\":{\"total\":%llu,\"items\":[",
+                     bucket == 1 ? "yellow" : "red",
                      (unsigned long long)(bucket == 1 ? tot.yellow : tot.red));
-            if (totpos) {
-                char tail[80];
-                snprintf(tail, sizeof tail, "%s", totpos + 5);
-                snprintf(totpos, 24, "%s%s", num, tail);
-            }
             sb_add(out, tmp);
         }
         /* 类别按合计大小降序逐张输出（选择法），输出完释放 */
