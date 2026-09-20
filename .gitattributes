@@ -5,3 +5,5 @@
 *.zip binary
 *.exe binary
 *.glb binary
+*.dll binary
+third_party/WebView2.h -text

@@ -1,0 +1,351 @@
+/* appwin.c —— 把界面装进一个真正的应用窗口（不再开浏览器标签页）。
+ *
+ * 做法：窗口 + WebView2（Windows 自带的 Edge 内核，系统组件，不用装）。
+ * 界面本身没变——还是那套 HTML/CSS/JS、那套本机 HTTP 接口、那套令牌与加密资源；
+ * 变的是"显示在哪"：以前是浏览器标签页，现在是这个程序自己的窗口（有自己的图标、
+ * 标题栏、任务栏项，窗口标题跟着页面标题走）。
+ *
+ * 几个工程决定：
+ *  ① 服务端照旧起在本机回环（页面还是从 127.0.0.1 取），所以接口代码一行没改，
+ *    验收脚本也不用动；用户看不到任何浏览器/地址栏。
+ *  ② WebView2Loader.dll 不额外发文件：它是数据、编在 exe 里，首次运行释放到
+ *    %LOCALAPPDATA%\cmchen-sonar\，仍然单文件分发。
+ *  ③ WebView2 不可用时返回失败，由 main 回退到原来的"起服务 + 开浏览器"。
+ *  ④ 顺手关掉右键菜单与 F12 开发者工具（和"防扒界面代码"是一路的）；调试时设 DS_DEVTOOLS=1。 */
+#define WIN32_LEAN_AND_MEAN 1
+#include "appwin.h"
+#include "fsutil.h"
+#include "webserver.h"
+#include <windows.h>
+#include <shellapi.h>
+#include <objbase.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "WebView2.h"
+
+typedef HRESULT(STDAPICALLTYPE *FnCreateEnv)(
+    PCWSTR, PCWSTR, ICoreWebView2EnvironmentOptions *,
+    ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *);
+
+static HWND g_hwnd;
+
+void *app_main_hwnd(void) { return (void *)g_hwnd; }
+static ICoreWebView2Controller *g_ctl;
+static ICoreWebView2 *g_wv;
+static int g_ready;          /* 环境/控制器就绪 */
+static int g_failed;
+static LONG g_ref = 1;
+
+/* ---------- 资源里带着的 WebView2Loader.dll：释放到 %LOCALAPPDATA%\cmchen-sonar ---------- */
+#define IDR_WV2LOADER 2
+
+static int extract_loader(wchar_t *out_path, size_t out_cch)
+{
+    /* 先看 exe 同目录有没有（开发时直接拷一份更省事），有就直接用 */
+    wchar_t exe[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        wchar_t *slash = wcsrchr(exe, L'\\');
+        if (slash) {
+            wcscpy(slash + 1, L"WebView2Loader.dll");
+            if (GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES) {
+                wcsncpy(out_path, exe, out_cch - 1);
+                out_path[out_cch - 1] = 0;
+                return 0;
+            }
+        }
+    }
+    HRSRC res = FindResourceW(NULL, MAKEINTRESOURCEW(IDR_WV2LOADER), RT_RCDATA);
+    if (!res) return -1;
+    DWORD size = SizeofResource(NULL, res);
+    HGLOBAL hg = LoadResource(NULL, res);
+    const void *data = hg ? LockResource(hg) : NULL;
+    if (!data || size == 0) return -1;
+    wchar_t dir[MAX_PATH];
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH)) return -1;
+    wcscat(dir, L"\\cmchen-sonar");
+    CreateDirectoryW(dir, NULL);
+    wchar_t path[MAX_PATH * 2];
+    _snwprintf(path, MAX_PATH * 2, L"%s\\WebView2Loader.dll", dir);
+    /* 已存在且大小一致就不重写（避免每次启动都动文件） */
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (GetFileAttributesExW(path, GetFileExInfoStandard, &fad) &&
+        fad.nFileSizeLow == size) {
+        wcsncpy(out_path, path, out_cch - 1);
+        out_path[out_cch - 1] = 0;
+        return 0;
+    }
+    HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return -1;
+    DWORD wrote = 0;
+    BOOL ok = WriteFile(f, data, size, &wrote, NULL);
+    CloseHandle(f);
+    if (!ok || wrote != size) return -1;
+    wcsncpy(out_path, path, out_cch - 1);
+    out_path[out_cch - 1] = 0;
+    return 0;
+}
+
+/* ---------- 回调对象 ---------- */
+static HRESULT STDMETHODCALLTYPE ctl_qi(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *t, REFIID r, void **p);
+static ULONG STDMETHODCALLTYPE ctl_addref(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *t);
+static ULONG STDMETHODCALLTYPE ctl_release(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *t);
+static HRESULT STDMETHODCALLTYPE title_qi(ICoreWebView2DocumentTitleChangedEventHandler *t, REFIID r, void **p);
+static ULONG STDMETHODCALLTYPE title_addref(ICoreWebView2DocumentTitleChangedEventHandler *t);
+static ULONG STDMETHODCALLTYPE title_release(ICoreWebView2DocumentTitleChangedEventHandler *t);
+
+static HRESULT STDMETHODCALLTYPE env_qi(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *t, REFIID r, void **p)
+{ (void)r; *p = t; return S_OK; }
+static ULONG STDMETHODCALLTYPE env_addref(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *t)
+{ (void)t; return (ULONG)InterlockedIncrement(&g_ref); }
+static ULONG STDMETHODCALLTYPE env_release(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *t)
+{ (void)t; return (ULONG)InterlockedDecrement(&g_ref); }
+static HRESULT STDMETHODCALLTYPE ctl_invoke(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *t,
+                                            HRESULT hr, ICoreWebView2Controller *ctl);
+
+static char g_url[512];   /* 服务端就绪后填进来的完整地址 */
+
+static HRESULT STDMETHODCALLTYPE env_invoke(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *t,
+                                            HRESULT hr, ICoreWebView2Environment *env)
+{
+    (void)t;
+    if (FAILED(hr) || !env) { g_failed = 1; PostMessageW(g_hwnd, WM_CLOSE, 0, 0); return S_OK; }
+    env->lpVtbl->AddRef(env);
+    static ICoreWebView2CreateCoreWebView2ControllerCompletedHandlerVtbl cvt = {
+        ctl_qi, ctl_addref, ctl_release, ctl_invoke };
+    static ICoreWebView2CreateCoreWebView2ControllerCompletedHandler ch;
+    ch.lpVtbl = &cvt;
+    g_ctl = NULL;
+    if (FAILED(env->lpVtbl->CreateCoreWebView2Controller(env, g_hwnd, &ch))) {
+        g_failed = 1;
+        PostMessageW(g_hwnd, WM_CLOSE, 0, 0);
+    }
+    return S_OK;
+}
+static ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandlerVtbl g_envvt = {
+    env_qi, env_addref, env_release, env_invoke };
+
+static HRESULT STDMETHODCALLTYPE ctl_qi(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *t, REFIID r, void **p)
+{ (void)r; *p = t; return S_OK; }
+static ULONG STDMETHODCALLTYPE ctl_addref(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *t)
+{ (void)t; return (ULONG)InterlockedIncrement(&g_ref); }
+static ULONG STDMETHODCALLTYPE ctl_release(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *t)
+{ (void)t; return (ULONG)InterlockedDecrement(&g_ref); }
+static HRESULT STDMETHODCALLTYPE title_invoke(ICoreWebView2DocumentTitleChangedEventHandler *t, ICoreWebView2 *s, IUnknown *a);
+
+static HRESULT STDMETHODCALLTYPE ctl_invoke(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *t,
+                                            HRESULT hr, ICoreWebView2Controller *ctl)
+{
+    (void)t;
+    if (FAILED(hr) || !ctl) { g_failed = 1; PostMessageW(g_hwnd, WM_CLOSE, 0, 0); return S_OK; }
+    g_ctl = ctl;
+    g_ctl->lpVtbl->AddRef(g_ctl);
+    RECT rc;
+    GetClientRect(g_hwnd, &rc);
+    g_ctl->lpVtbl->put_Bounds(g_ctl, rc);
+    g_ctl->lpVtbl->put_IsVisible(g_ctl, TRUE);
+    if (FAILED(g_ctl->lpVtbl->get_CoreWebView2(g_ctl, &g_wv)) || !g_wv) {
+        g_failed = 1;
+        PostMessageW(g_hwnd, WM_CLOSE, 0, 0);
+        return S_OK;
+    }
+    /* 界面代码保护：默认关掉右键菜单与开发者工具；DS_DEVTOOLS=1 时保留（调试用） */
+    const char *dev = getenv("DS_DEVTOOLS");
+    int keep_tools = (dev && dev[0] == '1');
+    ICoreWebView2Settings *st = NULL;
+    if (SUCCEEDED(g_wv->lpVtbl->get_Settings(g_wv, &st)) && st) {
+        st->lpVtbl->put_AreDefaultContextMenusEnabled(st, keep_tools ? TRUE : FALSE);
+        st->lpVtbl->put_AreDevToolsEnabled(st, keep_tools ? TRUE : FALSE);
+        st->lpVtbl->put_IsStatusBarEnabled(st, FALSE);
+        st->lpVtbl->put_AreDefaultScriptDialogsEnabled(st, TRUE);  /* 页面里有 alert/confirm 兜底 */
+        st->lpVtbl->Release(st);
+    }
+    static ICoreWebView2DocumentTitleChangedEventHandlerVtbl tvt = {
+        title_qi, title_addref, title_release, title_invoke };
+    static ICoreWebView2DocumentTitleChangedEventHandler th;
+    th.lpVtbl = &tvt;
+    EventRegistrationToken tok;
+    g_wv->lpVtbl->add_DocumentTitleChanged(g_wv, &th, &tok);
+    if (g_url[0]) {
+        wchar_t wurl[600];
+        MultiByteToWideChar(CP_UTF8, 0, g_url, -1, wurl, 600);
+        g_wv->lpVtbl->Navigate(g_wv, wurl);
+    }
+    g_ready = 1;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE title_qi(ICoreWebView2DocumentTitleChangedEventHandler *t, REFIID r, void **p)
+{ (void)r; *p = t; return S_OK; }
+static ULONG STDMETHODCALLTYPE title_addref(ICoreWebView2DocumentTitleChangedEventHandler *t)
+{ (void)t; return (ULONG)InterlockedIncrement(&g_ref); }
+static ULONG STDMETHODCALLTYPE title_release(ICoreWebView2DocumentTitleChangedEventHandler *t)
+{ (void)t; return (ULONG)InterlockedDecrement(&g_ref); }
+static HRESULT STDMETHODCALLTYPE title_invoke(ICoreWebView2DocumentTitleChangedEventHandler *t, ICoreWebView2 *s, IUnknown *a)
+{
+    (void)t; (void)a;
+    LPWSTR title = NULL;
+    if (SUCCEEDED(s->lpVtbl->get_DocumentTitle(s, &title)) && title && title[0]) {
+        SetWindowTextW(g_hwnd, title);   /* 窗口标题跟着页面走：外部可据此判断"页面真的跑起来了" */
+        CoTaskMemFree(title);
+    }
+    return S_OK;
+}
+
+/* 页面里点外链不能开出新窗口（这程序没有"浏览网页"这回事） */
+static HRESULT STDMETHODCALLTYPE nw_qi(ICoreWebView2NewWindowRequestedEventHandler *t, REFIID r, void **p);
+static ULONG STDMETHODCALLTYPE nw_addref(ICoreWebView2NewWindowRequestedEventHandler *t);
+static ULONG STDMETHODCALLTYPE nw_release(ICoreWebView2NewWindowRequestedEventHandler *t);
+static HRESULT STDMETHODCALLTYPE nw_invoke(ICoreWebView2NewWindowRequestedEventHandler *t,
+                                           ICoreWebView2 *s, ICoreWebView2NewWindowRequestedEventArgs *a)
+{
+    (void)t; (void)s;
+    a->lpVtbl->put_Handled(a, TRUE);
+    return S_OK;
+}
+static ICoreWebView2NewWindowRequestedEventHandlerVtbl g_nwvt = { nw_qi, nw_addref, nw_release, nw_invoke };
+static HRESULT STDMETHODCALLTYPE nw_qi(ICoreWebView2NewWindowRequestedEventHandler *t, REFIID r, void **p)
+{ (void)r; *p = t; return S_OK; }
+static ULONG STDMETHODCALLTYPE nw_addref(ICoreWebView2NewWindowRequestedEventHandler *t)
+{ (void)t; return (ULONG)InterlockedIncrement(&g_ref); }
+static ULONG STDMETHODCALLTYPE nw_release(ICoreWebView2NewWindowRequestedEventHandler *t)
+{ (void)t; return (ULONG)InterlockedDecrement(&g_ref); }
+
+/* ---------- 窗口 ---------- */
+static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    switch (m) {
+        case WM_SIZE:
+            if (g_ctl) {
+                RECT rc;
+                GetClientRect(h, &rc);
+                g_ctl->lpVtbl->put_Bounds(g_ctl, rc);
+            }
+            return 0;
+        case WM_GETMINMAXINFO: {
+            MINMAXINFO *mm = (MINMAXINFO *)l;
+            mm->ptMinTrackSize.x = 900;
+            mm->ptMinTrackSize.y = 620;
+            return 0;
+        }
+        case WM_CLOSE:
+            DestroyWindow(h);
+            return 0;
+        case WM_DESTROY:
+            if (g_ctl) { g_ctl->lpVtbl->Close(g_ctl); g_ctl = NULL; }
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+static void enable_dpi_awareness(void)
+{
+    /* 动态取：老系统没有这个 API 就跳过（不拖累启动） */
+    typedef BOOL (WINAPI *PfnCtx)(void *);
+    HMODULE u = GetModuleHandleW(L"user32.dll");
+    if (!u) return;
+    PfnCtx f = (PfnCtx)(void *)GetProcAddress(u, "SetProcessDpiAwarenessContext");
+    if (f) f((void *)-4);            /* DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 */
+}
+
+/* 已经有了就把旧窗口拎到前面，别开第二个（重复双击不该开出一堆窗口） */
+static HWND find_existing(void)
+{
+    static const wchar_t *cls = L"SonarApp";
+    return FindWindowW(cls, NULL);
+}
+
+int app_run(void)
+{
+    SetConsoleOutputCP(65001);
+    /* 服务端照旧只绑回环；关掉"自动开浏览器"——界面进我们自己的窗口 */
+    _putenv("DS_NO_OPEN=1");
+
+    HWND prev = find_existing();
+    if (prev) {
+        ShowWindow(prev, SW_RESTORE);
+        SetForegroundWindow(prev);
+        printf("APP_ALREADY_RUNNING\n");
+        fflush(stdout);
+        return 0;
+    }
+
+    wchar_t loader[MAX_PATH * 2];
+    if (extract_loader(loader, MAX_PATH * 2) != 0) {
+        printf("APP_FALLBACK no WebView2Loader\n");
+        return 1;
+    }
+    HMODULE ld = LoadLibraryW(loader);
+    if (!ld) { printf("APP_FALLBACK load loader failed\n"); return 1; }
+    FnCreateEnv create_env = (FnCreateEnv)(void *)GetProcAddress(ld, "CreateCoreWebView2EnvironmentWithOptions");
+    if (!create_env) { printf("APP_FALLBACK no entry point\n"); return 1; }
+
+    /* 先起服务：拿到真实端口再让窗口去加载（服务跑在别的线程上，UI 线程留着跑消息循环） */
+    if (web_serve_background(0, NULL, g_url, sizeof g_url, 8000) != 0) {
+        printf("APP_FALLBACK server not ready\n");
+        return 1;
+    }
+    printf("APP_SERVE %s\n", g_url);
+    fflush(stdout);
+
+    enable_dpi_awareness();
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+
+    WNDCLASSEXW wc;
+    memset(&wc, 0, sizeof wc);
+    wc.cbSize = sizeof wc;
+    wc.lpfnWndProc = WndProc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"SonarApp";
+    wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1));
+    wc.hIconSm = wc.hIcon;
+    RegisterClassExW(&wc);
+    /* 居中显示：按工作区算，别盖住任务栏 */
+    RECT wa;
+    int w = 1240, h = 860;
+    if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
+        int x = wa.left + ((wa.right - wa.left) - w) / 2;
+        int y = wa.top + ((wa.bottom - wa.top) - h) / 2;
+        g_hwnd = CreateWindowExW(0, L"SonarApp", L"cmchen Sonar", WS_OVERLAPPEDWINDOW,
+                                 x, y, w, h, NULL, NULL, wc.hInstance, NULL);
+    } else {
+        g_hwnd = CreateWindowExW(0, L"SonarApp", L"cmchen Sonar", WS_OVERLAPPEDWINDOW,
+                                 CW_USEDEFAULT, CW_USEDEFAULT, w, h,
+                                 NULL, NULL, wc.hInstance, NULL);
+    }
+    if (!g_hwnd) { printf("APP_FALLBACK create window failed\n"); return 1; }
+    ShowWindow(g_hwnd, SW_SHOW);
+    UpdateWindow(g_hwnd);
+    /* 黑窗藏起来：这是个应用窗口，不该同时杵着一个控制台。调试时设 DS_CONSOLE=1 留着 */
+    const char *keepc = getenv("DS_CONSOLE");
+    if (!(keepc && keepc[0] == '1')) {
+        HWND con = GetConsoleWindow();
+        if (con) ShowWindow(con, SW_HIDE);
+    }
+
+    /* 用户数据目录放 LOCALAPPDATA（正常应用该有的位置），不在程序目录留东西 */
+    wchar_t udf[MAX_PATH];
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", udf, MAX_PATH)) udf[0] = 0;
+    wcscat(udf, L"\\cmchen-sonar\\wv2");
+    CreateDirectoryW(udf, NULL);
+
+    static ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler eh;
+    eh.lpVtbl = &g_envvt;
+    if (FAILED(create_env(NULL, udf, NULL, &eh))) {
+        printf("APP_FALLBACK create env failed\n");
+        DestroyWindow(g_hwnd);
+        return 1;
+    }
+
+    MSG msg;
+    while (GetMessageW(&msg, NULL, 0, 0)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+    if (g_failed) { printf("APP_FALLBACK webview init failed\n"); return 1; }
+    printf("APP_EXIT\n");
+    fflush(stdout);
+    (void)g_ready;
+    return 0;
+}

@@ -1,9 +1,13 @@
 /* cmchen Sonar — 应用图标与版本信息（windres 编译） */
 1 ICON "assets/app.ico"
 
+/* WebView2 的官方 loader：编进 exe，首次运行释放到 %LOCALAPPDATA%\cmchen-sonar\，
+   分发仍然只有一个文件。它只负责把系统里那份 Edge 内核找出来并调起来。 */
+2 RCDATA "third_party/WebView2Loader.dll"
+
 1 VERSIONINFO
-FILEVERSION     1,3,0,0
-PRODUCTVERSION  1,3,0,0
+FILEVERSION     1,4,0,0
+PRODUCTVERSION  1,4,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -11,8 +15,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "cmchen Sonar - 磁盘空间管家"
       VALUE "ProductName",     "cmchen Sonar"
-      VALUE "FileVersion",     "1.3.0.0"
-      VALUE "ProductVersion",  "1.3.0.0"
+      VALUE "FileVersion",     "1.4.0.0"
+      VALUE "ProductVersion",  "1.4.0.0"
       VALUE "OriginalFilename","cmchen-sonar.exe"
       VALUE "LegalCopyright",  "cmchen"
     END

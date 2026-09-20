@@ -14,6 +14,7 @@
 #include "webserver.h"
 #include "webassets.h"
 #include "webcrypt.h"
+#include "appwin.h"
 
 /* FNV-1a 32 位指纹：内嵌资源自检用（与 tools/asset_manifest.json 里的值一致） */
 static unsigned fnv1a32(const unsigned char *d, size_t n)
@@ -62,8 +63,14 @@ int main(void)
     if (!args_parse(&a)) { printf("args fail\n"); return 3; }
     int rc = 0;
     if (a.argc == 1) {
-        /* 双击/无参数 = 直接起本机网页服务（自动挑端口并开浏览器） */
-        rc = web_serve(0, NULL);
+        /* 双击/无参数 = 打开本程序自己的应用窗口（界面在内嵌的 WebView2 里跑）。
+         * WebView2 用不了（老系统没装 Edge 内核）才退回"起本机服务 + 开浏览器"。 */
+        rc = app_run();
+        if (rc) {
+            printf("APP_FALLBACK -> 改用浏览器打开\n");
+            fflush(stdout);
+            rc = web_serve(0, NULL);
+        }
         if (rc) printf("SERVE_EXIT %d\n", rc);
     } else if (a.argc >= 4 && strcmp(a.argv[1], "--dump-json") == 0) {
         Scanner *s = scan_begin(a.argv[2]);

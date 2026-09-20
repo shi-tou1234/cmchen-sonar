@@ -290,6 +290,10 @@ typedef struct {
 
 static Srv g_srv;
 
+/* 应用窗口宿主用：服务 listen 成功后放行，并把完整地址交出来 */
+static HANDLE g_ready_ev;
+static char g_endpoint[256];
+
 /* ---------- 删除作业（跑在后台线程上） ----------
  * 为什么必须挪到线程里：回收站操作是"按文件"的——删一个装了几万个文件的 Temp 目录
  * 要几十秒。HTTP 服务是单线程顺序处理的，这几十秒里页面连进度都问不到、心跳也发不进，
@@ -1530,6 +1534,32 @@ static int under_scanned_root(const char *path_utf8, int allow_root)
     return ok;
 }
 
+typedef struct { int port; const char *root; } ServeArgs;
+static DWORD WINAPI serve_thread(LPVOID arg)
+{
+    ServeArgs *a = (ServeArgs *)arg;
+    web_serve(a->port, a->root);
+    return 0;
+}
+
+/* 起一个线程跑 web_serve，等它 listen 就绪后把完整地址（含令牌）拷给调用方。
+ * 应用窗口宿主用它：UI 线程要留着跑消息循环，服务只能在别的线程上。 */
+int web_serve_background(int port, const char *autostart_root, char *out_url, size_t outsz, int wait_ms)
+{
+    static ServeArgs args;
+    args.port = port;
+    args.root = autostart_root;
+    g_endpoint[0] = 0;
+    g_ready_ev = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!g_ready_ev) return 1;
+    HANDLE h = CreateThread(NULL, 0, serve_thread, &args, 0, NULL);
+    if (!h) return 1;
+    CloseHandle(h);
+    if (WaitForSingleObject(g_ready_ev, (DWORD)wait_ms) != WAIT_OBJECT_0 || !g_endpoint[0]) return 1;
+    if (out_url && outsz) snprintf(out_url, outsz, "%s", g_endpoint);
+    return 0;
+}
+
 /* ---------- 主入口 ---------- */
 int web_serve(int port, const char *autostart_root_utf8)
 {
@@ -1601,6 +1631,9 @@ int web_serve(int port, const char *autostart_root_utf8)
     if (listen(ls, 8) != 0) { printf("SERVE_FAIL listen\n"); return 1; }
     printf("SERVE http://127.0.0.1:%d/?t=%s webroot=%s\n", real_port, g_token, g_srv.webroot);
     fflush(stdout);
+    /* 应用窗口那条路要拿真实端口：把完整地址交出去并放行等待者 */
+    snprintf(g_endpoint, sizeof g_endpoint, "http://127.0.0.1:%d/?t=%s", real_port, g_token);
+    if (g_ready_ev) SetEvent(g_ready_ev);
     if (!getenv("DS_NO_OPEN")) {
         char url[192];
         snprintf(url, sizeof url, "http://127.0.0.1:%d/?t=%s", real_port, g_token);

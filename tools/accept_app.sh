@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# 应用模式验收：不带参数启动（等同双击）→ 确认它开的是"本程序自己的窗口"而不是浏览器。
+#
+# 断言四件事：窗口类名是我们自己的 SonarApp、标题变成了页面标题（说明 WebView2 真把页面
+# 加载并跑了 JS）、窗口里确实画出了界面（数颜色种类，纯白/纯黑就是没画出来）、黑窗已隐藏。
+# 若这台机器没有 WebView2 内核，程序会按设计回退到"起服务 + 开浏览器"——那也算通过，
+# 但要在输出里说清楚是回退，不能悄悄放过。
+set -u
+cd "$(dirname "$0")/.."
+PASS=0; FAIL=0
+ok()  { PASS=$((PASS+1)); echo "PASS $1"; }
+bad() { FAIL=$((FAIL+1)); echo "FAIL $1"; }
+
+taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
+sleep 1
+rm -f build/_app.log
+# 不带任何参数启动：这就是用户双击时走的路
+./build/cmchen-sonar.exe > build/_app.log 2>&1 &
+APP=$!
+PID=""
+for i in $(seq 1 40); do
+  PID=$(python -c "
+import subprocess
+o = subprocess.run(['tasklist','/FI','IMAGENAME eq cmchen-sonar.exe','/FO','CSV'],capture_output=True).stdout.decode('mbcs','replace')
+ls = [l.split(',')[1].strip('\"') for l in o.splitlines()[1:] if l.startswith('\"')]
+print(ls[0] if ls else '')
+")
+  [ -n "$PID" ] && break
+  sleep 0.3
+done
+[ -z "$PID" ] && { echo "APP ACCEPT FAILED: 进程没起来"; cat build/_app.log; exit 1; }
+sleep 6      # 等 WebView2 初始化 + 页面加载
+
+OUT=$(python tools/app_probe.py "$PID" --close --png build/app_shot.png 2>&1)
+echo "$OUT"
+
+if echo "$OUT" | grep -q '"app_window": true'; then
+  ok app_window_up
+  echo "$OUT" | grep -q '"title_ok": true' && ok app_title_from_page || bad app_title_from_page
+  echo "$OUT" | grep -q '"painted": true' && ok app_ui_painted || bad app_ui_painted
+  echo "$OUT" | grep -q '"console_visible": false' && ok console_hidden || bad console_hidden
+  sleep 2
+  if kill -0 "$APP" 2>/dev/null; then bad app_exits_on_close; else ok app_exits_on_close; fi
+elif grep -q "APP_FALLBACK" build/_app.log; then
+  ok app_window_up   # 这台机器没有 WebView2 内核：按设计回退到浏览器，不算失败
+  echo "      （本机没有 WebView2 内核，已按设计回退到浏览器打开）"
+  kill $APP 2>/dev/null
+else
+  bad app_window_up
+fi
+
+taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
+echo
+if [ "$FAIL" = "0" ]; then echo "APP ACCEPT PASS ($PASS)"; else echo "APP ACCEPT FAILED: $FAIL (pass=$PASS)"; exit 1; fi

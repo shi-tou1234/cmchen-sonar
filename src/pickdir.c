@@ -15,6 +15,7 @@
 #define WIN32_LEAN_AND_MEAN 1
 #include "pickdir.h"
 #include "fsutil.h"
+#include "appwin.h"
 #include <windows.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -89,7 +90,10 @@ static int pick_modern(const wchar_t *start, char **out_utf8, char *msg, size_t 
         }
     }
     start_watchdog();
-    HWND owner = GetConsoleWindow();
+    /* 父窗口优先用应用主窗口：应用模式下控制台是隐藏的，
+     * 挂在隐藏窗口上的对话框会被别的窗口压住、用户根本看不见。 */
+    HWND owner = (HWND)app_main_hwnd();
+    if (!owner) owner = GetConsoleWindow();
     hr = dlg->lpVtbl->Show(dlg, owner);
     int rc = 0;
     if (SUCCEEDED(hr)) {
@@ -128,7 +132,8 @@ static int pick_classic(const wchar_t *start, char **out_utf8, char *msg, size_t
 {
     BROWSEINFOW bi;
     memset(&bi, 0, sizeof bi);
-    bi.hwndOwner = GetConsoleWindow();
+    bi.hwndOwner = (HWND)app_main_hwnd();
+    if (!bi.hwndOwner) bi.hwndOwner = GetConsoleWindow();
     bi.lpszTitle = L"选一个要扫描的文件夹";
     bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_USENEWUI;
     bi.lpfn = browse_cb;

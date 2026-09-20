@@ -8,4 +8,9 @@
 
 int web_serve(int port, const char *autostart_root_utf8);
 
+/* 起一个后台线程跑 web_serve，等 listen 就绪后把完整地址（含令牌）交给调用方。
+ * 应用窗口宿主（appwin.c）用它：UI 线程要留着跑消息循环。
+ * 返回 0=就绪；非 0=超时或起不来。 */
+int web_serve_background(int port, const char *autostart_root, char *out_url, size_t outsz, int wait_ms);
+
 #endif

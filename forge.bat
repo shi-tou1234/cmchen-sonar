@@ -11,7 +11,7 @@ set OBJCOPY=D:\mingw64\bin\objcopy.exe
 set FLAGS=-std=c99 -O2 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -D_WIN32_WINNT=0x0A00
 set HARDEN=-fno-ident -fno-asynchronous-unwind-tables -fno-unwind-tables -ffunction-sections -fdata-sections
 set LDX=-static -s -Wl,--gc-sections -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va
-set CORE=src\fsutil.c src\cli_wargs.c src\plan.c src\scan.c src\topk.c src\treemap.c src\dedup.c src\xxh_impl.c src\rules.c src\trash.c src\purge.c src\pickdir.c src\snap.c src\webcrypt.c
+set CORE=src\fsutil.c src\cli_wargs.c src\plan.c src\scan.c src\topk.c src\treemap.c src\dedup.c src\xxh_impl.c src\rules.c src\trash.c src\purge.c src\pickdir.c src\snap.c src\webcrypt.c src\appwin.c
 set CLI_SRC=%CORE% src\webserver.c src\webassets.c src\dsight.c
 if not exist build mkdir build
 
