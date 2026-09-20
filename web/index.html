@@ -37,6 +37,13 @@
       <button id="side-newscan" class="ghost-btn mini">换一种扫描</button>
       <button id="side-rescan" class="ghost-btn mini hidden">↻ 重新扫描</button>
     </div>
+    <!-- 长期好习惯：放进侧栏、常驻可见；只留三句最要紧的 -->
+    <div class="side-notes" id="longterm">
+      <div class="side-notes-title">长期好习惯</div>
+      <p>回收站要<b>清空</b>才真正释放空间。</p>
+      <p>大文件搬去移动硬盘或网盘。</p>
+      <p>不用的软件走「设置 → 应用 → 卸载」。</p>
+    </div>
   </nav>
 
   <main class="page">
@@ -106,7 +113,7 @@
   <section class="card panel hidden" id="treemap">
     <div class="kicker"><span class="no">04</span>空间地图</div>
     <h2 class="card-title">空间地图 <span class="count-badge" data-field="tmcount"></span></h2>
-    <p class="muted tm-lead">方块面积＝占地方的大小，颜色＝能不能删：🟢 可自动清理 · 🟡 需人工判断 · 🔴 谨慎清理 · 蓝灰是文件夹 · 纸灰是其他文件。
+    <p class="muted tm-lead">方块面积＝占地方的大小，颜色＝能不能删：🟢 可自动清理 · 🟡 需人工判断 · 🔴 谨慎清理 · 纸灰是其他文件；文件夹按「里面最主要的档」上色（蓝灰＝里面没什么可清的），📁 表示它是文件夹。
       <b>点方块钻进去</b>（或按 Tab 选、回车进）；点「其余」或最下面那行按钮，打开这一层的清单。</p>
     <div id="tm-roots" class="tm-roots"></div>
     <div id="tm-crumbs" class="crumbs"></div>
@@ -155,17 +162,6 @@
     </details>
   </template>
 
-  <!-- 长期好习惯：不进目录栏，永远显示在最底层 -->
-  <section class="card lt-always" id="longterm">
-    <div class="kicker">长期好习惯</div>
-    <h2 class="card-title">长期好习惯</h2>
-    <ul class="lt-list">
-      <li>回收站里的东西<b>要清空才真正释放空间</b>；删除前想清楚，进去的还能还原。</li>
-      <li>大视频、老照片搬去移动硬盘或网盘，本机只留常用的。</li>
-      <li>不用的软件走「设置 → 应用 → 卸载」，别直接删文件夹。</li>
-      <li>开发缓存的工具都有官方清理入口，定期跑一次最稳。</li>
-    </ul>
-  </section>
 
   <footer class="foot">
     <span class="rule"></span>

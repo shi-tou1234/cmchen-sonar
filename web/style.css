@@ -718,10 +718,12 @@ html.ds-anim body { animation: ds-settle 0.36s ease-out both; }
 .tm-yellow { --tm-hue: var(--yellow); }
 .tm-red    { --tm-hue: var(--red); }
 .tm-none   { --tm-hue: #7d8a94; }              /* 其他文件＝冷灰，比目录更淡 */
-.tm-cell rect.tm-f { fill: color-mix(in srgb, var(--tm-hue) 44%, var(--paper)); }
-.tm-dir rect.tm-f  { fill: color-mix(in srgb, var(--tm-hue) 30%, var(--paper)); }
-.tm-none rect.tm-f { fill: color-mix(in srgb, var(--tm-hue) 16%, var(--paper)); }
-.tm-yellow rect.tm-f { fill: color-mix(in srgb, var(--tm-hue) 55%, var(--paper)); }
+/* 同色相 + 透明度：fill 用灯的本色，只靠透明度变淡 —— 地图上的绿就是三盏灯的那个绿，
+   而不是混了纸色之后另一个绿（之前颜色对不上灯，就是这一步混色造成的） */
+.tm-cell rect.tm-f { fill: var(--tm-hue); fill-opacity: .42; }
+.tm-dir rect.tm-f  { fill: var(--tm-hue); fill-opacity: .30; }
+.tm-none rect.tm-f { fill: var(--tm-hue); fill-opacity: .18; }
+.tm-yellow rect.tm-f { fill: var(--tm-hue); fill-opacity: .52; }
 .tm-agg rect.tm-f { fill: var(--paper); stroke: var(--line-2); stroke-dasharray: 6 4; }
 .tm-agg text.tm-n, .tm-agg text.tm-s { fill: var(--ink-3); }
 
@@ -749,11 +751,11 @@ html.ds-anim body { animation: ds-settle 0.36s ease-out both; }
   content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 3px;
   margin-right: 5px; vertical-align: -1px;
 }
-.lg-dir::before { background: color-mix(in srgb, var(--blue) 30%, var(--paper)); border: 1px solid color-mix(in srgb, var(--blue) 45%, transparent); }
-.lg-g::before { background: color-mix(in srgb, var(--green) 44%, var(--paper)); border: 1px solid color-mix(in srgb, var(--green) 55%, transparent); }
-.lg-y::before { background: color-mix(in srgb, var(--yellow) 55%, var(--paper)); border: 1px solid color-mix(in srgb, var(--yellow) 65%, transparent); }
-.lg-r::before { background: color-mix(in srgb, var(--red) 44%, var(--paper)); border: 1px solid color-mix(in srgb, var(--red) 55%, transparent); }
-.lg-n::before { background: color-mix(in srgb, #7d8a94 16%, var(--paper)); border: 1px solid color-mix(in srgb, #7d8a94 32%, transparent); }
+.lg-dir::before { background: var(--blue); opacity: .30; border: 1px solid color-mix(in srgb, var(--blue) 45%, transparent); }
+.lg-g::before { background: var(--green); opacity: .42; border: 1px solid color-mix(in srgb, var(--green) 55%, transparent); }
+.lg-y::before { background: var(--yellow); opacity: .52; border: 1px solid color-mix(in srgb, var(--yellow) 65%, transparent); }
+.lg-r::before { background: var(--red); opacity: .42; border: 1px solid color-mix(in srgb, var(--red) 55%, transparent); }
+.lg-n::before { background: #7d8a94; opacity: .18; border: 1px solid color-mix(in srgb, #7d8a94 32%, transparent); }
 .tm-legend .lg-more { color: var(--ink-3); }
 @media (prefers-reduced-motion: reduce) {
   .tm-cell rect.tm-f { animation: none; }
@@ -824,8 +826,18 @@ html.ds-anim body { animation: ds-settle 0.36s ease-out both; }
    比"旧内容一下消失、新内容硬顶上来"顺得多。不支持的环境退化成上面的 panel-in。
    （主题切换那套用的是 html.ds-vt，这里另起 ds-vt-panel，两套互不干扰。） */
 html.ds-vt-ok .panel.active:not(.hidden) { animation: none; }
-html.ds-vt-panel::view-transition-old(root) { animation: vt-panel-out .24s var(--eq) both; }
-html.ds-vt-panel::view-transition-new(root) { animation: vt-panel-in .32s var(--ex) both; }
+/* 给「内容区」和「目录栏」各一个快照名：
+   · 内容区 fade-slot：旧的淡出并朝来路退开、新的从对应方向淡入（方向感）
+   · 目录栏 side-slot：动画关掉 —— 侧栏钉住不动，只让当前项的底色随快照切换。
+     原来整个 root 一起位移 14px，连侧栏都跟着跳一下，看着就是一顿一顿的。 */
+main.page { view-transition-name: fade-slot; }
+.side { view-transition-name: side-slot; }
+html.ds-vt-panel::view-transition-old(fade-slot) { animation: vt-panel-out .26s var(--eq) both; }
+html.ds-vt-panel::view-transition-new(fade-slot) { animation: vt-panel-in .34s var(--ex) both; }
+html.ds-vt-panel::view-transition-old(side-slot),
+html.ds-vt-panel::view-transition-new(side-slot) { animation: none; }
+html.ds-vt-panel::view-transition-old(root),
+html.ds-vt-panel::view-transition-new(root) { animation: none; }
 @keyframes vt-panel-out { to { opacity: 0; transform: translateY(calc(var(--vt-shift, 10px) * -1)); } }
 @keyframes vt-panel-in { from { opacity: 0; transform: translateY(var(--vt-shift, 10px)); } }
 html.ds-vt-panel *, html.ds-vt-panel *::before, html.ds-vt-panel *::after { transition: none !important; }
@@ -881,10 +893,17 @@ html.ds-vt-panel .tm-cell rect.tm-f { animation: none !important; }
 .panel-ctx { border-left: 3px solid color-mix(in srgb, var(--gold) 55%, transparent); }
 .panel-ctx .kicker { color: var(--ink-3); letter-spacing: .06em; }
 
-/* ---------- 常驻最底：长期好习惯（不是栏目，永远显示在当前栏目下面） ---------- */
-.lt-always {
-  margin-top: 8px; background: color-mix(in srgb, var(--paper) 72%, transparent);
-  box-shadow: none; border-top: 1px dashed var(--line-2);
+
+/* ---------- 侧栏下方的小叮嘱（长期好习惯） ---------- */
+.side-notes {
+  margin: 14px 0 0 4px; padding: 9px 11px; border-radius: 10px;
+  background: color-mix(in srgb, var(--gold) 7%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--gold) 30%, transparent);
 }
-.lt-always .kicker { color: var(--ink-3); }
-.lt-always .lt-list li { color: var(--ink-2); }
+.side-notes-title {
+  font: 600 10.5px/1 var(--num); letter-spacing: .14em; color: var(--ink-3); margin-bottom: 6px;
+}
+.side-notes p { font-size: 11.5px; line-height: 1.6; color: var(--ink-2); margin: 0 0 3px; }
+.side-notes p:last-child { margin-bottom: 0; }
+.side-notes b { color: var(--accent-deep); }
+@media (max-width: 920px) { .side-notes { display: none; } }

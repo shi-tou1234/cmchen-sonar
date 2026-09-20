@@ -1444,6 +1444,38 @@ static void emit_snap_diff(SB *out)
     free(its);
 }
 
+/* 文件夹的灯：走一遍它内部的文件，按大小累计三档的占比，取最大的那一档（预算内）。
+ * 为什么这么做：一次扫描的根下面几乎全是文件夹——如果文件夹一律中性色，地图上就完全
+ * 看不到"能不能删"这件事（用户看到的只是一片灰）。给文件夹标出"里面主要是什么"，地图
+ * 才和三盏灯说同一套语言。预算用完就按看过的部分算，并在字段里标 approx。 */
+static void dir_tier_walk(const Scanner *s, int node, int depth, uint64_t cum[4], int *budget)
+{
+    if (depth > 64 || *budget <= 0) return;
+    const Node *nd = scan_node(s, node);
+    for (int ch = nd->first_child; ch >= 0 && *budget > 0; ch = scan_node(s, ch)->next_sib) {
+        --(*budget);
+        const Node *cn = scan_node(s, ch);
+        if (cn->is_dir) { dir_tier_walk(s, ch, depth + 1, cum, budget); continue; }
+        if (cn->size == 0) continue;
+        char *rel = scan_rel_path(s, ch);
+        Tier t = rel ? rules_tier_for_path(rel) : TIER_NONE;
+        free(rel);
+        if (t != TIER_NONE) cum[t] += cn->size;
+    }
+}
+
+static Tier dir_dominant_tier(const Scanner *s, int node, int *budget)
+{
+    uint64_t cum[4] = { 0, 0, 0, 0 };
+    dir_tier_walk(s, node, 0, cum, budget);
+    Tier best = TIER_NONE;
+    uint64_t bv = 0;
+    for (int t = TIER_GREEN; t <= TIER_RED; t++) {
+        if (cum[t] > bv) { bv = cum[t]; best = (Tier)t; }
+    }
+    return best;
+}
+
 /* GET /api/list?path=…：目录下钻——返回某已扫目录的子项（按大小降序，最多 100） */
 static void handle_list(SOCKET c, const char *query)
 {
@@ -1676,7 +1708,14 @@ static void handle_treemap(SOCKET c, const char *query)
                 Tier t = rel ? rules_tier_for_path(rel) : TIER_NONE;
                 sb_add(&out, ",\"tier\":"); sb_json_str(&out, rules_tier_name(t));
                 free(rel);
-            } else sb_add(&out, ",\"tier\":\"none\"");
+            } else {
+                /* 文件夹的灯＝里面文件里占比最大的那一档：这样地图上"哪里能腾空间"和
+                 * 三盏灯是同一套语言（蓝灰只留给"里面没什么可清"的文件夹）。 */
+                int budget = 20000;
+                Tier dt = dir_dominant_tier(hit, ch, &budget);
+                sb_add(&out, ",\"tier\":"); sb_json_str(&out, rules_tier_name(dt));
+                if (budget <= 0) sb_add(&out, ",\"approx\":1");   /* 没走完，如实标"大致" */
+            }
         }
         snprintf(num, sizeof num, ",\"size\":%llu,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}",
                  (unsigned long long)outs[i].size, items[i].rect.x, items[i].rect.y,

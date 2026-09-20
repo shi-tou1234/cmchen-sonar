@@ -136,7 +136,11 @@ def check(payload, lst, label):
             continue
         if j["size"] != i["size"]:
             fail("%s %s 的大小对不上：树图 %d / 清单 %d" % (label, i["name"], i["size"], j["size"]))
-        if (j.get("tier") or "none") != (i.get("tier") or "none"):
+        if i["dir"]:
+            # 文件夹的灯＝里面最主要的档，清单面板对目录一律报 "none"，所以这里查的是"值合法"
+            if (i.get("tier") or "none") not in ("none", "green", "yellow", "red"):
+                fail("%s %s 的灯不是合法值：%r" % (label, i["name"], i.get("tier")))
+        elif (j.get("tier") or "none") != (i.get("tier") or "none"):
             fail("%s %s 的灯对不上：树图 %s / 清单 %s" % (label, i["name"], i["tier"], j.get("tier")))
 
     # 9 「其余」块自洽
@@ -285,6 +289,15 @@ def live():
         _, tm = http_json(base, token, "/api/treemap?path=" + FIX)
         _, lst = http_json(base, token, "/api/list?path=" + FIX)
         n0 = check(tm, lst, "n=30")
+        # 抽查：fixture 里的 green/ yellow/ red/ 三个目录，颜色必须分别是对应的档
+        want = {"green": "green", "yellow": "yellow", "red": "red"}
+        got = {it["name"]: it.get("tier") for it in tm["items"] if it["dir"]}
+        for k, v in want.items():
+            if k in got and got[k] != v:
+                fail("文件夹 %s 的灯应是 %s，实际 %r（里面最主要的档没算对）" % (k, v, got[k]))
+        okd = [k for k in want if k in got and got[k] == want[k]]
+        if okd:
+            print("TM_PASS 文件夹按里面最主要的档上色：%s" % "、".join("%s→%s" % (k, want[k]) for k in sorted(okd)))
         if n0 == 0:
             print("TM_PASS n=30：%d 块，Σ面积=%d，Σ大小=%d/%d，没有看不见的字节"
                   % (len(tm["items"]), sum(area(i) for i in tm["items"]),

@@ -232,7 +232,7 @@ TM_JS = r"""
   let clicks = 0, drilled = 0;
   while (clicks < 4) {
     const cs = cells();
-    const ds = cs.filter(g => g.classList.contains("tm-dir"));
+    const ds = cs.filter(g => g.dataset.dir === "1");   // 用语义标记找文件夹：颜色会变，角色不会
     if (!ds.length || (clicks > 0 && cs.length >= 2)) break;
     out.clickedName = (ds[0].querySelector("title") || {}).textContent || "";
     const before = cur();
@@ -266,7 +266,7 @@ TM_JS = r"""
     else if (!out.hoverOff) out.fail = "鼠标移开后高亮没退掉";
   }
   // 文件方块：点它应当打开"这一层的清单"（删除按钮都在清单里，地图上没有删除按钮）
-  const files = cells().filter(g => !g.classList.contains("tm-dir") && !g.classList.contains("tm-agg"));
+  const files = cells().filter(g => g.dataset.dir !== "1" && g.dataset.agg !== "1");
   if (!out.fail && files.length) {
     fire(files[0]);
     await sleep(800);

@@ -695,8 +695,11 @@ function tmTip(ev, it, d) {
   const tip = $("tm-tip");
   const wrap = tip.parentElement.getBoundingClientRect();
   const pct = (it.size / tmTotal * 100).toFixed(1);
+  const TIER_TXT = { green: "可自动清理", yellow: "需人工判断", red: "谨慎清理" };
   const what = it.agg ? "其余项合在一起（点开看这一层的清单）"
-    : it.dir ? "文件夹（点它钻进去看里面）"
+    : it.dir ? (TIER_TXT[it.tier]
+        ? `📁 文件夹：里面主要是「${TIER_TXT[it.tier]}」的东西${it.approx ? "（大致）" : ""}——点它钻进去`
+        : "📁 文件夹：里面没什么可清的——点它钻进去")
       : it.tier === "green" ? "🟢 可自动清理"
         : it.tier === "yellow" ? "🟡 需人工判断"
           : it.tier === "red" ? "🔴 谨慎清理" : "其他文件";
@@ -773,13 +776,18 @@ async function tmDraw(path) {
     svg.innerHTML = `<text x="500" y="300" class="tm-empty">这一层没有能画的东西</text>`;
   } else {
     svg.innerHTML = cells.map((it, i) => {
-      const cls = it.agg ? "tm-agg" : (it.dir ? "tm-dir" : (TM_CLS[it.tier] || "tm-none"));
+      /* 文件夹也按「里面最主要的那一档」上色；只有里面没什么可清的文件夹才是蓝灰 */
+      const tcls = it.tier && it.tier !== "none" ? (TM_CLS[it.tier] || "") : "";
+      const cls = it.agg ? "tm-agg" : (tcls || (it.dir ? "tm-dir" : "tm-none"));
       const pct = (it.size / tmTotal * 100).toFixed(1);
       /* 标签规则（照着树图通行做法）：放不下就不写，别让字压到别的块上 */
-      const name = it.w >= 56 && it.h >= 22 ? tmClip(it.name, Math.floor((it.w - 18) / 7.4)) : "";
+      const ico = it.dir ? "📁 " : "";   /* 文件夹加个图标：颜色说的是"里面有什么"，图标说的是"这是文件夹" */
+      const name = it.w >= 56 && it.h >= 22
+        ? ico + tmClip(it.name, Math.floor((it.w - 18) / 7.4) - (it.dir ? 2 : 0)) : "";
       const big = it.w >= 26 && it.h >= 20;          /* 够大才画那圈发丝描边 */
       const sized = it.w >= 78 && it.h >= 46;        /* 尺寸标右下角，够高才不至于和名字挤在一起 */
-      let g = `<g class="tm-cell ${cls}" data-i="${i}" tabindex="0" role="button"` +
+      let g = `<g class="tm-cell ${cls}" data-i="${i}" data-dir="${it.dir ? 1 : 0}"` +
+        ` data-agg="${it.agg ? 1 : 0}" tabindex="0" role="button"` +
         ` aria-label="${esc(it.name)} ${human(it.size)}，占这一层 ${pct}%">` +
         `<rect class="tm-f" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="3"` +
         ` style="--d:${Math.min(i * 18, 400)}ms"></rect>`;
@@ -821,9 +829,10 @@ async function tmDraw(path) {
   }
   /* 图例只当颜色钥匙用：不把"文件夹"和里面的文件相加（那会重复计数，数字就不诚实了） */
   $("tm-legend").innerHTML =
-    `<span class="lg lg-dir">文件夹</span><span class="lg lg-g">可自动清理</span>` +
-    `<span class="lg lg-y">需人工判断</span><span class="lg lg-r">谨慎清理</span>` +
-    `<span class="lg lg-n">其他文件</span><span class="lg-more">这一层共 ${human(d.total || 0)}</span>`;
+    `<span class="lg lg-g">可自动清理</span><span class="lg lg-y">需人工判断</span>` +
+    `<span class="lg lg-r">谨慎清理</span><span class="lg lg-n">其他文件</span>` +
+    `<span class="lg lg-dir">没什么可清的文件夹</span>` +
+    `<span class="lg-more">这一层共 ${human(d.total || 0)} · 文件夹的颜色＝里面最主要的档</span>`;
 }
 
 /* ---------- 文件夹浏览（下钻） ---------- */
