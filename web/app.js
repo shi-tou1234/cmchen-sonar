@@ -54,7 +54,7 @@ function countup(el, target, fmt) {
 
 /* 界面版本：页脚会印出来。用户报问题时让 TA 念一下这行，
  * 就能立刻判断"是不是旧页面 / 旧 exe"——省掉一轮猜谜。 */
-const UI_VERSION = "1.2.1";
+const UI_VERSION = "1.3.0";
 
 /* 醒目横幅：页面和程序对不上（令牌失效 / 旧页面）时必须一眼看见下一步怎么办 */
 function showTopAlert(text) {
@@ -148,8 +148,45 @@ $("mode-custom").onclick = () => {
 };
 $("custom-go").onclick = () => {
   const p = $("custom-root").value.trim();
-  if (!p) { alert("先填一个文件夹路径"); return; }
+  if (!p) { toast("warn", "还没选文件夹", "点「浏览…」挑一个，或者直接把路径粘进输入框。"); return; }
   startScan("custom", p);
+};
+
+/* 浏览…：让本机程序弹出 Windows 原生的"选择文件夹"窗口。
+ * 为什么不能纯前端做：浏览器出于安全拿不到本机绝对路径（<input webkitdirectory> 只给相对路径），
+ * 所以这件事只能由服务端（本机进程）来弹，选完再把路径回传给页面。 */
+$("custom-pick").onclick = async () => {
+  const btn = $("custom-pick");
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "去窗口里选…";
+  const [r, t] = await api("/api/pick-folder", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ start: $("custom-root").value.trim() }),
+  });
+  if (!r.ok) {
+    let d = {}; try { d = JSON.parse(t); } catch (e) {}
+    toast("warn", "没能打开选择窗口", d.error || "可能已经有一个窗口开着了。");
+    btn.disabled = false; btn.textContent = old;
+    return;
+  }
+  for (;;) {
+    await new Promise((res) => setTimeout(res, 350));
+    let d = null;
+    try { const [, txt] = await api("/api/pick-folder-status"); d = JSON.parse(txt); } catch (e) { d = null; }
+    if (!d) continue;
+    if (!d.busy) {
+      if (d.result === "picked" && d.path) {
+        $("custom-root").value = d.path;
+        toast("ok", "已选中文件夹", d.path + "（点「扫这个文件夹」开始）");
+      } else if (d.result === "failed") {
+        toast("bad", "没能取到文件夹", d.error || "换一个位置再试。");
+      }
+      break;
+    }
+  }
+  btn.disabled = false;
+  btn.textContent = old;
 };
 
 async function startScan(mode, root) {

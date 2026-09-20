@@ -15,7 +15,7 @@
 3. 点 **快速扫描**（最快）或 **全盘扫描**（最全），等进度跑完
 4. 从上往下看报告，按建议清理；清理完点「↻ 重新扫描」刷新数字
 
-> 想只看某个文件夹？点「自定义…」填一个路径，比如 `D:\下载`。
+> 想只看某个文件夹？点「自定义…」，再点 **「浏览…」**——会弹出 Windows 自己的文件夹选择窗口（就是资源管理器里那个），选完路径自动填好；也可以直接手填。
 
 ---
 
@@ -71,6 +71,7 @@
 | 三级规则表 + 两级聚合 | 路径模式→绿/黄/红+四段人话；目录组→类别卡 | 只有"存在删除决策"的对象进灯；几十个 temp 目录在真盘上就是一张卡 |
 | winsock 手写 HTTP 服务 | 请求解析/路由/静态资源/JSON 全手写 | 一个 exe 自带界面；只绑 127.0.0.1；随机令牌 + Host 白名单 + CSP 三件套 |
 | AES-256 加密内嵌资源 | 界面四件套先 gzip 再 AES-CBC，密钥掩码存储、运行时还原，被调试就不解密 | 防"用十六进制工具把前端源码直接扒走"；加解密往返有端到端断言（走单 exe 分发路径验） |
+| 服务端弹原生文件夹选择窗口 | 浏览器拿不到本机绝对路径，改由本机进程弹 `IFileDialog`（资源管理器风格），弹窗放后台线程、页面轮询结果 | 网页界面也能用上"点一下挑文件夹"，不用手打路径 |
 | 回收站删除流水线 | 路径规整 → 长路径安全的存在性查询 → 回收站可用性预检 → 只读清理重试 → shell 错误码翻译成人话 | "删不掉"从一句内部话变成可对症的六类诊断 |
 | 快照 DSNK + CRC32 | 魔数+定长节点表+名字池+自建 CRC32 尾 | 树能整体落盘回放；diff 双指针比对；改一字节即拒载 |
 
@@ -81,13 +82,13 @@
 ```bat
 forge.bat cli          :: 产出 build\cmchen-sonar.exe（图标+加密内嵌界面已打进 exe）
 forge.bat clean        :: 清理中间产物
-bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=109 skipped=0
-bash tools/accept_web.sh    :: 网页端 50 项断言（token/Host/安全头/删除作业/永久删除白名单/回收站整棵跳过/加密资源往返）
+bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=110 skipped=0
+bash tools/accept_web.sh    :: 网页端 51 项断言（token/Host/安全头/删除作业/永久删除白名单/回收站整棵跳过/选文件夹弹窗/加密资源往返）
 bash tools/accept_ui.sh     :: 真实点击验收：headless Edge + CDP 真的点两下「移到回收站」，断言按钮拉栓、
                                行标掉、回执弹出、父子行联动、磁盘上真的没了（收尾用 Browser.close，不动你的浏览器）
 ```
 
-需要：MinGW-w64（gcc/windres）、Python 3（重新生成内嵌资源与判卷）、Git Bash。接口一览：`/api/disks`、`/api/list?path=`、`/api/recycle(/open)`、`POST /api/scan`（支持 `skipDup`）、`/api/status`（含 `recent` 文件流）、`/api/report`、`POST /api/trash`（后台作业，回 202）、`GET /api/trash-status`（作业状态）、`POST /api/trash-idle`（只清没被占用的文件）、`POST /api/purge`（永久删除，仅绿灯）、`/api/open`；全部要求随机令牌（Cookie / `X-Ds-Token` 头 / query `t=` 任一），无令牌 403。另有两个自检入口：`--plan <mode>` 打印扫描计划、`--assets-info` 把内嵌资源当场解密并报长度与指纹（本地验收与 CI 都用它对账）。
+需要：MinGW-w64（gcc/windres）、Python 3（重新生成内嵌资源与判卷）、Git Bash。接口一览：`/api/disks`、`/api/list?path=`、`/api/recycle(/open)`、`POST /api/scan`（支持 `skipDup`）、`/api/status`（含 `recent` 文件流）、`/api/report`、`POST /api/trash`（后台作业，回 202）、`GET /api/trash-status`（作业状态）、`POST /api/trash-idle`（只清没被占用的文件）、`POST /api/purge`（永久删除，仅绿灯）、`POST /api/pick-folder` + `GET /api/pick-folder-status`（弹 Windows 文件夹选择窗口）、`/api/open`；全部要求随机令牌（Cookie / `X-Ds-Token` 头 / query `t=` 任一），无令牌 403。另有两个自检入口：`--plan <mode>` 打印扫描计划、`--assets-info` 把内嵌资源当场解密并报长度与指纹（本地验收与 CI 都用它对账）。
 
 ## 目录
 

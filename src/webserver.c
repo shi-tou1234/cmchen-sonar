@@ -15,6 +15,7 @@
 #include "dedup.h"
 #include "trash.h"
 #include "purge.h"
+#include "pickdir.h"
 #include "treemap.h"
 #include "webassets.h"
 #include "webcrypt.h"
@@ -347,6 +348,57 @@ static int trash_submit(int kind, const char *path)
     if (!h) { InterlockedExchange(&g_tj.busy, 0); return 0; }
     CloseHandle(h);
     return 1;
+}
+
+/* ---------- 选文件夹作业 ----------
+ * 浏览器拿不到本机绝对路径，所以由本机进程弹 Windows 原生"选择文件夹"对话框。
+ * 对话框是模态的 → 同样放后台线程，页面轮询结果，期间页面照常可用。 */
+typedef struct {
+    volatile LONG busy;
+    char start[1200];
+    int result;          /* 1=选中 0=取消 -1=失败 */
+    char *path;          /* malloc；下一次作业时释放 */
+    char msg[300];
+} PickJob;
+static PickJob g_pj;
+
+static DWORD WINAPI pick_thread(LPVOID arg)
+{
+    (void)arg;
+    char *out = NULL;
+    char msg[300];
+    msg[0] = 0;
+    int r = ds_pick_dir(g_pj.start, &out, msg, sizeof msg);
+    EnterCriticalSection(&g_srv.lock);
+    free(g_pj.path);
+    g_pj.path = out;
+    g_pj.result = r;
+    snprintf(g_pj.msg, sizeof g_pj.msg, "%s", msg);
+    LeaveCriticalSection(&g_srv.lock);
+    InterlockedExchange(&g_pj.busy, 0);
+    return 0;
+}
+
+static void emit_pick_status(SB *out)
+{
+    LONG busy = InterlockedCompareExchange(&g_pj.busy, 0, 0);
+    EnterCriticalSection(&g_srv.lock);
+    int res = g_pj.result;
+    char pathbuf[1400];
+    snprintf(pathbuf, sizeof pathbuf, "%s", g_pj.path ? g_pj.path : "");
+    char msgbuf[300];
+    snprintf(msgbuf, sizeof msgbuf, "%s", g_pj.msg);
+    LeaveCriticalSection(&g_srv.lock);
+    sb_add(out, "{\"busy\":");
+    sb_add(out, busy ? "1" : "0");
+    sb_add(out, ",\"result\":");
+    if (busy) sb_add(out, "\"waiting\"");
+    else sb_json_str(out, res == 1 ? "picked" : res == 0 ? "cancelled" : "failed");
+    sb_add(out, ",\"path\":");
+    sb_json_str(out, pathbuf);
+    sb_add(out, ",\"error\":");
+    sb_json_str(out, msgbuf);
+    sb_add(out, "}");
 }
 
 static void emit_trash_status(SB *out)
@@ -1831,6 +1883,37 @@ int web_serve(int port, const char *autostart_root_utf8)
                         send_json_sb(cs, 202, &out);
                     }
                     free(pathj);
+                } else if (!strcmp(path, "/api/pick-folder") && is_post) {
+                    /* 弹 Windows 原生"选择文件夹"窗口（本机进程才能做：浏览器拿不到绝对路径） */
+                    SB out; out.buf = NULL; out.len = out.cap = 0;
+                    if (InterlockedCompareExchange(&g_pj.busy, 1, 0) != 0) {
+                        sb_add(&out, "{\"busy\":1,\"error\":\"已经有一个选择窗口开着了，先在那个窗口里选完或取消\"}");
+                        send_json_sb(cs, 409, &out);
+                    } else {
+                        char *startj = json_get_string(body, "start");
+                        EnterCriticalSection(&g_srv.lock);
+                        snprintf(g_pj.start, sizeof g_pj.start, "%s", startj ? startj : "");
+                        free(g_pj.path);
+                        g_pj.path = NULL;
+                        g_pj.result = 0;
+                        g_pj.msg[0] = 0;
+                        LeaveCriticalSection(&g_srv.lock);
+                        free(startj);
+                        HANDLE h = CreateThread(NULL, 0, pick_thread, NULL, 0, NULL);
+                        if (!h) {
+                            InterlockedExchange(&g_pj.busy, 0);
+                            sb_add(&out, "{\"error\":\"开不了选择窗口\"}");
+                            send_json_sb(cs, 500, &out);
+                        } else {
+                            CloseHandle(h);
+                            sb_add(&out, "{\"started\":1}");
+                            send_json_sb(cs, 202, &out);
+                        }
+                    }
+                } else if (!strcmp(path, "/api/pick-folder-status") && is_get) {
+                    SB out; out.buf = NULL; out.len = out.cap = 0;
+                    emit_pick_status(&out);
+                    send_json_sb(cs, 200, &out);
                 } else if (!strcmp(path, "/api/trash-status") && is_get) {
                     SB out; out.buf = NULL; out.len = out.cap = 0;
                     emit_trash_status(&out);

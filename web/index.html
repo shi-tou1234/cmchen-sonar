@@ -34,7 +34,8 @@
       <button class="mode-btn" data-mode="custom" id="mode-custom" title="自己挑一个文件夹细看">自定义…<span class="go-arrow">→</span><span class="hint">自己挑一个文件夹细看</span></button>
     </div>
     <div id="custom-box" class="custom-box hidden">
-      <input id="custom-root" type="text" placeholder="填一个文件夹路径，例如 D:\下载">
+      <input id="custom-root" type="text" placeholder="点「浏览…」挑一个文件夹，也可以直接填路径">
+      <button id="custom-pick" class="ghost-btn" title="弹出 Windows 的文件夹选择窗口">浏览…</button>
       <button id="custom-go" class="primary-btn">扫这个文件夹</button>
     </div>
     <label class="chk"><input type="checkbox" id="opt-dedup" checked> 同时找重复文件（要读文件内容，整盘时较慢）</label>

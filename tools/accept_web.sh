@@ -361,6 +361,62 @@ fi
 [ -n "${IPID:-}" ] && taskkill //F //PID "$IPID" >/dev/null 2>&1
 kill $ISRV 2>/dev/null
 
+# 11k. 「浏览…」：真的弹出 Windows 的选择文件夹窗口，并把选中的路径拿回来。
+#      这条必须真弹窗才算数——API 返回 202 只说明"作业提交了"，窗口出不出现是另一回事。
+python - "$B" "$TOKEN" <<'PY2' && ok pick_folder_flow || bad pick_folder_flow
+import ctypes, ctypes.wintypes as wt, json, os, sys, time, urllib.request
+B, TOK = sys.argv[1], sys.argv[2]
+user32 = ctypes.windll.user32
+START = os.path.abspath("build").replace(chr(92), "/")
+
+def api(p, b=None):
+    d = json.dumps(b).encode() if b is not None else None
+    r = urllib.request.Request(B + p, data=d, headers={"X-Ds-Token": TOK, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(r) as x: return x.status, json.loads(x.read().decode())
+    except urllib.error.HTTPError as e: return e.code, json.loads(e.read().decode())
+
+def dialogs():
+    out = []
+    P = ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
+    def cb(h, _l):
+        cls = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(h, cls, 64)
+        if cls.value == "#32770" and user32.IsWindowVisible(h):
+            out.append(h)
+        return True
+    user32.EnumWindows(P(cb), 0)
+    return out
+
+# ① 提交 → 窗口必须真的出现
+code, _d = api("/api/pick-folder", {"start": START})
+assert code == 202, code
+time.sleep(2.5)
+hits = dialogs()
+assert hits, "请求返回 202 但没有任何可见对话框冒出来"
+# ② 模拟点"确认" → 必须把当前目录的路径交回来
+user32.PostMessageW(hits[0], 0x0111, 1, 0)      # WM_COMMAND / IDOK
+st = None
+for _ in range(30):
+    time.sleep(0.4)
+    _s, st = api("/api/pick-folder-status")
+    if not st["busy"]: break
+assert st and st["result"] == "picked", st
+assert st["path"].replace("/", chr(92)).lower().rstrip(chr(92)) == START.replace("/", chr(92)).lower().rstrip(chr(92)), st["path"]
+# ③ 再开一次 → 关掉 → 必须是"取消"而不是卡在 waiting
+api("/api/pick-folder", {"start": ""})
+time.sleep(2.0)
+hits = dialogs()
+if hits:
+    user32.PostMessageW(hits[0], 0x0010, 0, 0)   # WM_CLOSE
+for _ in range(30):
+    time.sleep(0.4)
+    _s, st = api("/api/pick-folder-status")
+    if not st["busy"]: break
+assert st["result"] == "cancelled", st
+print("  弹窗/选中/取消 三条都通，拿回的路径 =", st_result if False else "OK")
+PY2
+
 # 12. 回收站必须"整棵跳过"：伪造一个含 3MB 文件的回收站，扫描结果里一个字都不该提到它，
 #     而且总大小不能把它算进去（用户的原话：移到回收站的东西不该再出现在清理建议里）
 VB="tests/fixture_data/fixture/_vanish"
