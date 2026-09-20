@@ -671,3 +671,220 @@ html.ds-anim body { animation: ds-settle 0.36s ease-out both; }
   background: linear-gradient(160deg, #a93226, #7c1f16); color: #fbe9e4;
   border-color: rgba(169,50,38,.6); animation: arm-pulse 1.1s var(--eq) infinite;
 }
+
+/* ============================================================
+   空间地图（面积＝大小，颜色＝能不能删）
+   做法对着 d3 treemap 的通行口径来（d3 是画树图的事实标准）：
+     · 相邻块之间留缝（d3 的 paddingInner）——这里把缝做成"纸色描边"，方块本身的面积一点不动，
+       所以"面积＝大小"这句话仍然成立，验收里的面积断言也一个字不用改；
+     · 颜色按"类别"上色、不按数值上色；层级用发丝描边区分，不用大色块压人；
+     · 只给放得下字的块写标签（data-to-viz：树图不要标超过三层，优先标最高层）；
+     · 点进去下钻是"放大镜推进"：被点的那一格先长大铺满画布，再换内容——对应 d3 的
+       treemapResquarify 思路（变更只动尺寸、不动相邻关系，避免整屏跳变）。
+   ============================================================ */
+.tm-lead { font-size: 12px; margin: 0 0 8px; }
+.tm-roots { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 2px; }
+.tm-roots .chip {
+  background: var(--paper-2); border: 1px solid var(--line-2); color: var(--ink-2);
+  border-radius: 999px; padding: 3px 13px; font: 600 12.5px/1.6 var(--num);
+  cursor: pointer; transition: background-color .2s, color .2s, border-color .2s, transform .2s;
+}
+.tm-roots .chip:hover { background: var(--paper); border-color: var(--gold-soft); transform: translateX(2px); }
+.tm-roots .chip.cur { background: linear-gradient(160deg, #e3c883, #c79c47); border-color: var(--gold); color: #241a0e; }
+
+.tm-wrap { position: relative; margin: 2px 0 10px; }
+#tm-svg {
+  width: 100%; aspect-ratio: 5 / 3; display: block; border-radius: 14px;
+  background: var(--paper-2); box-shadow: var(--shadow-1); overflow: hidden;
+}
+.tm-cell {
+  cursor: pointer; --tm-hue: var(--ink-3);
+  transition: transform .3s var(--ex), opacity .26s var(--eq);
+}
+/* 每格两层：tm-f 是底色（纸色描边当缝），tm-l 是发丝描边（只给够大的格子画） */
+.tm-cell rect.tm-f {
+  stroke: var(--paper); stroke-width: 2;
+  animation: tm-grow .42s var(--eq) both; animation-delay: var(--d, 0ms);
+  transition: filter .2s var(--eq);
+}
+.tm-cell rect.tm-l { fill: none; stroke: color-mix(in srgb, var(--tm-hue) 55%, transparent); stroke-width: 1; }
+@keyframes tm-grow { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
+.tm-cell text { pointer-events: none; }
+.tm-cell text.tm-n { fill: var(--ink); font: 12.5px/1 "MiSans", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif; }
+.tm-cell text.tm-s { fill: color-mix(in srgb, var(--tm-hue) 80%, var(--ink)); font: 600 11px/1 var(--num); }
+/* 类别色：目录＝暖棕、绿灯＝绿、黄灯＝黄、红灯＝红、其他＝灰棕（全是混进纸色的淡色，不搞彩虹） */
+.tm-dir    { --tm-hue: var(--blue); }          /* 目录＝冷色：和"能不能删"的暖色一眼分开 */
+.tm-green  { --tm-hue: var(--green); }
+.tm-yellow { --tm-hue: var(--yellow); }
+.tm-red    { --tm-hue: var(--red); }
+.tm-none   { --tm-hue: #7d8a94; }              /* 其他文件＝冷灰，比目录更淡 */
+.tm-cell rect.tm-f { fill: color-mix(in srgb, var(--tm-hue) 44%, var(--paper)); }
+.tm-dir rect.tm-f  { fill: color-mix(in srgb, var(--tm-hue) 30%, var(--paper)); }
+.tm-none rect.tm-f { fill: color-mix(in srgb, var(--tm-hue) 16%, var(--paper)); }
+.tm-yellow rect.tm-f { fill: color-mix(in srgb, var(--tm-hue) 55%, var(--paper)); }
+.tm-agg rect.tm-f { fill: var(--paper); stroke: var(--line-2); stroke-dasharray: 6 4; }
+.tm-agg text.tm-n, .tm-agg text.tm-s { fill: var(--ink-3); }
+
+/* 鼠标底下的那一块浮起来，其余退到背景——一屏色块里没有重点是最难看的 */
+#tm-svg.tm-hot .tm-cell { opacity: .38; }
+#tm-svg.tm-hot .tm-cell.hot { opacity: 1; }
+#tm-svg.tm-hot .tm-cell.hot rect.tm-f { filter: brightness(1.03) saturate(1.08); }
+/* 下钻：被点的那一格先长大铺满画布（JS 按它的位置算 transform），其余淡出 */
+#tm-svg.tm-zoom .tm-cell:not(.hot) { opacity: 0; }
+
+.tm-cell:focus-visible { outline: none; }
+.tm-cell:focus-visible rect.tm-l { stroke: var(--ink); stroke-width: 2; }
+.tm-empty { fill: var(--ink-3); font-size: 15px; text-anchor: middle; }
+
+.tm-tip {
+  position: absolute; z-index: 5; pointer-events: none; display: flex; flex-direction: column;
+  background: var(--paper); color: var(--ink); border: 1px solid var(--line-2);
+  border-radius: 10px; box-shadow: var(--shadow-2); padding: 8px 12px;
+  font-size: 12.5px; line-height: 1.65; max-width: 320px;
+}
+.tm-tip b { font-size: 13.5px; word-break: break-all; }
+.tm-tip span { color: var(--ink-3); }
+.tm-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--ink-2); }
+.tm-legend .lg::before {
+  content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 3px;
+  margin-right: 5px; vertical-align: -1px;
+}
+.lg-dir::before { background: color-mix(in srgb, var(--blue) 30%, var(--paper)); border: 1px solid color-mix(in srgb, var(--blue) 45%, transparent); }
+.lg-g::before { background: color-mix(in srgb, var(--green) 44%, var(--paper)); border: 1px solid color-mix(in srgb, var(--green) 55%, transparent); }
+.lg-y::before { background: color-mix(in srgb, var(--yellow) 55%, var(--paper)); border: 1px solid color-mix(in srgb, var(--yellow) 65%, transparent); }
+.lg-r::before { background: color-mix(in srgb, var(--red) 44%, var(--paper)); border: 1px solid color-mix(in srgb, var(--red) 55%, transparent); }
+.lg-n::before { background: color-mix(in srgb, #7d8a94 16%, var(--paper)); border: 1px solid color-mix(in srgb, #7d8a94 32%, transparent); }
+.tm-legend .lg-more { color: var(--ink-3); }
+@media (prefers-reduced-motion: reduce) {
+  .tm-cell rect.tm-f { animation: none; }
+  .tm-cell { transition: none; }
+}
+
+/* ============================================================
+   目录栏 + 栏目：一次只显示一个栏目
+   以前是一条长卡片流，想看回收站得一路滚到底；现在左边是"书目录"，
+   点哪一项只显示哪一栏。胶囊样式与动效抄归档页那一套：
+   胶囊 + 右侧计数徽标、hover 右移 2px、选中填鎏金、0.3s ease。
+   ============================================================ */
+.shell {
+  position: relative; z-index: 1;
+  width: min(1160px, calc(100% - 44px)); margin: 0 auto;
+  display: grid; grid-template-columns: 188px minmax(0, 1fr); gap: 24px; align-items: start;
+}
+.shell .page { position: static; width: auto; margin: 0; padding-bottom: 40px; }
+
+.side { position: sticky; top: 14px; align-self: start; padding: 2px 0 8px; }
+.side-title { font: 600 10.5px/1 var(--num); letter-spacing: .2em; color: var(--ink-3); padding: 0 2px 8px 8px; }
+/* 目录项＝归档页的"文章条目"格式：左边一列编号（像日期），中间标题 +（悬停展开的）一句话说明，
+   右边一枚计数徽标（像 #分类 小标签）。标题在悬停/选中时变色、缩进半格、加粗——都是那一套。 */
+.nav-item {
+  display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: start; gap: 7px;
+  width: 100%; text-align: left; background: none; border: 0; border-left: 2px solid transparent;
+  border-radius: 0 10px 10px 0; padding: 7px 8px 7px 9px; margin-bottom: 2px; cursor: pointer;
+  transition: background-color .2s ease, border-color .2s ease;
+}
+.nav-item .no { font: 600 10px/1.8 var(--num); color: var(--ink-3); letter-spacing: .02em; text-align: right; }
+.nav-item .tx { min-width: 0; display: grid; grid-template-rows: auto 0fr; transition: grid-template-rows .3s cubic-bezier(.23,1,.32,1); }
+.nav-item .ttl {
+  font-size: 13.5px; font-weight: 500; letter-spacing: .01em; color: var(--ink-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: color .2s ease, padding-left .2s ease;
+}
+.nav-item .sub {
+  min-height: 0; overflow: hidden; opacity: 0; transform: translateY(-3px);
+  font-size: 11.5px; color: var(--ink-3); white-space: nowrap; text-overflow: ellipsis;
+  transition: opacity .3s ease, transform .3s ease;
+}
+.nav-item:hover { background: color-mix(in srgb, var(--gold) 9%, transparent); }
+.nav-item:hover .tx { grid-template-rows: auto 1fr; }
+.nav-item:hover .ttl { color: var(--accent-deep); padding-left: .5rem; font-weight: 700; }
+.nav-item:hover .sub { opacity: 1; transform: none; }
+.nav-item.cur { background: color-mix(in srgb, var(--gold) 13%, transparent); border-left-color: var(--gold); }
+.nav-item.cur .ttl { color: var(--accent-deep); font-weight: 700; }
+.nav-item.cur .no { color: var(--gold); }
+.nav-item .badge {
+  align-self: start; margin-top: 1px; border-radius: 999px; border: 1px solid var(--line-2);
+  background: color-mix(in srgb, var(--bg-0) 55%, transparent); color: var(--ink-3);
+  padding: 0 6px; font: 600 10.5px/1.7 var(--num); white-space: nowrap;
+  transition: transform .2s ease, color .2s ease, border-color .2s ease;
+}
+.nav-item:hover .badge { transform: translateX(-2px); border-color: var(--gold-soft); color: var(--ink-2); }
+.nav-item.cur .badge { border-color: color-mix(in srgb, var(--gold) 55%, transparent); color: var(--accent-deep); }
+/* 还没解锁的栏目（没扫描 / 还没下钻过）：灰着，点了会告诉你为什么 */
+.nav-item.wait { opacity: .5; }
+.side-foot { display: flex; flex-direction: column; gap: 5px; margin: 12px 0 0 4px; }
+.side-foot .ghost-btn { font-size: 12px; padding: 4px 10px; }
+
+.panel { display: none; }
+.panel.active:not(.hidden) { display: block; animation: panel-in .34s var(--eq) both; }
+@keyframes panel-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* 栏目切换的过渡：用 View Transitions 做交叉淡入 + 方向感——
+   往下走（按目录顺序）新的一栏从下方淡入、旧的上移淡出，往上走反过来。
+   比"旧内容一下消失、新内容硬顶上来"顺得多。不支持的环境退化成上面的 panel-in。
+   （主题切换那套用的是 html.ds-vt，这里另起 ds-vt-panel，两套互不干扰。） */
+html.ds-vt-ok .panel.active:not(.hidden) { animation: none; }
+html.ds-vt-panel::view-transition-old(root) { animation: vt-panel-out .24s var(--eq) both; }
+html.ds-vt-panel::view-transition-new(root) { animation: vt-panel-in .32s var(--ex) both; }
+@keyframes vt-panel-out { to { opacity: 0; transform: translateY(calc(var(--vt-shift, 10px) * -1)); } }
+@keyframes vt-panel-in { from { opacity: 0; transform: translateY(var(--vt-shift, 10px)); } }
+html.ds-vt-panel *, html.ds-vt-panel *::before, html.ds-vt-panel *::after { transition: none !important; }
+html.ds-vt-panel .tm-cell rect.tm-f { animation: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .panel.active:not(.hidden) { animation: none; }
+  html.ds-vt-panel::view-transition-old(root),
+  html.ds-vt-panel::view-transition-new(root) { animation: none !important; }
+}
+
+/* 窄窗口（应用窗口拉到很窄时）：目录栏变成顶部一条横的 */
+@media (max-width: 920px) {
+  .shell { grid-template-columns: 1fr; gap: 10px; width: calc(100% - 28px); }
+  .side { position: static; display: flex; align-items: center; gap: 5px; overflow-x: auto; padding: 2px 0 0; }
+  .side-title { display: none; }
+  .nav-item { width: auto; margin-bottom: 0; white-space: nowrap; }
+  .nav-item .sub { display: none; }
+  .nav-item .tx { grid-template-rows: auto; }
+  .nav-item .badge { display: none; }
+  .side-foot { flex-direction: row; margin: 0 0 0 6px; }
+}
+
+/* ---------- 扫描速度/剩余时间 + 扫描结语（第①批：扫描体验） ---------- */
+.prog-eta { color: var(--ink-3); font-size: 12.5px; margin-left: 4px; }
+.prog-eta:not(:empty)::before { content: "· "; }
+.ov-concl {
+  margin: 12px 0 2px; padding: 8px 13px; border-left: 3px solid var(--gold);
+  background: color-mix(in srgb, var(--gold) 8%, transparent); border-radius: 0 8px 8px 0;
+  font-size: 13.5px; line-height: 1.7; color: var(--ink);
+}
+.ov-concl b { color: var(--accent-deep); }
+/* 重复文件：组级动作（整组只留一份） */
+.dup-bulk { display: flex; gap: 8px; margin: 2px 0 10px; }
+/* 总览里的导出按钮（数字仍来自内核 JSON，这里只排版） */
+.ov-tools { display: flex; gap: 8px; margin: 10px 0 0; }
+
+/* ---------- 「跟上次比」表格 ----------
+   别把 seg-g/seg-r（那是分段条的底色）当单元格填充用：画出来是一大块色条，很难看。
+   变化量只用文字颜色表示；长路径允许折行，别截成"D:/项…"；标签列给够宽度免得竖排。 */
+.snap-table td.rk { width: 50px; white-space: nowrap; }
+.snap-table td.pt {
+  /* 覆盖 td.pt 的 max-width:0 + 省略号：那一套是为了排行表单行不换行，
+     但"跟上次比"必须看得见完整路径（用户要照着去处理），所以这里允许折行。 */
+  max-width: none; width: 100%; white-space: normal; overflow: visible; text-overflow: clip;
+  word-break: break-all; font-size: 12.5px; line-height: 1.55;
+}
+.snap-table .d-up { color: var(--green); font-weight: 600; }
+.snap-table .d-down { color: var(--red); font-weight: 600; }
+.snap-table .d-zero { color: var(--ink-3); }
+
+/* ---------- 按需面板（文件夹浏览）：不进目录栏，从空间地图/清单点进来 ---------- */
+.panel-ctx { border-left: 3px solid color-mix(in srgb, var(--gold) 55%, transparent); }
+.panel-ctx .kicker { color: var(--ink-3); letter-spacing: .06em; }
+
+/* ---------- 常驻最底：长期好习惯（不是栏目，永远显示在当前栏目下面） ---------- */
+.lt-always {
+  margin-top: 8px; background: color-mix(in srgb, var(--paper) 72%, transparent);
+  box-shadow: none; border-top: 1px dashed var(--line-2);
+}
+.lt-always .kicker { color: var(--ink-3); }
+.lt-always .lt-list li { color: var(--ink-2); }

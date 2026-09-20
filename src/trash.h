@@ -34,4 +34,9 @@ int ds_trash_idle(const char *dir_utf8, uint64_t *moved, uint64_t *bytes,
 /* 枚举 → 机器可读代号（写进 JSON 给前端分流用） */
 const char *ds_trash_code_name(int code);
 
+/* 查"到底是谁占着这个路径"（Windows Restart Manager，只读查询、绝不结束任何进程）。
+ * 找到的进程名写进 out（'\n' 分隔，最多 3 个，同名去重）；返回写了几个。
+ * 查不到、系统没这个组件、或压根没被占用 → 返回 0（调用方照旧说"被别的程序占用"）。 */
+int ds_trash_holders(const char *path_utf8, char *out, size_t outsz);
+
 #endif

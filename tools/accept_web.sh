@@ -37,7 +37,7 @@ mkdir -p "$PROBE4/\$Recycle.Bin/S-1-5-21-1-1/\$RABCDEF/Temp"
 printf 'rb' > "$PROBE4/\$Recycle.Bin/S-1-5-21-1-1/\$RABCDEF/Temp/x.tmp"
 
 # 1. 起服务（端口自动挑空闲；DS_NO_OPEN 防弹浏览器）
-DS_NO_OPEN=1 ./build/cmchen-sonar.exe --serve --port 0 > build/rt_serve.log 2>&1 &
+DS_NO_OPEN=1 DS_SNAP_DIR=build/snap_test ./build/cmchen-sonar.exe --serve --port 0 > build/rt_serve.log 2>&1 &
 SRV=$!
 trap 'kill $SRV 2>/dev/null' EXIT
 PORT=""
@@ -77,6 +77,33 @@ if echo "$IDX" | grep -q 'data-mode="full"' && echo "$IDX" | grep -q 'data-mode=
   ok html_three_modes; else bad html_three_modes; fi
 curl -sf --compressed -H "$AUTH" "$B/style.css" | grep -q "prefers-color-scheme" && ok html_dark_mode || bad html_dark_mode
 curl -sf --compressed -H "$AUTH" "$B/app.js" | grep -q "api/report" && ok html_app_js || bad html_app_js
+# 目录栏：每个导航项都必须有对应的栏目。指向空气的导航项 = "点了没反应"，静态就该抓到；
+# 顺手禁止重复项（两项指向同一栏 = 高亮会跳错）
+echo "$IDX" > build/rt_idx.html
+python - <<'PYX' && ok nav_panels || bad nav_panels
+import re
+h = open("build/rt_idx.html", encoding="utf-8").read()
+navs = re.findall(r'data-panel="([^"]+)"', h)
+ids = set(re.findall(r'id="([^"]+)"', h))
+assert 'id="nav"' in h and 'class="side"' in h, "目录栏容器没了"
+assert len(navs) >= 8, "目录栏项数不对：%d" % len(navs)
+assert len(set(navs)) == len(navs), "有重复的导航项：%r" % navs
+missing = [n for n in navs if n not in ids]
+assert not missing, "导航项指向不存在的栏目：%r" % missing
+panels = re.findall(r'class="[^"]*\bpanel\b[^"]*"[^>]*id="([^"]+)"', h) + \
+         re.findall(r'id="([^"]+)"[^>]*class="[^"]*\bpanel\b[^"]*"', h)
+# 按需面板不进目录栏是允许的（例如「文件夹浏览」是从空间地图/清单点进来的），
+# 但必须真有代码能打开它——否则就是一个用户永远看不到的孤儿栏目。
+ON_DEMAND = {"browser"}
+orphan = [p for p in panels if p not in navs and p not in ON_DEMAND]
+assert not orphan, "有栏目既不在目录栏、也不在按需名单里：%r" % orphan
+js = open("web/app.js", encoding="utf-8").read()
+for p in sorted(ON_DEMAND):
+    probe1 = 'showPanel("%s"' % p
+    probe2 = "showPanel('%s'" % p
+    assert (probe1 in js) or (probe2 in js), "按需面板 %s 没有任何入口（showPanel 都找不到）" % p
+print("  目录栏 %d 项，%d 个栏目一一对应" % (len(navs), len(panels)))
+PYX
 
 # 3. /api/disks：≥1 块盘且字段齐全
 curl -sf -H "$AUTH" "$B/api/disks" -o build/rt_disks.json
@@ -190,7 +217,88 @@ CODE2=$(curl -s -H "$AUTH" -o /dev/null -w "%{http_code}" -X POST "$B/api/trash"
 [ "$CODE2" = "400" ] && ok trash_outside_rejected || bad "trash_outside_rejected($CODE2)"
 rm -rf "$PROBE" 2>/dev/null
 
-# 7b. /api/trash-idle：把目录里"没被占用的文件"逐个挪走（子目录里的也要覆盖到）
+# 7a. 占用者指名道姓：拿独占锁锁住一个文件再删 → 必须报 busy，且 holders 里要写出是谁占着
+#     （Windows Restart Manager 只读查询，绝不结束任何进程；查不到就退化成原来那句"被别的程序占用"）
+HOLDDIR="tests/fixture_data/fixture/_holder_probe"
+mkdir -p "$HOLDDIR"
+printf 'holder probe' > "$HOLDDIR/locked.bin"
+python - "$PORT" "$TOKEN" "$HOLDDIR/locked.bin" <<'PYX' && ok holder_named || bad holder_named
+import ctypes, ctypes.wintypes as w, json, os, sys, time, urllib.request
+port, token, rel = sys.argv[1], sys.argv[2], sys.argv[3]
+k = ctypes.WinDLL("kernel32", use_last_error=True)
+k.CreateFileW.restype = ctypes.c_void_p
+k.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, ctypes.c_void_p, w.DWORD, w.DWORD, ctypes.c_void_p]
+h = k.CreateFileW(os.path.abspath(rel), 0x80000000 | 0x40000000, 0, None, 3, 0x80, None)  # share=0 → 独占
+assert h and h != -1, "没能锁住探针文件"
+def call(path, data=None):
+    hdr = {"X-Ds-Token": token}
+    if data is not None: hdr["Content-Type"] = "application/json"
+    req = urllib.request.Request("http://127.0.0.1:%s%s" % (port, path),
+        data=json.dumps(data).encode() if data is not None else None, headers=hdr)
+    return json.loads(urllib.request.urlopen(req, timeout=60).read().decode())
+call("/api/trash", {"path": rel})
+st = {}
+for _ in range(40):
+    time.sleep(0.4)
+    st = call("/api/trash-status")
+    if not st.get("busy"): break
+k.CloseHandle(ctypes.c_void_p(h))
+assert st.get("code") == "busy", "被独占锁住应报 busy，实际 %r" % st.get("code")
+assert st.get("holders"), "没报出是谁占着它：%r" % st
+assert any("python" in x.lower() for x in st["holders"]), "占用者里没有 python：%r" % st["holders"]
+print("  占着它的是 %s（code=%s）" % ("、".join(st["holders"]), st["code"]))
+PYX
+rm -rf "$HOLDDIR" 2>/dev/null
+
+# 7g. 快照对比（"跟上一次比"）：先扫一次当基线 → 造一处变化 → 再扫，必须报出来。
+#     DS_SNAP_DIR 把快照关在 build/snap_test 里（不碰用户的 %LOCALAPPDATA%）。
+SNAPD="build/snap_test"
+rm -rf "$SNAPD"
+scan_fixture() {
+  # 提交必须先看到 started:1 回执：上一次还在跑时接口回 409，
+  # 盲目轮询会读到上一次的 ready 而误判这次扫完了（实测这么错过一次，diff 说没得比）。
+  local ok=0 r=""
+  for attempt in $(seq 1 6); do
+    r=$(curl -s -H "$AUTH" -X POST "$B/api/scan" -d '{"mode":"custom","root":"tests/fixture_data/fixture"}')
+    case "$r" in *started*) ok=1; break;; esac
+    sleep 1
+  done
+  [ "$ok" = "1" ] || { echo "  submit failed: $r" >&2; return 1; }
+  local ph=""
+  for i in $(seq 1 120); do
+    ph=$(curl -s -H "$AUTH" "$B/api/status" | python -c "import json,sys;print(json.load(sys.stdin)['phase'])" 2>/dev/null)
+    [ "$ph" = "ready" ] && break
+    sleep 0.5
+  done
+  [ "$ph" = "ready" ]
+}
+scan_fixture
+DIFF0=$(curl -s -H "$AUTH" "$B/api/snap-diff")
+echo "$DIFF0" | grep -q '"ready":0' && ok snap_baseline || bad "snap_baseline($DIFF0)"
+PROBE7="tests/fixture_data/fixture/_snap_probe"
+rm -rf "$PROBE7"; mkdir -p "$PROBE7"
+printf 'snap probe a' > "$PROBE7/a.bin"
+printf 'snap probe b' > "$PROBE7/b.bin"
+head -c 4096 /dev/urandom >> tests/fixture_data/fixture/g/00/f00.dat
+scan_fixture
+curl -s -H "$AUTH" "$B/api/snap-diff" -o build/rt_snapdiff.json
+python - <<'PYX' && ok snap_diff || bad snap_diff
+import json
+d = json.load(open("build/rt_snapdiff.json", encoding="utf-8"))
+assert d.get("ready") == 1, d
+assert d["totals"]["delta"] > 0, d["totals"]
+assert d["counts"]["added"] >= 2, d["counts"]                    # 新造的两个文件
+paths = [it["path"] for it in d["items"]]
+assert any("_snap_probe" in p for p in paths), paths             # 新增的要上绑
+assert any("f00.dat" in p for p in paths), paths                 # 变大的也要上绑
+root = paths[0].split("/tests/fixture_data/fixture")[0] + "/tests/fixture_data/fixture"
+assert not any(p.rstrip("/") == root for p in paths), "根本身不该进榜（总量另说）"
+for p in paths:                                                  # 祖先/后代不许重复列
+    for q in paths:
+        if p != q and q.startswith(p.rstrip("/") + "/"): raise AssertionError("榜单里 %s 与 %s 重叠" % (p, q))
+print("  比上次多了 %d 字节；新增 %d 项；榜上 %d 项" % (d["totals"]["delta"], d["counts"]["added"], len(paths)))
+PYX
+rm -rf "$PROBE7" "$SNAPD"
 IDLECODE=$(curl -s -H "$AUTH" -o /dev/null -w "%{http_code}" -X POST "$B/api/trash-idle" -d "{\"path\":\"$PROBE2\"}")
 [ "$IDLECODE" = "202" ] && ok idle_api_202 || bad "idle_api_202($IDLECODE)"
 IC=$(wait_job)
@@ -443,6 +551,18 @@ assert r["stats"]["total_size"] < 100000, r["stats"]["total_size"]
 print("  总大小 %d 字节（回收站里的 3MB 未被计入）" % r["stats"]["total_size"])
 PY2
 rm -rf "$VB" 2>/dev/null
+
+# 空间地图接口：面积诚实（铺满/不重叠/误差）/看得见（没有 0 面积的字节）/与清单面板同一套灯/守卫三连。
+# 它自己起一个服务、自己扫 fixture（服务端不做单实例限制，与上面这个并存没问题）。
+if TMOUT=$(python tools/test_treemap_api.py 2>&1); then
+  TMN=$(echo "$TMOUT" | grep -c '^TM_PASS')
+  ok treemap_api "$TMN"
+else
+  echo "$TMOUT" | grep -E '^TM_(FAIL|INFO)' || true
+  bad treemap_api
+fi
+# 反向验证：判据自己必须能红——好响应零失败、六种坏响应全被抓（否则判据失灵没人知道）
+if python tools/test_treemap_api.py --selftest >/dev/null 2>&1; then ok treemap_selftest; else bad treemap_selftest; fi
 
 kill $SRV 2>/dev/null
 sleep 1

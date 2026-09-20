@@ -21,10 +21,28 @@
   <button id="theme-btn" class="ghost-btn" title="切换明暗">🌓</button>
 </header>
 
-<main class="page">
+<div class="shell">
+  <!-- 左侧目录栏：一次只显示一个栏目，不用把整页滚到底 -->
+  <nav class="side" id="nav" aria-label="报告目录">
+    <div class="side-title">目录</div>
+    <button class="nav-item" data-panel="scan-entry" aria-current="page"><span class="no">00</span><span class="tx"><span class="ttl">开始体检</span><span class="sub">选扫描方式</span></span></button>
+    <button class="nav-item hidden" id="nav-live" data-panel="progress-card"><span class="no">LIVE</span><span class="tx"><span class="ttl">扫描进行中</span><span class="sub">实时百分比</span></span><span class="badge"></span></button>
+    <button class="nav-item" data-panel="overview"><span class="no">01</span><span class="tx"><span class="ttl">磁盘总览</span><span class="sub">扫到的总量</span></span><span class="badge"></span></button>
+    <button class="nav-item" data-panel="snap"><span class="no">02</span><span class="tx"><span class="ttl">跟上次比</span><span class="sub">谁吃掉了空间</span></span><span class="badge"></span></button>
+    <button class="nav-item" data-panel="tiers"><span class="no">03</span><span class="tx"><span class="ttl">清理建议</span><span class="sub">先清什么 · 能不能删</span></span><span class="badge"></span></button>
+    <button class="nav-item" data-panel="treemap"><span class="no">04</span><span class="tx"><span class="ttl">空间地图</span><span class="sub">谁最占地方</span></span><span class="badge"></span></button>
+    <button class="nav-item" data-panel="dups"><span class="no">05</span><span class="tx"><span class="ttl">重复文件</span><span class="sub">同一份存几遍</span></span><span class="badge"></span></button>
+    <button class="nav-item" data-panel="recycle"><span class="no">06</span><span class="tx"><span class="ttl">回收站</span><span class="sub">清空才释放</span></span><span class="badge"></span></button>
+    <div class="side-foot">
+      <button id="side-newscan" class="ghost-btn mini">换一种扫描</button>
+      <button id="side-rescan" class="ghost-btn mini hidden">↻ 重新扫描</button>
+    </div>
+  </nav>
 
-  <!-- 扫描入口：三张模式卡 -->
-  <section id="scan-entry" class="entry">
+  <main class="page">
+
+  <!-- 扫描入口：三张模式卡（00 · 开始体检） -->
+  <section id="scan-entry" class="entry panel active">
     <div class="kicker"><span class="no">00</span>开始体检</div>
     <h2 class="entry-title">选一种方式，看穿你的磁盘</h2>
     <p class="entry-sub">扫描只读不删；删除永远只进回收站，随时可还原。</p>
@@ -42,20 +60,20 @@
   </section>
 
   <!-- 扫描舞台 -->
-  <section class="card hidden" id="progress-card">
+  <section class="card panel hidden" id="progress-card">
     <div class="stage-glow" aria-hidden="true"></div>
     <div class="kicker"><span class="no">LIVE</span>扫描进行中</div>
     <div class="prog-hero">
       <div class="prog-pct"><span id="prog-pct">0</span><em>%</em></div>
       <div class="prog-side">
         <p id="prog-text" class="prog-text">准备中…</p>
-        <p class="prog-note">已看 <b id="prog-files">0</b> 个文件</p>
+        <p class="prog-note">已看 <b id="prog-files">0</b> 个文件 <span id="prog-eta" class="prog-eta"></span></p>
       </div>
     </div>
     <div class="bar prog"><div id="prog-fill" class="prog-fill"></div></div>
     <div id="file-stream" class="file-stream" aria-hidden="true"></div>
   </section>
-  <section class="card hidden" id="overview">
+  <section class="card panel hidden" id="overview">
     <div class="kicker"><span class="no">01</span>磁盘总览</div>
     <h2 class="card-title">总览</h2>
     <div id="overview-body"></div>
@@ -64,57 +82,56 @@
       <div id="overview-extra"></div>
     </details>
   </section>
-  <section class="card hidden" id="tiers">
-    <div class="kicker"><span class="no">02</span>三盏灯</div>
-    <h2 class="card-title">清理建议 · 三盏灯</h2>
+  <section class="card panel hidden" id="snap">
+    <div class="kicker"><span class="no">02</span>跟上次比</div>
+    <h2 class="card-title">跟上次比 <span class="count-badge" data-field="snapcount"></span></h2>
+    <p class="muted" id="snap-lead" style="font-size:12px;margin:0 0 10px"></p>
+    <div id="snap-body"></div>
+  </section>
+  <section class="card panel hidden" id="tiers">
+    <div class="kicker"><span class="no">03</span>清理建议</div>
+    <h2 class="card-title">清理建议 <span class="count-badge" data-field="tiercount"></span></h2>
+    <p id="advice-lead" class="advice"></p>
+    <ol id="advice-list" class="advice-list"></ol>
+    <div id="denied-note" class="note hidden"></div>
+    <div class="advice-foot"><button id="rescan" class="ghost-btn hidden">↻ 重新扫描（刷新数字）</button></div>
+    <p class="muted" style="font-size:12px;margin:14px 0 4px">下面是每条建议的具体位置与理由——同类合并成一张卡，点开看。</p>
+
     <p class="light-help">🟢 可自动清理＝缓存等可再生，放心删 · 🟡 需人工判断＝先看一眼再定 · 🔴 谨慎清理＝别手动删，走正规途径</p>
     <p class="expand-tip"><span class="tip-chev">▸</span>下面<b>每一行都是一张能点开的卡</b>：点一下展开，里面写着「能不能删 / 删了会怎样 / 怎么删」，再往下是具体位置，每处都能单独处理。</p>
     <div id="tier-green" class="tier-block green-block"></div>
     <div id="tier-yellow" class="tier-block yellow-block"></div>
     <div id="tier-red" class="tier-block red-block"></div>
   </section>
-  <section class="card hidden" id="advice">
-    <div class="kicker"><span class="no">03</span>执行建议</div>
-    <h2 class="card-title">执行建议</h2>
-    <p id="advice-lead" class="advice"></p>
-    <ol id="advice-list" class="advice-list"></ol>
-    <div id="denied-note" class="note hidden"></div>
-    <div class="advice-foot">
-      <button id="rescan" class="ghost-btn hidden">↻ 重新扫描（刷新数字）</button>
+  <section class="card panel hidden" id="treemap">
+    <div class="kicker"><span class="no">04</span>空间地图</div>
+    <h2 class="card-title">空间地图 <span class="count-badge" data-field="tmcount"></span></h2>
+    <p class="muted tm-lead">方块面积＝占地方的大小，颜色＝能不能删：🟢 可自动清理 · 🟡 需人工判断 · 🔴 谨慎清理 · 蓝灰是文件夹 · 纸灰是其他文件。
+      <b>点方块钻进去</b>（或按 Tab 选、回车进）；点「其余」或最下面那行按钮，打开这一层的清单。</p>
+    <div id="tm-roots" class="tm-roots"></div>
+    <div id="tm-crumbs" class="crumbs"></div>
+    <div class="tm-wrap">
+      <svg id="tm-svg" viewBox="0 0 1000 600" role="group" aria-label="空间地图：面积代表大小"></svg>
+      <div id="tm-tip" class="tm-tip hidden" role="tooltip"></div>
     </div>
+    <div id="tm-legend" class="tm-legend"></div>
   </section>
-  <section class="card hidden" id="toplists">
-    <div class="kicker"><span class="no">04</span>占用排行</div>
-    <h2 class="card-title">占用排行 Top 10 <span class="count-badge" data-field="topcount"></span></h2>
-    <p class="muted" style="font-size:12px;margin:0 0 6px">点任意一行，钻进去看这个文件夹里是谁。</p>
-    <div id="top-body"></div>
-  </section>
-  <section class="card hidden" id="browser">
-    <div class="kicker"><span class="no">05</span>下钻</div>
+  <section class="card panel panel-ctx hidden" id="browser">
+    <div class="kicker">这一层的清单</div>
     <h2 class="card-title">文件夹浏览 <button id="brow-close" class="ghost-btn" title="关闭">✕</button></h2>
     <div id="brow-crumbs" class="crumbs"></div>
     <div id="brow-body"></div>
   </section>
-  <section class="card hidden" id="dups">
-    <div class="kicker"><span class="no">06</span>重复文件</div>
+  <section class="card panel hidden" id="dups">
+    <div class="kicker"><span class="no">05</span>重复文件</div>
     <h2 class="card-title">重复文件 <span class="count-badge" data-field="dupcount"></span></h2>
     <p class="muted" style="font-size:12px;margin:0 0 6px">同一份内容存了好几遍。每组建议保留一份（标了「建议保留」），多余的点「移到回收站」。</p>
     <div id="dup-body"></div>
   </section>
-  <section class="card hidden" id="recycle">
-    <div class="kicker"><span class="no">07</span>回收站</div>
+  <section class="card panel hidden" id="recycle">
+    <div class="kicker"><span class="no">06</span>回收站</div>
     <h2 class="card-title">回收站</h2>
     <div id="recycle-body"></div>
-  </section>
-  <section class="card hidden" id="longterm">
-    <div class="kicker"><span class="no">08</span>长期好习惯</div>
-    <h2 class="card-title">长期好习惯</h2>
-    <ul class="lt-list">
-      <li>回收站里的东西<b>要清空才真正释放空间</b>；删除前想清楚，进去的还能还原。</li>
-      <li>大视频、老照片搬去移动硬盘或网盘，本机只留常用的。</li>
-      <li>不用的软件走「设置 → 应用 → 卸载」，别直接删文件夹。</li>
-      <li>开发缓存的工具都有官方清理入口，定期跑一次最稳。</li>
-    </ul>
   </section>
 
   <!-- 卡片模板：类别卡（同类多处合成一张），四段人话字段（渲染标记供验收与渲染共用） -->
@@ -138,12 +155,26 @@
     </details>
   </template>
 
+  <!-- 长期好习惯：不进目录栏，永远显示在最底层 -->
+  <section class="card lt-always" id="longterm">
+    <div class="kicker">长期好习惯</div>
+    <h2 class="card-title">长期好习惯</h2>
+    <ul class="lt-list">
+      <li>回收站里的东西<b>要清空才真正释放空间</b>；删除前想清楚，进去的还能还原。</li>
+      <li>大视频、老照片搬去移动硬盘或网盘，本机只留常用的。</li>
+      <li>不用的软件走「设置 → 应用 → 卸载」，别直接删文件夹。</li>
+      <li>开发缓存的工具都有官方清理入口，定期跑一次最稳。</li>
+    </ul>
+  </section>
+
   <footer class="foot">
     <span class="rule"></span>
     cmchen Sonar — 数据结构课程设计 · 单进程纯 C 计算内核 + 本机网页界面 · 删除只进回收站
     <span class="build-id" id="build-id"></span>
   </footer>
-</main>
+  </main>
+
+</div>
 
 <!-- 操作回执：删除成功/跳过/失败都从这里弹一条，成功那条带对勾绘线动画 -->
 <div id="toasts" class="toasts" role="status" aria-live="polite"></div>

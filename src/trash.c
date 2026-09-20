@@ -14,6 +14,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <objbase.h>
+#include <restartmanager.h>   /* 只为了 RM_PROCESS_INFO 等类型定义；函数是运行时从 DLL 里取的 */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -157,7 +158,8 @@ static void explain_shell(DWORD rc, DWORD lasterr, char *msg, size_t n)
         case 0x75: set_msg(msg, n, "操作被取消。"); return;
         default: break;
     }
-    if (lasterr == ERROR_SHARING_VIOLATION || lasterr == ERROR_LOCK_VIOLATION)
+    if (lasterr == ERROR_SHARING_VIOLATION || lasterr == ERROR_LOCK_VIOLATION ||
+        rc == ERROR_SHARING_VIOLATION || rc == ERROR_LOCK_VIOLATION)
         set_msg(msg, n, "它正被别的程序占用，等那个程序关掉再删最稳。");
     else if (lasterr == ERROR_ACCESS_DENIED)
         set_msg(msg, n, "访问被拒绝：可能需要管理员权限，或它正被占用。");
@@ -263,6 +265,9 @@ int ds_trash_ex(const char *path_utf8, char *msg, size_t msgsz)
     explain_shell(rc, le, detail, sizeof detail);
     int code;
     if (le == ERROR_SHARING_VIOLATION || le == ERROR_LOCK_VIOLATION || le == ERROR_ACCESS_DENIED ||
+        /* 实测：被独占锁住时 SHFileOperationW 会直接回 Win32 错误码 0x20（共享冲突），
+         * 而不是文档里那套 DE_* 码——两条路都要认，否则会退化成含糊的"没能删除"。 */
+        rc == ERROR_SHARING_VIOLATION || rc == ERROR_LOCK_VIOLATION ||
         rc == 0x78 || rc == 0x10078)
         code = DS_TRASH_BUSY;
     else if (rc == 0x80 || rc == 0x81 || rc == 0x79) code = DS_TRASH_TOOLONG;
@@ -412,6 +417,103 @@ int ds_trash_idle(const char *dir_utf8, uint64_t *moved, uint64_t *bytes,
         return DS_TRASH_BUSY;
     }
     return DS_TRASH_OK;
+}
+
+/* ---------- 到底是谁占着它？（Windows Restart Manager，只查不杀） ----------
+ * 目标：把"文件被别的程序占用"升级成"是 Chrome 占着它"——用户才知道该关哪个。
+ * 为什么运行时加载 DLL 而不是链接：MinGW 没带 RstrtMgr 的导入库（链接器会找不到），
+ * 而且这样链接参数一个字都不用改；万一系统缺这个 DLL，就静默退化成原来那句话。 */
+typedef DWORD (WINAPI *fn_RmStartSession)(DWORD *, DWORD, WCHAR *);
+typedef DWORD (WINAPI *fn_RmRegisterResources)(DWORD, UINT, LPCWSTR *, UINT, const RM_UNIQUE_PROCESS *, UINT, LPCWSTR *);
+typedef DWORD (WINAPI *fn_RmGetList)(DWORD, UINT *, UINT *, RM_PROCESS_INFO *, LPDWORD);
+typedef DWORD (WINAPI *fn_RmEndSession)(DWORD);
+
+static int rm_load(fn_RmStartSession *p1, fn_RmRegisterResources *p2, fn_RmGetList *p3, fn_RmEndSession *p4)
+{
+    static int tried = 0;
+    static fn_RmStartSession a; static fn_RmRegisterResources b;
+    static fn_RmGetList c; static fn_RmEndSession d;
+    if (!tried) {
+        tried = 1;
+        HMODULE mod = LoadLibraryW(L"RstrtMgr.dll");
+        if (mod) {
+            /* 先经 void* 一转：直接 FARPROC→函数指针会被 -Wcast-function-type 报类型不兼容 */
+            a = (fn_RmStartSession)(void *)GetProcAddress(mod, "RmStartSession");
+            b = (fn_RmRegisterResources)(void *)GetProcAddress(mod, "RmRegisterResources");
+            c = (fn_RmGetList)(void *)GetProcAddress(mod, "RmGetList");
+            d = (fn_RmEndSession)(void *)GetProcAddress(mod, "RmEndSession");
+            if (!a || !b || !c || !d) { a = NULL; b = NULL; c = NULL; d = NULL; }
+        }
+    }
+    if (!a || !b || !c || !d) return 0;
+    *p1 = a; *p2 = b; *p3 = c; *p4 = d;
+    return 1;
+}
+
+static int holder_dup(const char *out, const char *nm)
+{
+    size_t l = strlen(nm);
+    for (const char *p = out; *p; ) {
+        const char *nl = strchr(p, '\n');
+        size_t seg = nl ? (size_t)(nl - p) : strlen(p);
+        if (seg == l && _strnicmp(p, nm, seg) == 0) return 1;
+        if (!nl) break;
+        p = nl + 1;
+    }
+    return 0;
+}
+
+int ds_trash_holders(const char *path_utf8, char *out, size_t outsz)
+{
+    if (out && outsz) out[0] = 0;
+    if (!path_utf8 || !path_utf8[0] || !out || outsz < 4) return 0;
+    fn_RmStartSession f1; fn_RmRegisterResources f2; fn_RmGetList f3; fn_RmEndSession f4;
+    if (!rm_load(&f1, &f2, &f3, &f4)) return 0;
+    wchar_t *wpath = fs_utf8_to_utf16(path_utf8, -1);
+    if (!wpath) return 0;
+    DWORD sess = 0;
+    WCHAR key[CCH_RM_SESSION_KEY + 1];
+    memset(key, 0, sizeof key);
+    if (f1(&sess, 0, key) != ERROR_SUCCESS) { free(wpath); return 0; }
+    LPCWSTR files[1] = { wpath };
+    int n = 0;
+    if (f2(sess, 1, files, 0, NULL, 0, NULL) == ERROR_SUCCESS) {
+        UINT need = 0, got = 0;
+        DWORD reasons = 0;
+        DWORD rc = f3(sess, &need, &got, NULL, &reasons);   /* 先问要多大缓冲 */
+        if (rc == ERROR_MORE_DATA && need > 0 && need <= 1024) {
+            RM_PROCESS_INFO *infos = (RM_PROCESS_INFO *)calloc(need, sizeof(RM_PROCESS_INFO));
+            if (infos) {
+                got = need;
+                if (f3(sess, &need, &got, infos, &reasons) == ERROR_SUCCESS) {
+                    size_t used = 0;
+                    for (UINT i = 0; i < got && n < 3; i++) {
+                        char *nm = fs_utf16_to_utf8(infos[i].strAppName);
+                        if (!nm) continue;
+                        /* 带上 PID：像 "Python" 这种通用宿主名，用户得靠 PID 在任务管理器里认出它 */
+                        char label[128];
+                        if (nm[0]) snprintf(label, sizeof label, "%s（PID %lu）", nm, (unsigned long)infos[i].Process.dwProcessId);
+                        else snprintf(label, sizeof label, "PID %lu", (unsigned long)infos[i].Process.dwProcessId);
+                        if (!holder_dup(out, label)) {
+                            size_t l = strlen(label);
+                            if (used + l + 2 <= outsz) {
+                                if (used) out[used++] = '\n';
+                                memcpy(out + used, label, l);
+                                used += l;
+                                out[used] = 0;
+                                n++;
+                            }
+                        }
+                        free(nm);
+                    }
+                }
+                free(infos);
+            }
+        }
+    }
+    f4(sess);
+    free(wpath);
+    return n;
 }
 
 const char *ds_trash_code_name(int code)

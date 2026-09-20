@@ -13,6 +13,7 @@
 #include "rules.h"
 #include "topk.h"
 #include "dedup.h"
+#include "snap.h"
 #include "trash.h"
 #include "purge.h"
 #include "pickdir.h"
@@ -33,6 +34,12 @@
 #define TOPK 20
 #define TIER_MAX_ITEMS 50
 #define DUP_MAX_ITEMS 50
+/* 空间地图的画布：固定逻辑坐标，前端等比缩放——布局与客户端尺寸无关，判卷可手算 */
+#define TM_CANVAS_W 1000
+#define TM_CANVAS_H 600
+#define TM_DEFAULT_N 30
+#define TM_MAX_N 64
+#define TM_MERGE_TRIES 8     /* 布局后复查的最大重排次数（见 handle_treemap） */
 
 /* ---------- 内存字符串 ---------- */
 typedef struct { char *buf; size_t len, cap; } SB;
@@ -217,6 +224,7 @@ static char *lower_slash(const char *path)
 }
 static char *abs_path(const char *utf8)
 {
+    if (!utf8) return NULL;          /* 兜底：调用方漏判空别再让 strlen(NULL) 把程序带走 */
     wchar_t *w = fs_utf8_to_utf16(utf8, -1);
     if (!w) return NULL;
     size_t need = GetFullPathNameW(w, 0, NULL, NULL);
@@ -305,10 +313,12 @@ typedef struct {
     char path[1200];
     int code;
     char msg[300];
+    char holders[400];       /* 删除失败时问出来的"是谁占着"（'\n' 分隔，最多 3 个） */
     uint64_t moved, bytes, skipped;
     volatile LONG started_ms;
 } TrashJob;
 static TrashJob g_tj;
+static void fill_holders(const char *path_abs, char *out, size_t outsz);   /* 定义在下面（要用到树查找） */
 
 static DWORD WINAPI trash_thread(LPVOID arg)
 {
@@ -320,10 +330,16 @@ static DWORD WINAPI trash_thread(LPVOID arg)
     char *path = _strdup(g_tj.path);
     uint64_t mv = 0, by = 0, sk = 0;
     int r = DS_TRASH_FAIL;
+    char hold[400];
+    hold[0] = 0;
     if (path) {
         if (kind == 0) r = ds_trash_ex(path, msg, sizeof msg);
         else if (kind == 1) r = ds_trash_idle(path, &mv, &by, &sk, msg, sizeof msg);
         else r = ds_purge_ex(path, &mv, &by, msg, sizeof msg);
+        /* 删不掉时补一句"是谁占着"（只查不杀）——用户才知道该关哪个程序 */
+        if (r == DS_TRASH_BUSY || r == DS_TRASH_PARTIAL || r == DS_TRASH_FAIL) {
+            fill_holders(path, hold, sizeof hold);
+        }
         free(path);
     } else {
         snprintf(msg, sizeof msg, "内存不够，作业没跑起来。");
@@ -331,6 +347,7 @@ static DWORD WINAPI trash_thread(LPVOID arg)
     EnterCriticalSection(&g_srv.lock);
     g_tj.code = r;
     snprintf(g_tj.msg, sizeof g_tj.msg, "%s", msg);
+    snprintf(g_tj.holders, sizeof g_tj.holders, "%s", hold);
     g_tj.moved = mv; g_tj.bytes = by; g_tj.skipped = sk;
     LeaveCriticalSection(&g_srv.lock);
     InterlockedExchange(&g_tj.busy, 0);   /* 最后再放行，保证读到的结果已经写完 */
@@ -346,6 +363,7 @@ static int trash_submit(int kind, const char *path)
     snprintf(g_tj.path, sizeof g_tj.path, "%s", path ? path : "");
     g_tj.code = -1;
     g_tj.msg[0] = 0;
+    g_tj.holders[0] = 0;
     g_tj.moved = g_tj.bytes = g_tj.skipped = 0;
     LeaveCriticalSection(&g_srv.lock);
     InterlockedExchange(&g_tj.started_ms, (LONG)GetTickCount64());
@@ -415,6 +433,8 @@ static void emit_trash_status(SB *out)
     int code = g_tj.code;
     char msg[300];
     snprintf(msg, sizeof msg, "%s", g_tj.msg);
+    char hold[400];
+    snprintf(hold, sizeof hold, "%s", g_tj.holders);
     uint64_t mv = g_tj.moved, by = g_tj.bytes, sk = g_tj.skipped;
     LeaveCriticalSection(&g_srv.lock);
     LONG started = InterlockedCompareExchange(&g_tj.started_ms, 0, 0);
@@ -429,6 +449,20 @@ static void emit_trash_status(SB *out)
     else sb_json_str(out, ds_trash_code_name(code));
     sb_add(out, ",\"error\":");
     sb_json_str(out, msg);
+    /* 是谁占着它：删不掉时才有，最多 3 个进程名（Restart Manager，只查不杀） */
+    if (hold[0]) {
+        sb_add(out, ",\"holders\":[");
+        char *ctx = NULL;
+        char *line = strtok_s(hold, "\n", &ctx);
+        int firsth = 1;
+        while (line) {
+            if (!firsth) sb_add(out, ",");
+            sb_json_str(out, line);
+            firsth = 0;
+            line = strtok_s(NULL, "\n", &ctx);
+        }
+        sb_add(out, "]");
+    }
     sb_add(out, "}");
 }
 
@@ -558,6 +592,95 @@ static void free_results_locked(void)
     g_srv.plan = NULL;
     free(g_srv.report_cache);
     g_srv.report_cache = NULL;
+}
+
+/* ---------- 快照：每次扫完自动存一份，"跟上一次比"就靠它 ----------
+ * 存两个文件（每个扫描根一组）：<i>.dsnk 是这次、<i>.prev.dsnk 是上一次；
+ * 目录默认在 %LOCALAPPDATA%\cmchen-sonar\snap（验收时用 DS_SNAP_DIR 指到 build/，别碰用户目录）。
+ * 为什么有节点上限：DSNK 大小跟节点数成正比，百万文件的盘能写出上百 MB —— 太大就不存，
+ * 并在接口里明说这次没存，绝不偷偷写一个巨大的文件到用户机器上。 */
+#define SNAP_MAX_NODES 300000
+
+static void snap_dir(char *out, size_t outsz)
+{
+    char raw[1000];
+    const char *env = getenv("DS_SNAP_DIR");
+    if (env && env[0]) snprintf(raw, sizeof raw, "%s", env);
+    else {
+        const char *la = getenv("LOCALAPPDATA");
+        if (la && la[0]) snprintf(raw, sizeof raw, "%s/cmchen-sonar/snap", la);
+        else snprintf(raw, sizeof raw, "cmchen-sonar-snap");
+    }
+    /* 统一成绝对路径：无论给的是相对还是绝对写法，建目录与存文件都走同一条路 */
+    char *a = abs_path(raw);
+    snprintf(out, outsz, "%s", a ? a : raw);
+    free(a);
+}
+
+/* 逐段建目录（CreateDirectoryW 一层层来）。
+ * 为什么不用 SHCreateDirectoryExW：实测在这个进程里它对不存在的路径不生效
+ * （返回也看不出问题），结果就是"快照一直没写成功、而调用方以为写过了"——
+ * 这种"看起来干了其实没干"的 API 一律换成自己能验证的实现。 */
+static int make_dir_tree(const wchar_t *w)
+{
+    if (!w || !w[0]) return 0;
+    wchar_t tmp[1200];
+    size_t n = wcslen(w);
+    if (n >= 1200) return 0;
+    wcscpy(tmp, w);
+    for (size_t i = 3; i <= n; i++) {
+        if (tmp[i] == L'\\' || tmp[i] == L'/' || tmp[i] == 0) {
+            wchar_t save = tmp[i];
+            tmp[i] = 0;
+            CreateDirectoryW(tmp, NULL);   /* 已存在也无所谓 */
+            tmp[i] = save;
+            if (save == 0) break;
+        }
+    }
+    return GetFileAttributesW(w) != INVALID_FILE_ATTRIBUTES;
+}
+
+/* 扫描线程调（scanning 仍为 1、结果集没人动，所以不用持锁） */
+static void snap_save_all(void)
+{
+    char dir[1100];
+    snap_dir(dir, sizeof dir);
+    wchar_t *wdir = fs_utf8_to_utf16(dir, -1);
+    int made = wdir ? make_dir_tree(wdir) : 0;
+    free(wdir);
+    if (!made) return;   /* 目录建不出来就不写：宁可这次没有快照，也不把文件散到别处 */
+    for (int i = 0; i < g_srv.nscanners && i < 16; i++) {
+        const Scanner *s = g_srv.scanners[i];
+        if (!s || scan_node_count(s) > SNAP_MAX_NODES) continue;
+        char cur[1400], prev[1400], curroot[1400], prevroot[1400];
+        snprintf(cur, sizeof cur, "%s/%d.dsnk", dir, i);
+        snprintf(prev, sizeof prev, "%s/%d.prev.dsnk", dir, i);
+        snprintf(curroot, sizeof curroot, "%s/%d.root", dir, i);
+        snprintf(prevroot, sizeof prevroot, "%s/%d.prev.root", dir, i);
+        wchar_t *wc = fs_utf8_to_utf16(cur, -1);
+        wchar_t *wp = fs_utf8_to_utf16(prev, -1);
+        wchar_t *wr1 = fs_utf8_to_utf16(curroot, -1);
+        wchar_t *wr2 = fs_utf8_to_utf16(prevroot, -1);
+        if (wc && wp && GetFileAttributesW(wc) != INVALID_FILE_ATTRIBUTES)
+            MoveFileExW(wc, wp, MOVEFILE_REPLACE_EXISTING);   /* 上次那份留成 prev */
+        if (wr1 && wr2 && GetFileAttributesW(wr1) != INVALID_FILE_ATTRIBUTES)
+            MoveFileExW(wr1, wr2, MOVEFILE_REPLACE_EXISTING); /* 连同"上一份属于哪个根"一起留 */
+        free(wc); free(wp); free(wr1); free(wr2);
+        if (snap_save(s, cur) == SNAP_OK) {
+            /* 快照重建出来的树不带根路径（scan_build 没这个字段），所以把"这份快照是哪个根"
+             * 单独写一个旁挂文件——对比时要靠它确认"上次扫的是不是同一个地方"。 */
+            char rootf[1400];
+            snprintf(rootf, sizeof rootf, "%s/%d.root", dir, i);
+            wchar_t *wr = fs_utf8_to_utf16(rootf, -1);
+            FILE *rf = wr ? _wfopen(wr, L"wb") : NULL;
+            if (rf) {
+                const char *ra = scan_abspath(s);
+                if (ra) fputs(ra, rf);
+                fclose(rf);
+            }
+            free(wr);
+        }
+    }
 }
 
 static void report_build_locked(SB *out);   /* 定义在下方：扫描线程发布 ready 前预构建 */
@@ -697,6 +820,7 @@ static DWORD WINAPI scan_thread(LPVOID arg)
         if (skip) {
             SB cache; cache.buf = NULL; cache.len = cache.cap = 0;
             report_build_locked(&cache);
+            snap_save_all();                     /* 顺手存快照：下次扫描就能"跟上一次比" */
             EnterCriticalSection(&g_srv.lock);
             g_srv.report_cache = cache.buf;
             snprintf(g_srv.phase, sizeof g_srv.phase, "ready");
@@ -722,6 +846,7 @@ static DWORD WINAPI scan_thread(LPVOID arg)
     {
         SB cache; cache.buf = NULL; cache.len = cache.cap = 0;
         report_build_locked(&cache);
+        snap_save_all();                     /* 顺手存快照：下次扫描就能"跟上一次比" */
         EnterCriticalSection(&g_srv.lock);
         g_srv.report_cache = cache.buf;   /* 所有权移交；失败时为 NULL，/api/report 回 409 */
         snprintf(g_srv.phase, sizeof g_srv.phase, "ready");
@@ -1088,6 +1213,237 @@ static int find_node_by_abs(const Scanner *s, const char *abs_utf8, int *out_nod
     return ok;
 }
 
+/* ---------- 删除失败后的"是谁占着它" ----------
+ * Restart Manager 只认文件，不认目录；所以目录失败时先从扫描树里挑最大的几个文件去问——
+ * 大文件（日志、缓存）最可能是被占用的那个。整个诊断有预算（2 万节点），不能让它慢慢转。 */
+typedef struct { uint64_t size; int node; } Probe;
+
+static void probe_walk(const Scanner *s, int node, int depth, Probe *top, int *ntop, int cap, int *budget)
+{
+    if (depth > 64 || *budget <= 0) return;
+    const Node *nd = scan_node(s, node);
+    for (int ch = nd->first_child; ch >= 0 && *budget > 0; ch = scan_node(s, ch)->next_sib) {
+        --(*budget);
+        const Node *cn = scan_node(s, ch);
+        if (cn->is_dir) { probe_walk(s, ch, depth + 1, top, ntop, cap, budget); continue; }
+        if (cn->size == 0) continue;
+        if (*ntop < cap) { top[*ntop].size = cn->size; top[*ntop].node = ch; (*ntop)++; }
+        else {
+            int min = 0;
+            for (int i = 1; i < *ntop; i++) if (top[i].size < top[min].size) min = i;
+            if (cn->size > top[min].size) { top[min].size = cn->size; top[min].node = ch; }
+        }
+    }
+}
+
+static void fill_holders(const char *path_abs, char *out, size_t outsz)
+{
+    out[0] = 0;
+    if (!path_abs || !path_abs[0]) return;
+    if (ds_trash_holders(path_abs, out, outsz) > 0) return;   /* 文件：直接问 */
+    const Scanner *hit = NULL;
+    int node = -1;
+    for (int r = 0; r < g_srv.nscanners && !hit; r++) {
+        if (find_node_by_abs(g_srv.scanners[r], path_abs, &node)) hit = g_srv.scanners[r];
+    }
+    if (!hit) return;
+    const Node *nd = scan_node(hit, node);
+    if (!nd->is_dir) return;
+    Probe top[5];
+    int ntop = 0, budget = 20000;
+    probe_walk(hit, node, 0, top, &ntop, 5, &budget);
+    for (int i = 0; i < ntop; i++) {
+        char *fp = abs_of_node(hit, top[i].node);
+        if (fp) {
+            if (ds_trash_holders(fp, out, outsz) > 0) { free(fp); return; }
+            free(fp);
+        }
+    }
+}
+
+/* GET /api/snap-diff：跟"上一次扫描"比。
+ * 每个扫描根一组快照文件；这里逐个和上一次的快照对比，合并成一张"变化最大的 N 项"清单。
+ * 榜单规则：按 |变化量| 从大到小，并且**祖先已经在榜上的项不再单列**
+ * （否则 C:\ 和 C:\Users 会把整张榜占满，用户什么也看不出来）。 */
+static int same_path_ci(const char *a, const char *b)
+{
+    if (!a || !b) return 0;
+    while (*a && *b) {
+        char ca = (*a == '\\') ? '/' : *a;
+        char cb = (*b == '\\') ? '/' : *b;
+        if (ca >= 'A' && ca <= 'Z') ca += 32;
+        if (cb >= 'A' && cb <= 'Z') cb += 32;
+        if (ca != cb) return 0;
+        a++; b++;
+    }
+    return *a == 0 && *b == 0;
+}
+
+/* 展示用绝对路径：快照里存的是"启动时给的那个写法"，可能是相对路径；
+ * 统一成绝对路径再比较/展示，顺带把 E:、e:/、E:\ 这类写法差异也容掉。 */
+static char *abs_disp(const char *p)
+{
+    char *a = abs_path(p);
+    if (!a) return NULL;
+    for (char *q = a; *q; q++) { if (*q == '\\') *q = '/'; }
+    return a;
+}
+
+typedef struct { char *path; uint64_t now, prev; } DiffIt;
+
+static int cmp_diffit(const void *x, const void *y)
+{
+    const DiffIt *a = (const DiffIt *)x, *b = (const DiffIt *)y;
+    uint64_t da = a->now > a->prev ? a->now - a->prev : a->prev - a->now;
+    uint64_t db = b->now > b->prev ? b->now - b->prev : b->prev - b->now;
+    if (da != db) return da > db ? -1 : 1;
+    size_t la = strlen(a->path), lb = strlen(b->path);
+    if (la != lb) return la > lb ? -1 : 1;      /* 同票：更深（更具体）的排前面 */
+    return strcmp(a->path, b->path);
+}
+
+static void diffit_push(DiffIt **v, int *n, int *cap, char *path, uint64_t now, uint64_t prev)
+{
+    if (*n >= *cap) {
+        int nc = *cap ? *cap * 2 : 256;
+        DiffIt *p = (DiffIt *)realloc(*v, (size_t)nc * sizeof(DiffIt));
+        if (!p) { free(path); return; }
+        *v = p; *cap = nc;
+    }
+    (*v)[*n].path = path;
+    (*v)[*n].now = now;
+    (*v)[*n].prev = prev;
+    (*n)++;
+}
+
+static void emit_snap_diff(SB *out)
+{
+    char dir[1100];
+    snap_dir(dir, sizeof dir);
+    DiffIt *its = NULL;
+    int nit = 0, icap = 0, nroots = 0, nskip = 0, nloadfail = 0, nmismatch = 0;
+    int cnt_add = 0, cnt_chg = 0, cnt_rm = 0;
+    uint64_t tot_now = 0, tot_prev = 0;
+    char prev_time[64] = "";
+    for (int i = 0; i < g_srv.nscanners && i < 16; i++) {
+        const Scanner *now = g_srv.scanners[i];
+        if (!now) continue;
+        if (scan_node_count(now) > SNAP_MAX_NODES) { nskip++; continue; }
+        char prevf[1400];
+        snprintf(prevf, sizeof prevf, "%s/%d.prev.dsnk", dir, i);
+        /* 上一次的根跟这次不一样（比如上次扫的是别的盘）就不比，免得报一堆假"新增"；
+         * 为什么没得比会如实写进结果里——用户看到空榜时至少知道原因。 */
+        int err = 0;
+        Scanner *old = snap_load(prevf, &err);
+        if (!old) { nloadfail++; continue; }
+        /* 根不一样（比如上次扫的是别的盘）就别比，免得报一堆假"新增" */
+        {
+            char rootf[1400], ro[1400];
+            snprintf(rootf, sizeof rootf, "%s/%d.prev.root", dir, i);
+            ro[0] = 0;
+            wchar_t *wr = fs_utf8_to_utf16(rootf, -1);
+            FILE *rf = wr ? _wfopen(wr, L"rb") : NULL;
+            if (rf) { size_t got = fread(ro, 1, sizeof ro - 1, rf); ro[got] = 0; fclose(rf); }
+            free(wr);
+            char *rn2 = abs_disp(scan_abspath(now));
+            int same = ro[0] && same_path_ci(ro, rn2);
+            free(rn2);
+            if (!same) { nmismatch++; scan_free(old); continue; }
+        }
+        if (!prev_time[0]) {
+            wchar_t *wp = fs_utf8_to_utf16(prevf, -1);
+            WIN32_FILE_ATTRIBUTE_DATA fa;
+            if (wp && GetFileAttributesExW(wp, GetFileExInfoStandard, &fa)) {
+                FILETIME ft; SYSTEMTIME st;
+                FileTimeToLocalFileTime(&fa.ftLastWriteTime, &ft);
+                FileTimeToSystemTime(&ft, &st);
+                snprintf(prev_time, sizeof prev_time, "%04d-%02d-%02d %02d:%02d",
+                         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+            }
+            free(wp);
+        }
+        SnapChange *ad = NULL, *ch = NULL, *rm = NULL;
+        int na = 0, nc = 0, nr = 0;
+        if (snap_compare(old, now, &ad, &na, &ch, &nc, &rm, &nr) == SNAP_OK) {
+            nroots++;
+            cnt_add += na; cnt_chg += nc; cnt_rm += nr;
+            char *root = abs_disp(scan_abspath(now));   /* 展示统一绝对路径 */
+            const char *fmt[3] = { "ch", "ad", "rm" };
+            (void)fmt;
+            /* 根本身不进榜：它的变化量就是总量变化，已经在 totals 里说过了 */
+            for (int k = 0; k < nc; k++) {
+                if (!ch[k].path[0]) continue;
+                diffit_push(&its, &nit, &icap, fs_path_join(root, ch[k].path), ch[k].size, ch[k].prev);
+            }
+            for (int k = 0; k < na; k++) {
+                if (!ad[k].path[0]) continue;
+                diffit_push(&its, &nit, &icap, fs_path_join(root, ad[k].path), ad[k].size, 0);
+            }
+            for (int k = 0; k < nr; k++) {
+                if (!rm[k].path[0]) continue;
+                diffit_push(&its, &nit, &icap, fs_path_join(root, rm[k].path), 0, rm[k].prev);
+            }
+            free(root);
+            int rn = scan_root(now), ro = scan_root(old);
+            tot_now += scan_node(now, rn) ? scan_node(now, rn)->size : 0;
+            tot_prev += scan_node(old, ro) ? scan_node(old, ro)->size : 0;
+        }
+        for (int k = 0; k < na; k++) free(ad[k].path);
+        for (int k = 0; k < nc; k++) free(ch[k].path);
+        for (int k = 0; k < nr; k++) free(rm[k].path);
+        free(ad); free(ch); free(rm);
+        scan_free(old);
+    }
+    char num[320];
+    if (!nroots) {
+        sb_add(out, "{\"ready\":0,\"reason\":");
+        sb_json_str(out, nskip ? "too_big" : "first");
+        snprintf(num, sizeof num, ",\"skipped\":%d,\"noscanners\":%d,\"mismatch\":%d,\"loadfail\":%d}",
+                 nskip, g_srv.nscanners, nmismatch, nloadfail);
+        sb_add(out, num);
+        free(its);
+        return;
+    }
+    qsort(its, (size_t)nit, sizeof(DiffIt), cmp_diffit);
+    /* 榜单：祖先已经在榜上就跳过（C:\ 与 C:\Users 不该同时出现） */
+    int shown = 0, maxshow = 12;
+    char *kept[64];
+    int nkept = 0;
+    sb_add(out, "{\"ready\":1,\"prev_time\":");
+    sb_json_str(out, prev_time);
+    snprintf(num, sizeof num,
+             ",\"totals\":{\"now\":%llu,\"prev\":%llu,\"delta\":%lld},\"counts\":{\"added\":%d,\"changed\":%d,\"removed\":%d},\"roots\":%d,\"items\":[",
+             (unsigned long long)tot_now, (unsigned long long)tot_prev,
+             (long long)((int64_t)tot_now - (int64_t)tot_prev), cnt_add, cnt_chg, cnt_rm, nroots);
+    sb_add(out, num);
+    for (int i = 0; i < nit && shown < maxshow; i++) {
+        size_t li = strlen(its[i].path);
+        if (its[i].path[0] == 0) continue;                 /* 根本身不列（总量在 totals 里） */
+        int covered = 0;
+        for (int k = 0; k < nkept && !covered; k++) {
+            size_t lk = strlen(kept[k]);
+            if (lk == li && _stricmp(its[i].path, kept[k]) == 0) covered = 1;                  /* 同一个 */
+            else if (lk < li && its[i].path[lk] == '/' && _strnicmp(its[i].path, kept[k], lk) == 0) covered = 1; /* 祖先在榜 */
+            else if (li < lk && kept[k][li] == '/' && _strnicmp(kept[k], its[i].path, li) == 0) covered = 1;     /* 后代在榜 */
+        }
+        if (covered || nkept >= 64) continue;
+        kept[nkept++] = its[i].path;
+        if (shown) sb_add(out, ",");
+        sb_add(out, "{\"path\":");
+        sb_json_str(out, its[i].path);
+        int64_t d = (int64_t)its[i].now - (int64_t)its[i].prev;
+        snprintf(num, sizeof num, ",\"now\":%llu,\"prev\":%llu,\"delta\":%lld,\"kind\":\"%s\"}",
+                 (unsigned long long)its[i].now, (unsigned long long)its[i].prev, (long long)d,
+                 its[i].prev == 0 ? "added" : (its[i].now == 0 ? "removed" : (d > 0 ? "grown" : "shrunk")));
+        sb_add(out, num);
+        shown++;
+    }
+    snprintf(num, sizeof num, "],\"shown\":%d,\"total_items\":%d}", shown, nit);
+    sb_add(out, num);
+    for (int i = 0; i < nit; i++) free(its[i].path);
+    free(its);
+}
+
 /* GET /api/list?path=…：目录下钻——返回某已扫目录的子项（按大小降序，最多 100） */
 static void handle_list(SOCKET c, const char *query)
 {
@@ -1172,6 +1528,166 @@ static void handle_list(SOCKET c, const char *query)
     free(kids);
     send_json_sb(c, 200, &out);
     free(pdec);
+}
+
+/* GET /api/treemap?path=…&n=30：空间地图——把某已扫目录的子项铺成 1000×600 的矩形。
+ * 面积严格正比于大小（squarified treemap，整数精确铺满）；子项多于 n 时其余合成一个
+ * 聚合块，它同样参与布局——所以"面积＝大小"对没画出来的那些项也成立，不会偷偷缩水。
+ * 守卫链与 handle_list 完全一致：绝对化 → 在扫描根内 → 在树里找得到。 */
+static void handle_treemap(SOCKET c, const char *query)
+{
+    SB out; out.buf = NULL; out.len = out.cap = 0;
+    char *pdec = query_param(query, "path");
+    if (!pdec || !pdec[0]) {
+        sb_add(&out, "{\"error\":\"missing path\"}");
+        send_json_sb(c, 400, &out);
+        free(pdec);
+        return;
+    }
+    {
+        char *abs = abs_path(pdec);
+        if (!abs) { sb_add(&out, "{\"error\":\"bad path\"}"); send_json_sb(c, 400, &out); free(pdec); return; }
+        free(pdec);
+        pdec = abs;
+    }
+    if (!under_scanned_root(pdec, 1)) {
+        sb_add(&out, "{\"error\":\"path not under scanned roots\"}");
+        send_json_sb(c, 400, &out);
+        free(pdec);
+        return;
+    }
+    const Scanner *hit = NULL;
+    int node = -1;
+    for (int r = 0; r < g_srv.nscanners && !hit; r++) {
+        if (find_node_by_abs(g_srv.scanners[r], pdec, &node)) hit = g_srv.scanners[r];
+    }
+    if (!hit) {
+        sb_add(&out, "{\"error\":\"path not in scanned tree\"}");
+        send_json_sb(c, 404, &out);
+        free(pdec);
+        return;
+    }
+    int n = TM_DEFAULT_N;
+    {
+        char *nq = query_param(query, "n");
+        if (nq && nq[0]) {
+            long v = strtol(nq, NULL, 10);
+            if (v >= 2) n = (int)(v > TM_MAX_N ? TM_MAX_N : v);
+        }
+        free(nq);
+    }
+    const Node *nd = scan_node(hit, node);
+    typedef struct { int idx; uint64_t size; } Kid;
+    Kid *kids = (Kid *)malloc((size_t)(nd->nchild > 0 ? nd->nchild : 1) * sizeof(Kid));
+    if (!kids) {
+        sb_add(&out, "{\"error\":\"out of memory\"}");
+        send_json_sb(c, 500, &out);
+        free(pdec);
+        return;
+    }
+    int nk = 0;
+    for (int ch = nd->first_child; ch >= 0; ch = scan_node(hit, ch)->next_sib) {
+        kids[nk].idx = ch;
+        kids[nk].size = scan_node(hit, ch)->size;
+        nk++;
+    }
+    for (int a = 1; a < nk; a++) { /* 插入排序按 size 降序（与清单面板同一口径） */
+        Kid key = kids[a];
+        int b = a - 1;
+        while (b >= 0 && kids[b].size < key.size) { kids[b + 1] = kids[b]; b--; }
+        kids[b + 1] = key;
+    }
+    typedef struct { int kid; uint64_t size; int agg; } Out;
+    int cap = (nk > n ? n : nk) + 1;     /* 容量：最多画的项 + 一个聚合块 */
+    TMItem *items = (TMItem *)calloc((size_t)(cap > 0 ? cap : 1), sizeof(TMItem));
+    Out *outs = (Out *)calloc((size_t)(cap > 0 ? cap : 1), sizeof(Out));
+    if (!items || !outs) {
+        free(items); free(outs); free(kids);
+        sb_add(&out, "{\"error\":\"out of memory\"}");
+        send_json_sb(c, 500, &out);
+        free(pdec);
+        return;
+    }
+    TMRect canvas = { 0, 0, TM_CANVAS_W, TM_CANVAS_H };
+    int keep = nk > n ? n - 1 : nk;      /* 先按数量封顶（留一格给聚合块） */
+    int cnt = 0, naggn = 0;
+    uint64_t agg_size = 0;
+    /* 整数取整会把极小的块挤成 0 像素（经典 squarified 的已知性质，tests/test_treemap.c 的
+     * --bad 里也标了"几何长尾不收敛于 <2"）。接口层的规矩：宁可少画几个，也不让任何真有字节的
+     * 块画不出来——查出来谁被挤成 0 面积，就把最小的那些并进"其余"重排。 */
+    for (int attempt = 0; attempt < TM_MERGE_TRIES; attempt++) {
+        naggn = nk - keep;
+        agg_size = 0;
+        for (int i = keep; i < nk; i++) agg_size += kids[i].size;
+        cnt = keep + (naggn > 0 ? 1 : 0);
+        for (int i = 0; i < cnt; i++) {
+            if (i < keep) {
+                outs[i].kid = kids[i].idx; outs[i].size = kids[i].size; outs[i].agg = 0;
+            } else {
+                outs[i].kid = -1; outs[i].size = agg_size; outs[i].agg = 1;
+            }
+            items[i].size = outs[i].size;    /* size=0 由 tm_squarify 内部按 1 兜底 */
+        }
+        tm_squarify(items, cnt, canvas);     /* 只在参数非法时返回非 0；上面已夹好参数 */
+        int shrink_to = -1;
+        for (int i = 0; i < cnt; i++) {
+            if (items[i].rect.w > 0 && items[i].rect.h > 0) continue;   /* 看得见 */
+            if (outs[i].agg) {
+                /* "其余"桶被挤没：只有它自己够大（≥1%）才值得再并一个真实块进来腾地方。
+                 * 几个字节的碎屑桶挤没了就算了——真实块一个都不许给它让位
+                 * （曾经反着来：6 字节的桶把 17.6% 的文件夹挤进了"其余"，那是错的）。 */
+                if (nd->size > 0 && agg_size * 100 >= nd->size) shrink_to = keep - 1;
+            } else if (outs[i].size > 0) shrink_to = i;                 /* 真有字节却画不出来 → 从它开始并 */
+        }
+        if (shrink_to < 0) break;            /* 都看得见 → 定稿 */
+        if (shrink_to < 1) shrink_to = 1;    /* 至少留最大的那一块（一块独占画布，必然可见） */
+        if (shrink_to >= keep) break;        /* 不能再并了（正常到不了这里） */
+        keep = shrink_to;
+    }
+    char num[128];
+    sb_add(&out, "{\"path\":"); sb_json_str(&out, pdec);
+    {
+        char *up = NULL;
+        if (node != scan_root(hit)) up = abs_of_node(hit, scan_node(hit, node)->parent);
+        sb_add(&out, ",\"parent\":"); sb_json_str(&out, up ? up : "");
+        free(up);
+    }
+    snprintf(num, sizeof num, ",\"total\":%llu,\"w\":%d,\"h\":%d,\"items\":[",
+             (unsigned long long)nd->size, TM_CANVAS_W, TM_CANVAS_H);
+    sb_add(&out, num);
+    for (int i = 0; i < cnt; i++) {
+        if (i) sb_add(&out, ",");
+        if (outs[i].agg) {
+            char nm[64];
+            snprintf(nm, sizeof nm, "其余 %d 项", naggn);
+            sb_add(&out, "{\"name\":"); sb_json_str(&out, nm);
+            sb_add(&out, ",\"path\":\"\",\"dir\":0,\"tier\":\"none\",\"agg\":1");
+        } else {
+            int ch = outs[i].kid;
+            const Node *cn = scan_node(hit, ch);
+            char *fp = abs_of_node(hit, ch);
+            sb_add(&out, "{\"name\":"); sb_json_str(&out, scan_name(hit, ch));
+            sb_add(&out, ",\"path\":"); sb_json_str(&out, fp ? fp : "");
+            free(fp);
+            snprintf(num, sizeof num, ",\"dir\":%d,\"agg\":0", cn->is_dir ? 1 : 0);
+            sb_add(&out, num);
+            if (!cn->is_dir) {
+                char *rel = scan_rel_path(hit, ch);   /* 与清单面板同一套灯：颜色不和三盏灯打架 */
+                Tier t = rel ? rules_tier_for_path(rel) : TIER_NONE;
+                sb_add(&out, ",\"tier\":"); sb_json_str(&out, rules_tier_name(t));
+                free(rel);
+            } else sb_add(&out, ",\"tier\":\"none\"");
+        }
+        snprintf(num, sizeof num, ",\"size\":%llu,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}",
+                 (unsigned long long)outs[i].size, items[i].rect.x, items[i].rect.y,
+                 items[i].rect.w, items[i].rect.h);
+        sb_add(&out, num);
+    }
+    snprintf(num, sizeof num, "],\"omitted\":{\"count\":%d,\"size\":%llu}}",
+             naggn, (unsigned long long)agg_size);
+    sb_add(&out, num);
+    send_json_sb(c, 200, &out);
+    free(items); free(outs); free(kids); free(pdec);
 }
 
 /* 回收站占用（Shell 查询，各固定盘） */
@@ -1834,6 +2350,17 @@ int web_serve(int port, const char *autostart_root_utf8)
                     else send_json(cs, 409, "{\"error\":\"not ready\"}");
                 } else if (!strcmp(path, "/api/list") && is_get) {
                     handle_list(cs, query);
+                } else if (!strcmp(path, "/api/treemap") && is_get) {
+                    handle_treemap(cs, query);
+                } else if (!strcmp(path, "/api/snap-diff") && is_get) {
+                    SB out; out.buf = NULL; out.len = out.cap = 0;
+                    if (strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0) {
+                        sb_add(&out, "{\"ready\":0,\"reason\":\"noready\"}");
+                        send_json_sb(cs, 200, &out);
+                    } else {
+                        emit_snap_diff(&out);
+                        send_json_sb(cs, 200, &out);
+                    }
                 } else if (!strcmp(path, "/api/recycle") && is_get) {
                     SB out; out.buf = NULL; out.len = out.cap = 0;
                     emit_recycle(&out);

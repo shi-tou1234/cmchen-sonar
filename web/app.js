@@ -1,8 +1,12 @@
 /* DiskSight 网页逻辑：只认本机 C 服务给出的 JSON，不造任何数字。
-   版式学 storage-analyzer：总览纯数据 → 排行表 → 编号建议 → 三灯一行卡 → 长期。 */
+   版式学 storage-analyzer：总览纯数据 → 清理建议 → 编号建议 → 空间地图（点着下钻）→ 清单 → 长期。 */
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+/* 有些元素是可选的（比如合并栏目后按钮位置会变）：拿不到就跳过，
+ * 绝不让一行 null.classList 把整个脚本带走——这次就是这么挂的。 */
+const on = (id, ev, fn) => { const el = $(id); if (el) el[ev] = fn; };
+const show = (id, vis) => { const el = $(id); if (el) el.classList.toggle("hidden", !vis); };
 
 /* 令牌：优先用地址栏上的 ?t=…（启动窗口印的那一行就带着它）。
  * 为什么要自带令牌而不是只靠服务端种的 Cookie：Cookie 可能因为浏览器策略、隐私设置、
@@ -91,7 +95,7 @@ function applyTheme(dark) {
   localStorage.setItem("ds-theme", dark ? "dark" : "light");
 }
 
-$("theme-btn").onclick = (ev) => {
+on("theme-btn", "onclick", (ev) => {
   const nextDark = !document.body.classList.contains("dark-mode");
   const motionOK = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (document.startViewTransition && motionOK) {
@@ -121,7 +125,7 @@ $("theme-btn").onclick = (ev) => {
     window.clearTimeout(themeAnimTimer);
     themeAnimTimer = window.setTimeout(() => root.classList.remove("ds-anim"), 400);
   }
-};
+});
 (() => {
   const t = localStorage.getItem("ds-theme");
   if (t === "dark") document.body.classList.add("dark-mode");
@@ -189,6 +193,85 @@ $("custom-pick").onclick = async () => {
   btn.textContent = old;
 };
 
+/* ---------- 目录栏：一次只显示一个栏目 ----------
+ * 以前报告是一条长卡片流，想看回收站得一路滚到底。现在左边是"书目录"，
+ * 点哪一项只显示哪一栏；栏目没解锁（还没扫描 / 还没下钻过）就灰着，
+ * 点了会说明为什么并把入口指给你——不做"点了没反应"这种死状态。 */
+let curPanel = "scan-entry", prevPanel = "scan-entry";
+/* 目录顺序：判断"往上还是往下走"，栏目切换的进退方向照它来 */
+const PANEL_ORDER = ["scan-entry", "progress-card", "overview", "snap", "tiers", "treemap", "browser", "dups", "recycle"];
+/* 支持 View Transitions 就交给浏览器做交叉淡入（比手写 CSS 顺），不支持再退回关键帧 */
+const HAS_VT = typeof document.startViewTransition === "function" && !REDUCED;
+if (HAS_VT) document.documentElement.classList.add("ds-vt-ok");
+
+function panelReady(id) { const el = $(id); return !!el && !el.classList.contains("hidden"); }
+
+/* 目录栏右侧的计数徽标（数字全部来自接口，前端不编）：没数据就不显示 */
+function setBadge(id, text) {
+  const b = document.querySelector(`#nav .nav-item[data-panel="${id}"] .badge`);
+  if (b) b.textContent = text || "";
+}
+
+function updateNav() {
+  document.querySelectorAll("#nav .nav-item").forEach((b) => {
+    const id = b.dataset.panel;
+    const ok = panelReady(id);
+    b.classList.toggle("cur", id === curPanel);
+    b.classList.toggle("wait", !ok);
+    if (id === curPanel) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
+  /* 正在扫描时 LIVE 才出现；扫过一次之后"重新扫描"才出现 */
+  $("nav-live").classList.toggle("hidden", !panelReady("progress-card"));
+  $("side-rescan").classList.toggle("hidden", !lastScan);
+}
+
+function showPanel(id, opt) {
+  const el = $(id);
+  if (!el || !panelReady(id)) return false;
+  const from = curPanel;
+  if (id !== curPanel) prevPanel = curPanel;
+  curPanel = id;
+  const to = id;
+  const swap = () => {
+    document.querySelectorAll(".panel").forEach((p) => { p.classList.toggle("active", p === el); });
+    el.classList.add("in");   /* 进场动画靠这个类；不加就可能停在 opacity:0（内容"看不见"最坑） */
+    if (location.hash !== "#" + to) history.replaceState(null, "", "#" + to);
+    if (!(opt && opt.keepScroll)) window.scrollTo({ top: 0, behavior: "auto" });   /* 交给过渡去动，别再叠平滑滚动 */
+  };
+  if (HAS_VT && from !== to) {
+    /* 往下走就从下方进、往上走从上方进——方向感让"换栏"这件事看得明白 */
+    const dir = PANEL_ORDER.indexOf(to) >= PANEL_ORDER.indexOf(from) ? 1 : -1;
+    document.documentElement.style.setProperty("--vt-shift", (dir * 14) + "px");
+    document.documentElement.classList.add("ds-vt-panel");
+    const vt = document.startViewTransition(swap);
+    vt.finished.catch(() => {}).finally(() => document.documentElement.classList.remove("ds-vt-panel"));
+  } else {
+    swap();
+  }
+  updateNav();
+  return true;
+}
+
+function goPanel(id) {
+  if (showPanel(id)) return;
+  /* 还没解锁：说清为什么，并把人带到能解锁它的那一栏 */
+  if (id === "browser") {
+    toast("warn", "这一栏要用空间地图打开", "在「空间地图」里点一个方块（或点文件方块右边的清单），就会跳到这儿。");
+    showPanel(panelReady("treemap") ? "treemap" : "scan-entry");
+  } else if (id === "progress-card") {
+    toast("warn", "现在没有在扫描", "想边扫边看进度，就先开一次扫描。");
+    showPanel("scan-entry");
+  } else {
+    toast("warn", "这一栏要先扫描一次", "点「开始体检」选一种扫描方式，几秒就好。");
+    showPanel("scan-entry");
+  }
+}
+
+document.querySelectorAll("#nav .nav-item").forEach((b) => { b.onclick = () => goPanel(b.dataset.panel); });
+on("side-newscan", "onclick", () => showPanel("scan-entry"));
+window.addEventListener("hashchange", () => { const h = location.hash.replace(/^#/, ""); if (h && h !== curPanel) goPanel(h); });
+
 async function startScan(mode, root) {
   if (mode === "full" && !confirm("全盘扫描会遍历所有固定硬盘，可能要几分钟，继续吗？")) return;
   const skipDup = !$("opt-dedup").checked;
@@ -207,11 +290,37 @@ async function startScan(mode, root) {
     return;
   }
   lastScan = { mode, root };
-  $("rescan").classList.remove("hidden");
-  ["overview", "tiers", "advice", "toplists", "dups", "recycle", "longterm"].forEach((id) => $(id).classList.add("hidden"));
+  progPrev = null; progSpeed = 0;      /* 新扫描的速度重新起算，别继承上一轮的 */
+  $("prog-eta").textContent = "";
+  /* 报告栏目先撤下来（新扫描的数字没出来之前不能看旧的），只留"扫描进行中" */
+  ["overview", "snap", "tiers", "treemap", "dups", "recycle"].forEach((id) => $(id).classList.add("hidden"));
   $("progress-card").classList.remove("hidden");
+  showPanel("progress-card");
   pollStatus();
 }
+
+/* 速度与剩余时间：两个纯函数（好单测、好反验）。
+ * 采样不足、字节倒退、总大小未知一律返回"没有"，绝不给用户编一个假数字。 */
+function speedSample(prevBytes, prevMs, bytes, ms) {
+  if (prevBytes == null || prevMs == null) return -1;
+  const dt = (ms - prevMs) / 1000;
+  if (!(dt > 0.05)) return -1;
+  const db = bytes - prevBytes;
+  if (db < 0) return -1;
+  return db / dt;
+}
+function etaText(bytes, total, speedBps) {
+  if (!(total > 0) || bytes >= total || !(speedBps > 0)) return "";
+  const sp = speedBps >= 1048576 ? (speedBps / 1048576).toFixed(1) + " MB/s"
+    : speedBps >= 1024 ? Math.round(speedBps / 1024) + " KB/s"
+      : Math.max(1, Math.round(speedBps)) + " B/s";
+  const left = (total - bytes) / speedBps;
+  const t = left < 1 ? "不到 1 秒" : left < 60 ? Math.round(left) + " 秒" : Math.round(left / 60) + " 分钟";
+  return `约 ${sp} · 还剩 ${t}`;
+}
+
+let lastReport = null;   /* 最近一次报告 JSON（导出与自检用；数字来源仍是内核） */
+let progPrev = null, progSpeed = 0;   /* 上一次采样点与平滑后的速率（每轮扫描开始时清空） */
 
 function pollStatus() {
   if (pollTimer) clearTimeout(pollTimer);
@@ -246,7 +355,14 @@ function pollStatus() {
       : 8;
     $("prog-fill").style.width = Math.min(100, pct) + "%";
     $("prog-pct").textContent = pct;                       /* 舞台大百分比 */
+    setBadge("progress-card", pct + "%");                  /* 目录栏上也能看到扫到哪了 */
     $("prog-files").textContent = (st.files || 0).toLocaleString();
+    /* 速度与剩余时间：拿两次采样的字节差算速率，指数平滑一下（不然数字会乱跳） */
+    const nowMs = performance.now();
+    const inst = speedSample(progPrev ? progPrev.bytes : null, progPrev ? progPrev.ms : null, st.bytes || 0, nowMs);
+    if (inst >= 0) progSpeed = progSpeed > 0 ? progSpeed * 0.6 + inst * 0.4 : inst;
+    progPrev = { bytes: st.bytes || 0, ms: nowMs };
+    $("prog-eta").textContent = etaText(st.bytes || 0, st.bytes_total || 0, progSpeed);
     /* 实时文件流：最近发现的条目名，旧的淡出新的一进来 */
     const stream = $("file-stream");
     if (st.recent && st.recent.length) {
@@ -274,26 +390,136 @@ async function loadReport() {
   const [r, t] = await api("/api/report");
   if (!r.ok) { pollStatus(); return; }
   const rep = JSON.parse(t);
+  lastReport = rep;
   renderOverview(rep, disks);
   renderRecycle(rep);
-  renderTop(rep);
+  renderTreemap(rep);
+  renderSnap();          /* 对比是异步的（要读上次的快照），不挡别的栏目 */
   renderDup(rep);
   renderAdvice(rep);
   renderTiers(rep);
-  /* 阅读流顺序：总览 → 清理建议 → 执行建议 → 占用排行 → (下钻) → 重复文件 → 回收站 → 长期 */
-  ["overview", "tiers", "advice", "toplists", "dups", "recycle", "longterm"].forEach((id) => $(id).classList.remove("hidden"));
-  $("dups").classList.toggle("hidden", !!rep.skip_dup);   /* 用户选了不找重复 → 本卡不出现 */
+  /* 阅读流顺序：总览 → 清理建议 → 执行建议 → 空间地图 → (下钻/清单) → 重复文件 → 回收站 → 长期 */
+  ["overview", "snap", "tiers", "treemap", "dups", "recycle"].forEach((id) => $(id).classList.remove("hidden"));
+  $("dups").classList.toggle("hidden", !!rep.skip_dup);   /* 用户选了不找重复 → 本栏不出现 */
+  if (lastScan) show("rescan", true);
+  /* 目录栏的计数徽标：数字全部来自接口（可清理量 = 三盏灯三档之和） */
+  const tsum = (rep.tiers.green.total || 0) + (rep.tiers.yellow.total || 0) + (rep.tiers.red.total || 0);
+  setBadge("overview", human(rep.stats.total_size));
+  setBadge("tiers", tsum > 0 ? human(tsum) : "干净");
+  setBadge("dups", rep.skip_dup ? "跳过" : (rep.dup.groups ? rep.dup.groups + " 组" : "无"));
+  /* 报告出来 → 落到总览；目录栏同步（哪些栏目已经解锁、哪个是当前） */
+  updateNav();
+  showPanel("overview");
   /* 报告揭晓：三个大数字滚动 + 轻微一跳，仪式感 */
   document.querySelectorAll("#overview .stat .num").forEach((el) => {
     countup(el, +el.dataset.v || 0);
     el.closest(".stat").classList.add("bump");
   });
-  if (lastScan) $("rescan").classList.remove("hidden");
 }
 
 function driveOf(root) {
   const m = String(root).match(/^([A-Za-z]):/);
   return m ? m[1].toUpperCase() + ":" : "";
+}
+
+/* ---------- 导出扫描结果（Markdown / CSV）----------
+ * 数字全部来自 C 内核算出的报告 JSON（这里只做排版，不编任何数字）。
+ * 为什么要它：写报告、交给别人看、留档——截图不如一份能粘进文档的表。 */
+function exportMd(rep) {
+  const g = rep.tiers.green, y = rep.tiers.yellow, r = rep.tiers.red;
+  const L = [];
+  L.push("# cmchen Sonar 扫描报告", "");
+  L.push(`- 生成时间：${new Date().toLocaleString()}`);
+  L.push(`- 扫描范围：${rep.roots.join("、")}（模式：${{ full: "全盘", quick: "快速", custom: "自定义" }[rep.mode] || rep.mode}）`);
+  L.push(`- 规模：${rep.stats.files.toLocaleString()} 个文件 · ${rep.stats.dirs.toLocaleString()} 个文件夹 · 共 ${human(rep.stats.total_size)}`);
+  if (rep.stats.denied || rep.stats.truncated || rep.stats.excluded) {
+    L.push(`- 跳过的：${rep.stats.denied} 处无权限 · ${rep.stats.truncated} 个联接/快捷方式 · ${rep.stats.excluded} 个系统目录按规则跳过`);
+  }
+  L.push("", "## 结论", "");
+  L.push(ovConclusion(g.total, y.total, r.total, rep.dup_waste || 0).replace(/<\/?b>/g, ""));
+  L.push("", "## 三盏灯（能不能删）", "");
+  L.push("| 灯 | 类别 | 大小 | 位置数 | 能不能删 | 怎么删 |");
+  L.push("|---|---|---|---|---|---|");
+  const rowOf = (icon, it, can, how) => `| ${icon} | ${it.label} | ${human(it.size)} | ${it.places} | ${can} | ${how} |`;
+  g.items.forEach((it) => L.push(rowOf("🟢", it, it.can_delete, it.how)));
+  y.items.forEach((it) => L.push(rowOf("🟡", it, it.can_delete, it.how)));
+  r.items.forEach((it) => L.push(rowOf("🔴", it, it.can_delete, it.how)));
+  L.push("", `合计：🟢 ${human(g.total)} · 🟡 ${human(y.total)} · 🔴 ${human(r.total)}`);
+  L.push("", "## 重复文件", "");
+  if (rep.dup.groups > 0) {
+    L.push(`共 ${rep.dup.groups} 组，处理掉最多可省约 ${human(rep.dup_waste)}。`, "");
+    L.push("| 组 | 份数 | 单份大小 | 可省 | 建议保留 |");
+    L.push("|---|---|---|---|---|");
+    (rep.dup.items || []).forEach((grp) => {
+      const mem = (m) => (typeof m === "string" ? m : m && m.path) || "";
+      L.push(`| ${mem(grp.members[0]).split("/").pop()} | ${grp.members.length} | ${human(grp.size)} | ${human(grp.size * (grp.members.length - 1))} | ${mem(grp.members[0])} |`);
+    });
+  } else {
+    L.push("这次扫描没发现重复文件。");
+  }
+  L.push("", "## 占地方最大的 20 个目录", "");
+  L.push("| # | 大小 | 路径 |");
+  L.push("|---|---|---|");
+  (rep.top_dirs || []).forEach((it, i) => L.push(`| ${i + 1} | ${human(it.size)} | ${it.path} |`));
+  L.push("", "## 说明", "");
+  L.push("- 所有数字来自扫描那一刻的快照；删掉东西后请重新扫描刷新。");
+  L.push("- 删除只进回收站；**清空回收站才真正释放空间**。");
+  L.push("- 本报告由 cmchen Sonar 生成（纯 C 内核 + 本机界面，无联网）。");
+  return L.join("\n") + "\n";
+}
+
+function exportCsv(rep) {
+  const esc2 = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+  const L = ["区段,项目,大小(字节),大小,位置数,备注"];
+  L.push(["总览", "扫描合计", rep.stats.total_size, human(rep.stats.total_size), "", rep.roots.join(" ")].map(esc2).join(","));
+  const tiers = [["🟢 可自动清理", rep.tiers.green], ["🟡 需人工判断", rep.tiers.yellow], ["🔴 谨慎清理", rep.tiers.red]];
+  tiers.forEach(([nm, t]) => {
+    L.push(["三盏灯", nm, t.total, human(t.total), (t.items || []).length, ""].map(esc2).join(","));
+    (t.items || []).forEach((it) => {
+      L.push(["三盏灯·明细", it.label, it.size, human(it.size), it.places, it.how].map(esc2).join(","));
+    });
+  });
+  L.push(["重复文件", "可省合计", rep.dup_waste || 0, human(rep.dup_waste || 0), rep.dup.groups || 0, ""].map(esc2).join(","));
+  (rep.dup.items || []).forEach((grp) => {
+    const mem = (m) => (typeof m === "string" ? m : m && m.path) || "";
+    L.push(["重复文件·组", mem(grp.members[0]), grp.size, human(grp.size), grp.members.length,
+            "可省 " + human(grp.size * (grp.members.length - 1))].map(esc2).join(","));
+  });
+  (rep.top_dirs || []).forEach((it, i) => {
+    L.push(["最大目录", it.path, it.size, human(it.size), "", "第 " + (i + 1) + " 名"].map(esc2).join(","));
+  });
+  return "\ufeff" + L.join("\r\n") + "\r\n";   /* 带 BOM：Excel 打开中文不乱码 */
+}
+
+function download(name, text, mime) {
+  try {
+    const blob = new Blob([text], { type: mime + ";charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    return true;
+  } catch (e) { return false; }
+}
+
+/* 扫描结语：一个数字 + 一句提醒，纯函数（好单测）。数字全部来自接口。
+ * 不把绿灯和重复文件相加——两者可能重叠，相加会虚报，宁可分开说。 */
+function ovConclusion(g, y, rr, dupWaste) {
+  if (!(g > 0) && !(dupWaste > 0)) {
+    return rr + y > 0
+      ? `这次没发现能直接清的：🟡 ${human(y)} 要你自己看一眼、🔴 ${human(rr)} 别手动删。`
+      : "这次没发现可清理的内容——盘很干净。";
+  }
+  let s = "本次可清：";
+  if (g > 0) s += `🟢 绿灯 <b>${human(g)}</b>`;
+  if (dupWaste > 0) s += `${g > 0 ? " ＋ " : ""}重复文件最多 <b>${human(dupWaste)}</b>`;
+  if (g > 0 && dupWaste > 0) s += "（可能重叠，别相加）";
+  s += "；清完记得<b>清空回收站</b>才真正释放空间。";
+  return s;
 }
 
 function renderOverview(rep, disks) {
@@ -319,8 +545,27 @@ function renderOverview(rep, disks) {
     <span class="pill y">🟡 需手动判 约 ${human(y)}</span>
     <span class="pill r">🔴 谨慎清理 约 ${human(rr)}</span>
     <span class="pill b">系统及其他 约 ${human(other)}</span>
+  </div>
+  <p class="ov-concl" id="ov-conclusion">${ovConclusion(g, y, rr, rep.dup_waste || 0)}</p>
+  <div class="ov-tools">
+    <button id="exp-md" class="ghost-btn mini">导出 Markdown</button>
+    <button id="exp-csv" class="ghost-btn mini">导出 CSV</button>
   </div>`;
   $("overview-body").innerHTML = html;
+  /* 导出：把这份报告排版成文本下载（数字仍是内核给的，这里只排版） */
+  const stamp = new Date().toISOString().slice(0, 10);
+  const bind = (id, fn, ext, mime, tip) => {
+    const b = $(id);
+    if (!b) return;
+    b.onclick = () => {
+      const okdl = download(`cmchen-sonar-${stamp}.${ext}`, fn(rep), mime);
+      toast(okdl ? "ok" : "warn", okdl ? `已导出 cmchen-sonar-${stamp}.${ext}` : "导出没能开始",
+            okdl ? "一般落在「下载」文件夹里；数字来自本次扫描的快照。" : "可以试试换一份导出格式，或点「↻ 重新扫描」后再导出。", 4600);
+    };
+    b.title = tip;
+  };
+  bind("exp-md", exportMd, "md", "text/markdown", "导出成 Markdown 表格，直接粘进报告文档");
+  bind("exp-csv", exportCsv, "csv", "text/csv", "导出成 CSV 表格，Excel 能直接打开");
 
   /* 折叠区：其他盘 / 文件统计 / 空间地图 */
   let extra = "";
@@ -342,6 +587,63 @@ function renderOverview(rep, disks) {
   $("overview-extra").innerHTML = extra;
 }
 
+/* ---------- 跟上次比（这周谁吃掉了 30GB）----------
+ * 每次扫描完成后 C 侧自动存一份快照；这里拿"这次 vs 上次"的变化清单。
+ * 榜单是 C 侧算的（含"祖先已在榜上就不重复列"的取舍），前端只负责排版。 */
+async function renderSnap() {
+  const lead = $("snap-lead"), body = $("snap-body");
+  const badge = document.querySelector('[data-field="snapcount"]');
+  let d = null;
+  try {
+    const [r, t] = await api("/api/snap-diff");
+    if (!r.ok) throw new Error("接口没通");
+    d = JSON.parse(t);
+  } catch (e) { d = null; }
+  if (!d) {
+    if (lead) lead.textContent = "对比暂时取不到（程序没响应）。";
+    if (body) body.innerHTML = "";
+    return;
+  }
+  if (!d.ready) {
+    if (badge) badge.textContent = "";
+    setBadge("snap", "");
+    if (lead) {
+      lead.textContent = d.reason === "too_big"
+        ? "这次扫描范围太大（节点超过 30 万），为了不往你机器上写一个巨大的快照文件，这次没存。"
+        : "这是第一次扫描——再扫一次（或改天再扫）就能跟这一次比了。";
+    }
+    if (body) body.innerHTML = `<p class="muted" style="font-size:13px;margin:2px 0">每次扫描完成后会自动存一份快照，下一次扫描就能看到「这周谁吃掉了空间」。</p>`;
+    return;
+  }
+  const dlt = d.totals.delta;
+  const txt = dlt === 0 ? "没变" : (dlt > 0 ? "+" : "−") + human(Math.abs(dlt));
+  if (badge) badge.textContent = txt;
+  setBadge("snap", txt);
+  if (lead) {
+    lead.textContent = `跟 ${d.prev_time} 那次比：总量${dlt > 0 ? "多了" : dlt < 0 ? "少了" : "没变"} ${human(Math.abs(dlt))}` +
+      `；新增 ${d.counts.added} 项、变大变小 ${d.counts.changed} 项、消失 ${d.counts.removed} 项。` +
+      "下面只列变化最大的几项（同一个祖先下的不重复列出，免得整榜都是一个文件夹）。";
+  }
+  const kindTag = { added: "新增", removed: "消失", grown: "变大", shrunk: "变小" };
+  let html = `<table class="top-table snap-table"><tr><td class="rk"></td><td class="sz">变化</td><td class="pt">路径</td><td class="sz" style="text-align:right">上次 → 现在</td></tr>`;
+  (d.items || []).forEach((it) => {
+    const cls = it.delta > 0 ? "d-up" : it.delta < 0 ? "d-down" : "d-zero";
+    html += `<tr class="rowlink" data-path="${esc(it.path)}"><td class="rk">${kindTag[it.kind] || ""}</td>` +
+      `<td class="sz ${cls}">${it.delta > 0 ? "+" : it.delta < 0 ? "−" : ""}${human(Math.abs(it.delta))}</td>` +
+      `<td class="pt" title="${esc(it.path)}">${esc(it.path)}</td>` +
+      `<td class="sz" style="text-align:right;white-space:nowrap">${it.prev ? human(it.prev) : "—"} → ${it.now ? human(it.now) : "—"}</td></tr>`;
+  });
+  html += `</table>`;
+  if (!(d.items || []).length) html = `<p class="muted" style="font-size:13px">两次扫描之间没看出变化（大小一模一样）。</p>`;
+  if (d.total_items > (d.shown || 0)) {
+    html += `<p class="muted" style="font-size:12px;margin:6px 0 0">只列了变化最大的 ${d.shown} 项（一共 ${d.total_items} 项有变化）。</p>`;
+  }
+  body.innerHTML = html;
+  body.querySelectorAll("tr.rowlink").forEach((tr) => {
+    tr.onclick = () => browse(tr.dataset.path);
+  });
+}
+
 /* 回收站卡：Shell 查询的系统当前占用 + 本次扫描内看到的 $RECYCLE.BIN 内容 */
 async function renderRecycle(rep) {
   const body = $("recycle-body");
@@ -354,6 +656,7 @@ async function renderRecycle(rep) {
   const parts = [];
   if (sys && sys.total > 0) parts.push(`系统回收站现在装着 <b>约 ${human(sys.total)}</b>（${sys.total_count} 项）——<b>清空回收站才真正释放空间</b>。`);
   else parts.push(`系统回收站目前是空的（或查不到）。`);
+  setBadge("recycle", sys && sys.total > 0 ? human(sys.total) : "空");
   if (seen.bytes > 0) parts.push(`本次扫描范围内看到回收站内容约 <b>${human(seen.bytes)}</b>（${seen.files} 个文件）。`);
   body.innerHTML = `<p style="margin:2px 0 8px">${parts.join(" ")}</p>`;
   const btn = document.createElement("button");
@@ -366,22 +669,161 @@ async function renderRecycle(rep) {
   body.appendChild(btn);
 }
 
-function renderTop(rep) {
-  document.querySelector('[data-field="topcount"]').textContent =
-    `大文件夹 · 共 ${rep.top_dirs.length} 个`;
-  const SYS = /^(pagefile|hiberfil|swapfile)\.sys$/i;
-  let html = `<table class="top-table">`;
-  rep.top_dirs.slice(0, 10).forEach((it, i) => {
-    const name = it.path.split("/").pop() || it.path;
-    const tag = SYS.test(name) ? ` <span class="sys-tag">系统文件，别动</span>` : "";
-    html += `<tr class="rowlink" data-path="${esc(it.path)}"><td class="rk">${i + 1}</td><td class="sz">${human(it.size)}</td>` +
-      `<td class="pt" title="${esc(it.path)}">${esc(it.path)}${tag}</td></tr>`;
+/* ---------- 空间地图（面积＝大小，颜色＝能不能删）----------
+ * 布局在 C 侧算（squarified，1000×600 逻辑坐标），前端只负责画和点：不重新分配面积、
+ * 不自己编数字。面积诚实是这个功能存在的唯一理由——扫一眼就知道谁最占地方。 */
+const TM_CLS = { green: "tm-green", yellow: "tm-yellow", red: "tm-red", none: "tm-none" };
+let tmRoots = [], tmRootAbs = "", tmPath = "", tmTotal = 1;
+const tmNorm = (p) => String(p == null ? "" : p).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+const tmBase = (p) => { const s = String(p).split(/[\\/]/).filter(Boolean); return s.length ? s[s.length - 1] : String(p); };
+const tmSegs = (p) => String(p).split(/[\\/]/).filter(Boolean);
+
+/* SVG 里没有 text-overflow：按方块宽度自己裁字数，宁可少写几个字也不要压到框外 */
+function tmClip(s, n) {
+  s = String(s == null ? "" : s);
+  if (n <= 0) return "";
+  return s.length <= n ? s : (n <= 1 ? "…" : s.slice(0, n - 1) + "…");
+}
+
+async function renderTreemap(rep) {
+  tmRoots = (rep && rep.roots ? rep.roots : []).slice();
+  tmRootAbs = "";
+  await tmDraw(tmRoots[0] || "");
+}
+
+function tmTip(ev, it, d) {
+  const tip = $("tm-tip");
+  const wrap = tip.parentElement.getBoundingClientRect();
+  const pct = (it.size / tmTotal * 100).toFixed(1);
+  const what = it.agg ? "其余项合在一起（点开看这一层的清单）"
+    : it.dir ? "文件夹（点它钻进去看里面）"
+      : it.tier === "green" ? "🟢 可自动清理"
+        : it.tier === "yellow" ? "🟡 需人工判断"
+          : it.tier === "red" ? "🔴 谨慎清理" : "其他文件";
+  tip.innerHTML = `<b>${esc(it.name)}</b><span>${human(it.size)} · 占这一层 ${pct}%</span><span>${what}</span>`;
+  tip.classList.remove("hidden");
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = ev.clientX - wrap.left + 14, y = ev.clientY - wrap.top + 14;
+  if (x + w > wrap.width - 4) x = Math.max(4, wrap.width - w - 4);
+  if (y + h > wrap.height - 4) y = Math.max(4, ev.clientY - wrap.top - h - 12);
+  tip.style.left = x + "px";
+  tip.style.top = y + "px";
+}
+
+/* 下钻的"放大镜推进"：把被点的那一格等比放大到盖住整个画布，动画收了再换内容。
+ * 用 SVG 用户坐标（1000×600），transform-origin 放在画布中心，纯 transform 不动布局。 */
+function tmZoom(g, it, done) {
+  if (REDUCED || !g || it.w <= 0 || it.h <= 0) { done(); return; }
+  const svg = $("tm-svg");
+  const k = Math.max(1000 / it.w, 600 / it.h);
+  const cx = it.x + it.w / 2, cy = it.y + it.h / 2;
+  svg.classList.add("tm-zoom");
+  g.classList.add("hot");
+  g.style.transformOrigin = "500px 300px";
+  g.style.transform = `translate(${(-(cx - 500) * k).toFixed(1)}px, ${(-(cy - 300) * k).toFixed(1)}px) scale(${k.toFixed(3)})`;
+  setTimeout(() => { if (svg.isConnected) svg.classList.remove("tm-zoom"); done(); }, 300);
+}
+
+async function tmDraw(path) {
+  const [r, t] = await api("/api/treemap?path=" + encodeURIComponent(path));
+  if (!r.ok) {
+    const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "打不开"; } })();
+    $("tm-svg").innerHTML = `<text x="500" y="300" class="tm-empty">这里画不出来：${esc(msg)}</text>`;
+    return;
+  }
+  const d = JSON.parse(t);
+  tmPath = d.path;
+  tmTotal = d.total > 0 ? d.total : 1;   /* 只用它做比例分母：0 字节目录别写出 1 B 这种假数字 */
+
+  /* 这一层是不是某个扫描根？是就记下它的绝对路径——面包屑的 ⌂ 才有地方可回。
+   * 自定义扫描的 roots 是相对写法（如 tests/fixture_data/fixture），接口回显的是绝对路径，
+   * 所以用"结尾匹配"来认。 */
+  const dp = tmNorm(d.path);
+  const isRoot = (rp) => tmNorm(rp) && dp === tmNorm(rp);
+  if (tmRoots.some(isRoot) || !tmRoots.length) tmRootAbs = d.path;
+
+  /* 根切换：全盘扫描有好几个盘时才出现 */
+  const roots = $("tm-roots");
+  roots.innerHTML = tmRoots.length > 1
+    ? tmRoots.map((rp) => `<button class="chip${isRoot(rp) ? " cur" : ""}" data-p="${esc(rp)}">${esc(tmBase(rp))}</button>`).join("")
+    : "";
+  roots.querySelectorAll(".chip").forEach((b) => { b.onclick = () => tmDraw(b.dataset.p); });
+
+  /* 面包屑：⌂ 盘根 → 一层层点到当前；末尾给一个"看这一层清单"（文件级操作都在清单里） */
+  const rootAbs = tmRootAbs || tmRoots[0] || d.path;
+  const rn = tmSegs(rootAbs).length;
+  const all = tmSegs(d.path);
+  const rel = tmNorm(d.path).startsWith(tmNorm(rootAbs)) && rn <= all.length ? all.slice(rn) : all.slice(-1);
+  const prefix = all.slice(0, all.length - rel.length);
+  let crumbs = `<span class="crumb${rel.length ? "" : " cur"}" data-p="${esc(rootAbs)}">⌂ ${esc(tmBase(rootAbs))}</span>`;
+  rel.forEach((sg, i) => {
+    prefix.push(sg);
+    const cur = i === rel.length - 1;
+    crumbs += ` <span class="crumb-sep">›</span> <span class="crumb${cur ? " cur" : ""}" data-p="${esc(cur ? d.path : prefix.join("/"))}">${esc(sg)}</span>`;
   });
-  html += `</table>`;
-  $("top-body").innerHTML = html;
-  $("top-body").querySelectorAll("tr.rowlink").forEach((tr) => {
-    tr.onclick = () => browse(tr.dataset.path);
-  });
+  crumbs += ` <button class="ghost-btn mini" id="tm-list">看这一层的清单</button>`;
+  $("tm-crumbs").innerHTML = crumbs;
+  $("tm-crumbs").querySelectorAll(".crumb:not(.cur)").forEach((el) => { el.onclick = () => tmDraw(el.dataset.p); });
+  $("tm-list").onclick = () => browse(d.path);
+
+  /* 画方块：退化矩形（宽或高为 0，0 字节项）不画也不报错 */
+  const cells = d.items.filter((it) => it.w > 0 && it.h > 0);
+  const svg = $("tm-svg");
+  if (!cells.length) {
+    svg.innerHTML = `<text x="500" y="300" class="tm-empty">这一层没有能画的东西</text>`;
+  } else {
+    svg.innerHTML = cells.map((it, i) => {
+      const cls = it.agg ? "tm-agg" : (it.dir ? "tm-dir" : (TM_CLS[it.tier] || "tm-none"));
+      const pct = (it.size / tmTotal * 100).toFixed(1);
+      /* 标签规则（照着树图通行做法）：放不下就不写，别让字压到别的块上 */
+      const name = it.w >= 56 && it.h >= 22 ? tmClip(it.name, Math.floor((it.w - 18) / 7.4)) : "";
+      const big = it.w >= 26 && it.h >= 20;          /* 够大才画那圈发丝描边 */
+      const sized = it.w >= 78 && it.h >= 46;        /* 尺寸标右下角，够高才不至于和名字挤在一起 */
+      let g = `<g class="tm-cell ${cls}" data-i="${i}" tabindex="0" role="button"` +
+        ` aria-label="${esc(it.name)} ${human(it.size)}，占这一层 ${pct}%">` +
+        `<rect class="tm-f" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="3"` +
+        ` style="--d:${Math.min(i * 18, 400)}ms"></rect>`;
+      if (big) {
+        g += `<rect class="tm-l" x="${(it.x + 1.5).toFixed(1)}" y="${(it.y + 1.5).toFixed(1)}"` +
+          ` width="${Math.max(0, it.w - 3)}" height="${Math.max(0, it.h - 3)}" rx="2"></rect>`;
+      }
+      if (name) g += `<text class="tm-n" x="${it.x + 9}" y="${it.y + 18}">${esc(name)}</text>`;
+      if (sized) g += `<text class="tm-s" x="${it.x + it.w - 9}" y="${it.y + it.h - 8}" text-anchor="end">${human(it.size)}</text>`;
+      g += `<title>${esc(it.name)} · ${human(it.size)} · 占这一层 ${pct}%${it.agg ? " · 其余项合在一起" : ""}</title></g>`;
+      return g;
+    }).join("");
+    svg.querySelectorAll("g.tm-cell").forEach((g) => {
+      const it = cells[+g.dataset.i];
+      const act = () => {
+        if (it.agg) { browse(d.path); return; }                 /* 「其余」＝入口：打开这一层清单 */
+        if (it.dir) { tmZoom(g, it, () => tmDraw(it.path)); return; }  /* 文件夹：放大镜推进再换内容 */
+        browse(d.path);                                          /* 文件：看它所在目录的清单（删除按钮都在那儿） */
+      };
+      g.onclick = act;
+      g.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); act(); } };
+      const hotOn = (ev) => { svg.classList.add("tm-hot"); g.classList.add("hot"); tmTip(ev, it, d); };
+      const hotOff = () => {
+        g.classList.remove("hot");
+        svg.classList.remove("tm-hot");
+        $("tm-tip").classList.add("hidden");
+      };
+      g.onmouseenter = g.onmousemove = hotOn;
+      g.onmouseleave = g.onblur = hotOff;
+      g.onfocus = () => { const b = g.getBoundingClientRect(); hotOn({ clientX: b.left + b.width / 2, clientY: b.top + 4 }); };
+    });
+  }
+  setBadge("treemap", human(d.total || 0));
+
+  const badge = document.querySelector('[data-field="tmcount"]');
+  if (badge) {
+    badge.textContent = cells.filter((c) => !c.agg).length + " 块" +
+      (d.omitted && d.omitted.count ? ` · 其余 ${d.omitted.count} 项并作一块` : "");
+  }
+  /* 图例只当颜色钥匙用：不把"文件夹"和里面的文件相加（那会重复计数，数字就不诚实了） */
+  $("tm-legend").innerHTML =
+    `<span class="lg lg-dir">文件夹</span><span class="lg lg-g">可自动清理</span>` +
+    `<span class="lg lg-y">需人工判断</span><span class="lg lg-r">谨慎清理</span>` +
+    `<span class="lg lg-n">其他文件</span><span class="lg-more">这一层共 ${human(d.total || 0)}</span>`;
 }
 
 /* ---------- 文件夹浏览（下钻） ---------- */
@@ -394,6 +836,8 @@ async function browse(path) {
   }
   const data = JSON.parse(t);
   $("browser").classList.remove("hidden");
+  showPanel("browser", { keepScroll: true });   /* 下钻就切到"文件夹浏览"这一栏 */
+  setBadge("browser", data.items.length + (data.total_children > data.items.length ? "/" + data.total_children : "") + " 项");
   /* 面包屑：按段拆分，每段可点 */
   const segs = data.path.split("/").filter(Boolean);
   let crumbs = `<span class="crumb" data-p="">⌂ 扫描根</span>`;
@@ -459,7 +903,13 @@ async function browse(path) {
   }
   $("browser").scrollIntoView({ behavior: "smooth", block: "start" });
 }
-$("brow-close").onclick = () => $("browser").classList.add("hidden");
+on("brow-close", "onclick", () => {
+  $("browser").classList.add("hidden");
+  /* 关掉清单 → 回到进来之前那一栏（通常是空间地图） */
+  const back = prevPanel !== "browser" && panelReady(prevPanel) ? prevPanel
+    : (panelReady("treemap") ? "treemap" : "scan-entry");
+  showPanel(back);
+});
 
 /* ---------- 操作回执：右下角弹条，成功那条带"描出来"的对勾 ---------- */
 const TICK_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12.6l5 5 10-10.4"/></svg>`;
@@ -665,16 +1115,21 @@ async function doTrash(path, onTick) {
           d.error || "", 5200);
   } else if (code !== "cancel") {
     const bad = code === "busy" || code === "norecycle";
+    /* 后台问出来的"是谁占着它"（Restart Manager，只查不杀）——直接写进标题，用户才知道关哪个 */
+    const who = (d.holders && d.holders.length) ? d.holders.slice(0, 2).join("、") : "";
     const title = code === "partial" ? "只删掉了一部分"
-      : code === "busy" ? "没能删除：它正被占用"
+      : code === "busy" ? (who ? `没能删除：${who} 正占着它` : "没能删除：它正被占用")
       : code === "norecycle" ? "这块盘上的回收站用不了"
       : code === "toolong" ? "路径太长，系统接口删不动"
       : code === "noready" ? "先扫一次再删"
       : code === "outside" ? "这个路径不在本次扫描范围内"
       : "没能移到回收站";
-    toast(bad ? "bad" : "warn", title, `${d.error || "未知原因"}（${name}）`, 5600);
+    const sub = who
+      ? `关掉 ${who} 再点一次就行；文件没被动过（删除只进回收站）。`
+      : `${d.error || "未知原因"}（${name}）`;
+    toast(bad ? "bad" : "warn", title, sub, 5600);
   }
-  return { ok: !!r.ok, code, status: r.status, msg: d.error || "" };
+  return { ok: !!r.ok, code, status: r.status, msg: d.error || "", holders: d.holders || [] };
 }
 
 /* 整体删不掉时的第二选择：只把目录里"没被占用的文件"逐个挪走。
@@ -706,8 +1161,9 @@ async function doTrashIdle(path, onTick) {
 /* 删除失败后，把"下一步能做什么"直接摆在这一行里——用户不该自己去想办法 */
 function addRecovery(row, box, path, res) {
   const box2 = box || row.querySelector(".t-actions") || row;
+  const who = (res.holders && res.holders.length) ? res.holders.slice(0, 2).join("、") : "";
   rowNote(row, res.code === "norecycle" || res.code === "toolong" ? "warn" : "bad",
-          res.msg || "没能删除。");
+          who ? `是 ${who} 占着它——关掉那个程序再点一次（文件没被动过）。` : (res.msg || "没能删除。"));
   if (row.querySelector(".row-tools")) return;
   const tools = document.createElement("div");
   tools.className = "row-tools";
@@ -717,7 +1173,7 @@ function addRecovery(row, box, path, res) {
   openBtn.onclick = (e) => { e.stopPropagation(); api("/api/open?path=" + encodeURIComponent(path)); };
   tools.appendChild(openBtn);
   row.appendChild(tools);
-  if (res.code === "busy" || res.code === "partial") offerIdle(row);
+  if ((res.code === "busy" || res.code === "partial") && row.dataset.dir === "1") offerIdle(row);
 }
 
 /* 删除的完整流程：拉栓 → 执行 → 结果写进这一行（行内可见）+ 右下角回执 */
@@ -868,6 +1324,7 @@ function renderDup(rep) {
       `<span class="t-size">约 ${human(grp.size)} / 份 · 可省 ${human(waste)}</span></summary>` +
       `<div class="t-body"><div class="sub-list"></div></div>`;
     const list = d.querySelector(".sub-list");
+    const rowByPath = new Map();   /* 组级动作要逐行更新，所以先把行与按钮记下来 */
     grp.members.forEach((m, i) => {
       const p = memPath(m);
       const row = document.createElement("div");
@@ -892,6 +1349,7 @@ function renderDup(rep) {
         btn.title = "组内还有别的副本，删这份不影响使用";
         twoStep(btn, () => deleteRow(row, btn, p, act));
         act.appendChild(btn);
+        rowByPath.set(p, { row, btn, act });
       } else {
         const hint = document.createElement("span");
         hint.className = "muted";
@@ -902,6 +1360,35 @@ function renderDup(rep) {
       row.appendChild(act);
       list.appendChild(row);
     });
+    /* 组级动作：一次把多余的副本都挪进回收站，只留第一份（被占用的自动跳过，照样只进回收站） */
+    const extras = grp.members.map((m, i) => ({ p: memPath(m), i })).filter((x) => x.i > 0 && x.p);
+    if (extras.length > 0) {
+      const bar = document.createElement("div");
+      bar.className = "dup-bulk";
+      const bulk = document.createElement("button");
+      bulk.className = "primary-btn mini";
+      const label = `整组只留一份（清掉 ${extras.length} 份 · 约省 ${human(waste)}）`;
+      bulk.textContent = label;
+      bulk.title = "把这一组里多余的副本一次挪进回收站，只保留第一份；被占用的会自动跳过。";
+      twoStep(bulk, async () => {
+        bulk.disabled = true;
+        let moved = 0, skipped = 0;
+        for (let k = 0; k < extras.length; k++) {
+          const p = extras[k].p;
+          bulk.textContent = `整组处理中… ${k + 1}/${extras.length}`;
+          const ent = rowByPath.get(p);
+          const res = ent ? await deleteRow(ent.row, ent.btn, p, ent.act) : await doTrash(p);
+          if (res.ok || res.code === "gone") moved++; else if (res.code !== "cancel") skipped++;
+        }
+        bulk.disabled = false;
+        bulk.textContent = label;
+        if (skipped) toast("warn", `整组处理完：挪走 ${moved} 份，${skipped} 份被占用跳过`,
+                           "关掉占用它们的程序后再点一次；点「↻ 重新扫描」刷新数字。", 6000);
+        else toast("ok", `整组处理完：已挪走 ${moved} 份`, `约省 ${human(waste)}；想还原就去系统回收站。点「↻ 重新扫描」刷新数字。`, 6000);
+      });
+      bar.appendChild(bulk);
+      d.querySelector(".t-body").prepend(bar);
+    }
     body.appendChild(d);
   });
   if (rep.dup.groups > (rep.dup.items || []).length) {
@@ -964,6 +1451,7 @@ function tierCard(tier, item, autoOpen) {
     row.className = "sub-row";
     row.dataset.path = sub.path;   /* 删除后据此把"在它底下"的其他行一起标掉 */
     if (sub.files) row.dataset.files = sub.files;
+    if (sub.dir) row.dataset.dir = "1";   /* 只有目录才谈得上"只清里面没被占用的文件" */
     const info = document.createElement("span");
     info.className = "sub-info";
     info.innerHTML = `<span class="sub-size">${human(sub.size)}</span>` +
@@ -1068,16 +1556,20 @@ window.addEventListener("beforeunload", () => { navigator.sendBeacon(BYE); });
     if (st.phase === "ready") { loadReport(); return; }
     if (st.phase === "scanning" || st.phase === "dedup") {
       $("progress-card").classList.remove("hidden");
+      showPanel("progress-card");
       pollStatus();
     }
   } catch (e) { document.title = "ERR:" + (e && e.message ? e.message : e); /* 临时调试 */ }
 })();
 
-/* 重新扫描：用与上次相同的模式/范围再跑一遍（删完东西刷新数字用） */
-$("rescan").onclick = () => {
-  if (!lastScan) { $("rescan").classList.add("hidden"); return; }
+/* 重新扫描：用与上次相同的模式/范围再跑一遍（删完东西刷新数字用）
+ * 这个按钮现在有两处（侧栏底部 + 执行建议栏里），走同一个函数，别只修一处 */
+const rescanNow = () => {
+  if (!lastScan) { show("rescan", false); return; }
   startScan(lastScan.mode, lastScan.root);
 };
+on("rescan", "onclick", rescanNow);
+on("side-rescan", "onclick", rescanNow);
 
 /* ---------- 沉浸编排：滚动逐卡进场 + 模式卡 3D 微倾 ---------- */
 (() => {

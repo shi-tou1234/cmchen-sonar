@@ -202,6 +202,55 @@ int snap_diff_files(const char *a_path_utf8, const char *b_path_utf8, const char
     return r;
 }
 
+int snap_compare(const Scanner *a, const Scanner *b,
+                 SnapChange **added, int *na,
+                 SnapChange **changed, int *nc,
+                 SnapChange **removed, int *nr)
+{
+    if (added) *added = NULL;
+    if (changed) *changed = NULL;
+    if (removed) *removed = NULL;
+    if (na) *na = 0;
+    if (nc) *nc = 0;
+    if (nr) *nr = 0;
+    if (!a || !b) return SNAP_IO;
+    DArr A; A.v = NULL; A.n = A.cap = 0;
+    DArr B; B.v = NULL; B.n = B.cap = 0;
+    build_map(a, &A);
+    build_map(b, &B);
+    SnapChange *ad = (SnapChange *)calloc((size_t)(B.n ? B.n : 1), sizeof(SnapChange));
+    SnapChange *ch = (SnapChange *)calloc((size_t)(A.n ? A.n : 1), sizeof(SnapChange));
+    SnapChange *rm = (SnapChange *)calloc((size_t)(A.n ? A.n : 1), sizeof(SnapChange));
+    if (!ad || !ch || !rm) {
+        free(ad); free(ch); free(rm); free_map(&A); free_map(&B);
+        return SNAP_IO;
+    }
+    int iad = 0, ich = 0, irm = 0;
+    for (int i = 0; i < B.n; i++) {
+        DEntry *o = dfind(&A, B.v[i].path);
+        if (!o) {
+            ad[iad].path = strdup(B.v[i].path); ad[iad].size = B.v[i].size; ad[iad].prev = 0; iad++;
+        } else if (o->size != B.v[i].size) {
+            ch[ich].path = strdup(B.v[i].path); ch[ich].size = B.v[i].size; ch[ich].prev = o->size; ich++;
+            o->used = 1;
+        } else o->used = 1;
+    }
+    for (int i = 0; i < A.n; i++) {
+        if (!A.v[i].used) {
+            rm[irm].path = strdup(A.v[i].path); rm[irm].size = 0; rm[irm].prev = A.v[i].size; irm++;
+        }
+    }
+    free_map(&A);
+    free_map(&B);
+    if (added) *added = ad; else { for (int i = 0; i < iad; i++) free(ad[i].path); free(ad); }
+    if (changed) *changed = ch; else { for (int i = 0; i < ich; i++) free(ch[i].path); free(ch); }
+    if (removed) *removed = rm; else { for (int i = 0; i < irm; i++) free(rm[i].path); free(rm); }
+    if (na) *na = iad;
+    if (nc) *nc = ich;
+    if (nr) *nr = irm;
+    return SNAP_OK;
+}
+
 int snap_diff_json(const Scanner *a, const Scanner *b, const char *path_utf8)
 {
     DArr A; A.v = NULL; A.n = A.cap = 0;

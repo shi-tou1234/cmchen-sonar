@@ -74,16 +74,26 @@ PYEOF
 rm -f tests/fixture_data/fixture/g/00/extra10m.bin
 
 say "T9 web accept"
-if bash tools/accept_web.sh >/dev/null 2>&1; then ok web_accept 51; else bad web_accept; fi
+if bash tools/accept_web.sh >/dev/null 2>&1; then ok web_accept 57; else bad web_accept; fi
 
 say "T9c app mode (无参数启动 = 应用窗口，不再开浏览器)"
 if bash tools/accept_app.sh >/dev/null 2>&1; then ok app_accept 5; else bad app_accept; fi
 
 say "T9d app-window UI accept (在应用窗口里真点一遍)"
-if bash tools/accept_app_ui.sh >/dev/null 2>&1; then ok app_ui_accept 4; else bad app_ui_accept; fi
+if bash tools/accept_app_ui.sh >/dev/null 2>&1; then ok app_ui_accept 13; else bad app_ui_accept; fi
 
 say "T9b real click accept (真点一遍删除按钮)"
-if bash tools/accept_ui.sh >/dev/null 2>&1; then ok ui_accept; else bad ui_accept; fi
+if bash tools/accept_ui.sh >/dev/null 2>&1; then ok ui_accept 13; else bad ui_accept; fi
+
+say "T9e 空间地图接口 (面积诚实/铺满/看得见/守卫三连)"
+python tools/test_treemap_api.py > build/rt_treemap_api.txt 2>&1
+TM=$(grep -c '^TM_PASS' build/rt_treemap_api.txt)
+if [ "$TM" -ge 12 ] && ! grep -q '^TM_FAIL' build/rt_treemap_api.txt; then ok treemap_api "$TM"; else bad "treemap_api($TM)"; fi
+# 反向验证常驻：判据自己必须能红（好响应过、六种坏响应全抓），抓不红就是判据失灵
+if python tools/test_treemap_api.py --selftest > build/rt_treemap_selftest.txt 2>&1; then ok treemap_selftest 6; else bad treemap_selftest; fi
+
+say "T9f 重复文件整组处理 (真点一遍：拉栓 → 只留一份 → 磁盘复核)"
+if bash tools/accept_dup.sh >/dev/null 2>&1; then ok dup_bulk_ui 4; else bad dup_bulk_ui; fi
 
 say "T10 embedded assets (AES-256 round-trip)"
 ./build/cmchen-sonar.exe --assets-info > build/rt_assets.txt 2>&1

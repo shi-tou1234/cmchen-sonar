@@ -82,10 +82,218 @@ class WS:
                 return o
 
 
+# 目录栏：一次只显示一个栏目，点哪一项就显示哪一栏；没解锁的栏目点了必须"有反应"（提示+带到入口），
+# 不许出现"点了没反应"。这条是布局改动后的主断言——栏目错位、两份内容同时显示都会被抓到。
+NAV_JS = r"""
+(async () => {
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const vis = () => [...document.querySelectorAll("main .panel")].filter(p => getComputedStyle(p).display !== "none").map(p => p.id);
+  const out = { sweep: [] };
+  for (let i = 0; i < 80 && !document.querySelector("#nav .nav-item.cur"); i++) await sleep(250);
+  const items = [...document.querySelectorAll("#nav .nav-item")];
+  out.items = items.length;
+  if (items.length < 6) { out.fail = "目录栏项数不对（" + items.length + "）"; return JSON.stringify(out); }
+  for (const b of items) {
+    if (b.classList.contains("wait") || b.classList.contains("hidden")) continue;
+    b.click();
+    await sleep(220);
+    const v = vis();
+    const cur = document.querySelector("#nav .nav-item.cur");
+    const no = ((b.querySelector(".no") || {}).textContent || "").trim();
+    const pane = document.querySelector("#" + b.dataset.panel);
+    const paneNo = ((pane && pane.querySelector(".kicker .no") || {}).textContent || "").trim();
+    if (v.length !== 1) out.sweep.push(b.dataset.panel + "→可见" + v.length + "栏");
+    else if (v[0] !== b.dataset.panel) out.sweep.push(b.dataset.panel + "→显示成了" + v[0]);
+    else if (!cur || cur.dataset.panel !== b.dataset.panel) out.sweep.push(b.dataset.panel + "→高亮没跟上");
+    // 编号对拍：目录栏写"02 三盏灯"，点开的那一栏自己也必须写着 02（标签和内容不许错位）
+    else if (no && paneNo && no !== paneNo)
+      out.sweep.push(b.dataset.panel + "→编号对不上（目录栏写 " + no + "，栏目里写 " + paneNo + "）");
+  }
+  const wait = [...document.querySelectorAll("#nav .nav-item")].filter(b => b.classList.contains("wait"));
+  out.waitItems = wait.map(b => b.dataset.panel);
+  // 计数徽标：报告出来之后目录栏上应该有好几项带着数（徽标空了不会影响别的功能，所以必须专门盯）
+  out.badges = items.filter(b => ((b.querySelector(".badge") || {}).textContent || "").trim()).length;
+  if (out.badges < 4) out.sweep.push("目录栏徽标几乎全是空的（只有 " + out.badges + " 项有数）");
+  // "跟上次比"这一栏：必须有话说——要么给出对比结果，要么说清为什么还没有（空白=用户看不懂）
+  for (let i = 0; i < 30 && !((document.querySelector("#snap-lead") || {}).textContent || "").trim(); i++) await sleep(200);
+  const snapLead = document.querySelector("#snap-lead");
+  out.snapLead = snapLead ? snapLead.textContent.trim().slice(0, 36) : null;
+  if (!snapLead || !snapLead.textContent.trim()) out.sweep.push("「跟上次比」这一栏一个字都没有（用户不知道有没有得比）");
+
+  // 扫描结语：总览顶上那句"本次可清…"必须有内容（它是用户最先看到的一句结论）
+  const concl = document.querySelector("#ov-conclusion");
+  out.conclusion = concl ? concl.textContent.trim().slice(0, 48) : null;
+  if (!concl || !concl.textContent.trim()) out.sweep.push("总览里没有扫描结语（#ov-conclusion 是空的）");
+  // 导出：两个按钮要在，导出内容要含关键段落（直接调生成函数断言文本，比等下载靠得住）
+  const bmd = document.querySelector("#exp-md"), bcsv = document.querySelector("#exp-csv");
+  if (!bmd || !bcsv) out.sweep.push("总览里没有导出按钮");
+  else {
+    const md = (typeof exportMd === "function" && typeof lastReport === "object" && lastReport) ? exportMd(lastReport) : "";
+    const csv = (typeof exportCsv === "function" && lastReport) ? exportCsv(lastReport) : "";
+    const mdOK = md.length > 200 && md.indexOf("cmchen Sonar 扫描报告") >= 0 && md.indexOf("三盏灯") >= 0
+      && md.indexOf("重复文件") >= 0 && md.indexOf("占地方最大的") >= 0;
+    const csvOK = csv.length > 100 && csv.indexOf("区段,项目") >= 0 && csv.split("\n").length >= 5;
+    out.exportBytes = [md.length, csv.length];
+    if (!mdOK) out.sweep.push("导出的 Markdown 内容不对（缺段落）");
+    else if (!csvOK) out.sweep.push("导出的 CSV 内容不对（缺表头/行数不够）");
+    else {
+      const t0 = document.querySelectorAll(".toast").length;
+      bmd.click();
+      await sleep(400);
+      out.exportToast = document.querySelectorAll(".toast").length > t0;
+      if (!out.exportToast) out.sweep.push("点了导出没有回执（下载静默失败用户不会知道）");
+    }
+  }
+  if (wait.length) {
+    const t0 = document.querySelectorAll(".toast").length;
+    wait[0].click();
+    await sleep(320);
+    out.waitToast = document.querySelectorAll(".toast").length > t0;
+    out.waitLanded = vis();
+  }
+  const tm = document.querySelector('#nav .nav-item[data-panel="treemap"]');
+  if (tm) { tm.click(); await sleep(400); }
+  if (out.sweep.length) out.fail = "目录栏有问题：" + out.sweep.join("；");
+  else if (wait.length && !out.waitToast) out.fail = "点了没解锁的栏目连提示都没有";
+  else if (wait.length && out.waitLanded.length !== 1) out.fail = "点了没解锁的栏目，栏目显示乱了";
+  return JSON.stringify(out);
+})()
+"""
+
+# 真点界面里的扫描按钮（以前这条路径从没被点过：验收一直是服务端 --root 先扫好）。
+# 走"自定义 → 扫这个文件夹"最短那条路，断言：进过"扫描进行中"、扫完回到总览、侧栏出现"重新扫描"。
+SCAN_JS = r"""
+(async () => {
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const vis = () => [...document.querySelectorAll("main .panel")].filter(p => getComputedStyle(p).display !== "none").map(p => p.id);
+  const out = {};
+  out.rescanBefore = !document.querySelector("#side-rescan").classList.contains("hidden");
+  let sawLive = 0;   // 小目录扫得飞快，"扫描进行中"一闪而过——用观察器记下来，别靠事后看
+  const liveCard = document.querySelector("#progress-card");
+  const mo = new MutationObserver(() => { if (!liveCard.classList.contains("hidden")) sawLive++; });
+  mo.observe(liveCard, { attributes: true, attributeFilter: ["class"] });
+  document.querySelector('#nav .nav-item[data-panel="scan-entry"]').click();
+  await sleep(250);
+  document.querySelector('[data-mode="custom"]').click();
+  await sleep(200);
+  const root = (typeof tmRoots !== "undefined" && tmRoots[0]) ? tmRoots[0] : "";
+  document.querySelector("#custom-root").value = root;
+  out.root = root;
+  // 速度/剩余时间是纯函数：喂确定的输入必须出确定的结果（比"等真扫描"靠得住，小目录扫得比轮询还快）
+  out.eta = (typeof etaText === "function") ? [
+    etaText(500, 1000, 100), etaText(0, 1000, 0), etaText(1000, 1000, 100), etaText(0, 10485760, 2097152),
+  ] : null;
+  out.speed = (typeof speedSample === "function") ? [
+    speedSample(0, 1000, 500, 2000), speedSample(500, 2000, 400, 3000), speedSample(null, null, 100, 100),
+  ] : null;
+  const etaOK = out.eta && out.eta[0] === "约 100 B/s · 还剩 5 秒" && out.eta[1] === "" && out.eta[2] === ""
+    && out.eta[3] === "约 2.0 MB/s · 还剩 5 秒";
+  const spdOK = out.speed && out.speed[0] === 500 && out.speed[1] === -1 && out.speed[2] === -1;
+  if (!etaOK || !spdOK) out.fail = "速度/剩余时间的计算不对：" + JSON.stringify({ eta: out.eta, speed: out.speed });
+  else if (!document.querySelector("#prog-eta")) out.fail = "扫描舞台上没有剩余时间的位置（#prog-eta）";
+  document.querySelector("#custom-go").click();
+  await sleep(150);
+  out.liveAt150 = vis();
+  for (let i = 0; i < 120 && vis().indexOf("overview") < 0; i++) await sleep(200);
+  await sleep(400);
+  out.sawLive = sawLive > 0 || vis().indexOf("progress-card") >= 0 || out.liveAt150.indexOf("progress-card") >= 0;
+  out.after = vis();
+  out.rescanAfter = !document.querySelector("#side-rescan").classList.contains("hidden");
+  out.title = document.title;
+  mo.disconnect();
+  if (!out.sawLive) out.fail = "点了扫描之后没进「扫描进行中」这一栏";
+  else if (out.after.indexOf("overview") < 0) out.fail = "扫完之后没回到总览";
+  else if (!out.rescanAfter) out.fail = "扫完之后侧栏没出现「重新扫描」（扫描没真跑起来）";
+  else if (String(out.title).indexOf("ERR:") === 0) out.fail = "扫描过程里前端报错：" + out.title;
+  return JSON.stringify(out);
+})()
+"""
+
+# 空间地图：先真点一遍——扫完之后地图里必须有方块，点文件夹方块必须钻进去（面包屑跟着走）。
+# 为什么单独一步：面积/颜色画错了、点了没反应，只有真点一次才发现；截图也留给报告用。
+TM_JS = r"""
+(async () => {
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const out = {};
+  const card = document.querySelector("#treemap");
+  const cells = () => [...document.querySelectorAll("#tm-svg g.tm-cell")];
+  const cur = () => { const e = document.querySelector("#tm-crumbs .crumb.cur"); return e ? e.textContent.trim() : ""; };
+  for (let i = 0; i < 80 && !(card && !card.classList.contains("hidden") && cells().length >= 1); i++) await sleep(250);
+  // 先像用户那样把"空间地图"这一栏点开（上一次扫描后可能停在别的栏目）
+  const navTm = document.querySelector('#nav .nav-item[data-panel="treemap"]');
+  if (navTm) { navTm.click(); await sleep(400); }
+  out.onTreemap = navTm ? navTm.classList.contains("cur") : null;
+  out.cells0 = cells().length;
+  if (!card || card.classList.contains("hidden")) { out.fail = "空间地图卡片没出现"; return JSON.stringify(out); }
+  if (!out.cells0) { out.fail = "空间地图里一个方块都没有"; return JSON.stringify(out); }
+  // 一路点最大的文件夹方块，直到这一层不止一个块（验收用的目录很窄，根下只有一层）
+  // 注意：SVG 元素没有 HTMLElement 的 click()，得派发一个真事件——这也更接近用户真点
+  const fire = (el) => el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+  let clicks = 0, drilled = 0;
+  while (clicks < 4) {
+    const cs = cells();
+    const ds = cs.filter(g => g.classList.contains("tm-dir"));
+    if (!ds.length || (clicks > 0 && cs.length >= 2)) break;
+    out.clickedName = (ds[0].querySelector("title") || {}).textContent || "";
+    const before = cur();
+    fire(ds[0]);
+    await sleep(700);
+    clicks++;
+    if (cur() !== before) drilled++;
+  }
+  out.clicks = clicks;
+  out.drilled = drilled;
+  out.cells1 = cells().length;
+  out.crumb = cur();
+  out.badge = (document.querySelector('[data-field="tmcount"]') || {}).textContent || "";
+  out.legend = (document.querySelector("#tm-legend") || {}).textContent || "";
+  out.navBadge = ((document.querySelector('#nav .nav-item[data-panel="treemap"] .badge') || {}).textContent || "").trim();
+  if (!out.navBadge) out.fail = "空间地图这一栏的徽标是空的（总量没上去）";
+  if (!clicks) out.fail = "这一层没有可点的文件夹方块";
+  else if (!drilled) out.fail = "点了文件夹方块没钻进去（面包屑没动）";
+  else if (out.cells1 < 1) out.fail = "钻进去之后一个方块都没有";
+  // 悬停：鼠标底下那一块要浮起来、其余退到背景（一屏色块里没重点是最难看的）
+  const first = cells()[0];
+  if (!out.fail && first) {
+    const svg = document.querySelector("#tm-svg");
+    first.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+    await sleep(140);
+    out.hoverOn = svg.classList.contains("tm-hot") && first.classList.contains("hot");
+    first.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
+    await sleep(140);
+    out.hoverOff = !svg.classList.contains("tm-hot") && !first.classList.contains("hot");
+    if (!out.hoverOn) out.fail = "鼠标停在方块上没高亮（悬停没反应）";
+    else if (!out.hoverOff) out.fail = "鼠标移开后高亮没退掉";
+  }
+  // 文件方块：点它应当打开"这一层的清单"（删除按钮都在清单里，地图上没有删除按钮）
+  const files = cells().filter(g => !g.classList.contains("tm-dir") && !g.classList.contains("tm-agg"));
+  if (!out.fail && files.length) {
+    fire(files[0]);
+    await sleep(800);
+    const panel = document.querySelector("#browser");
+    out.filePanelOpen = !!panel && !panel.classList.contains("hidden");
+    out.filePanelRows = document.querySelectorAll("#brow-body tr").length;
+    const closeBtn = document.querySelector("#brow-close");
+    if (closeBtn) { closeBtn.click(); await sleep(150); }
+    out.filePanelClosed = !!panel && panel.classList.contains("hidden");
+    if (!out.filePanelOpen || !out.filePanelRows) out.fail = "点文件方块没打开这一层的清单";
+    else if (!out.filePanelClosed) out.fail = "清单面板关不掉";
+  }
+  document.documentElement.style.scrollBehavior = "auto";
+  card.scrollIntoView({ block: "center" });
+  await sleep(400);
+  return JSON.stringify(out);
+})()
+"""
+
 DRIVE_JS = r"""
 (async () => {
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const out = { steps: [] };
+  // 删除流程要看的"三盏灯"现在是一栏：先像用户那样点开它（栏目没切过去才是真问题）
+  const navTiers = document.querySelector('#nav .nav-item[data-panel="tiers"]');
+  if (navTiers) { navTiers.click(); await sleep(250); }
+  out.navTiers = navTiers ? navTiers.classList.contains("cur") : null;
   for (let i = 0; i < 60 && !document.querySelector("#tier-green .tier-item"); i++) await sleep(250);
   const card = document.querySelector("#tier-green .tier-item");
   if (!card) return JSON.stringify({ fail: "没有绿灯卡", title: document.title, cards: [...document.querySelectorAll("main .card")].map(c => c.id + (c.classList.contains("hidden") ? "(hidden)" : "")) });
@@ -112,6 +320,42 @@ DRIVE_JS = r"""
 """
 
 
+# 重复文件"整组只留一份"：真点两下（拉栓 → 执行），断言组里只剩一份、其余的都被挪走。
+# 单独一段是因为：界面验收那份 fixture（build/uitest）里没有重复文件，带重复的那份在接口验收里。
+DUP_JS = r"""
+(async () => {
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const out = {};
+  for (let i = 0; i < 80 && !document.querySelector("#dup-body details.tier-item"); i++) await sleep(250);
+  const grp = document.querySelector("#dup-body details.tier-item");
+  if (!grp) { out.fail = "重复文件栏里没有分组"; return JSON.stringify(out); }
+  if (!grp.open) { grp.querySelector("summary").click(); await sleep(200); }
+  const rows = [...grp.querySelectorAll(".sub-row")];
+  out.members = rows.length;
+  out.keepPath = rows[0] ? rows[0].dataset.path : null;
+  const bulk = grp.querySelector(".dup-bulk button");
+  out.bulkLabel = bulk ? bulk.textContent.trim() : null;
+  if (!bulk) { out.fail = "组里没有「整组只留一份」按钮"; return JSON.stringify(out); }
+  const t0 = document.querySelectorAll(".toast").length;
+  bulk.click();                                   // 第一下：拉栓
+  await sleep(150);
+  out.armed = bulk.textContent.trim();
+  bulk.click();                                   // 第二下：真跑（逐份走后台作业）
+  for (let i = 0; i < 150 && grp.querySelectorAll(".sub-row:not(.done)").length > 1; i++) await sleep(400);
+  out.doneRows = grp.querySelectorAll(".sub-row.done").length;
+  out.leftRows = grp.querySelectorAll(".sub-row:not(.done)").length;
+  out.keepKept = rows[0] ? !rows[0].classList.contains("done") : false;
+  out.toasts = [...document.querySelectorAll(".toast")].map(t => t.className.replace("toast ", "") + " :: " + t.textContent.trim().slice(0, 70));
+  out.newToasts = out.toasts.length - t0;
+  if (out.armed !== "再点一次确认") out.fail = "整组按钮没拉栓（该变成再点一次确认）：" + out.armed;
+  else if (out.doneRows !== out.members - 1) out.fail = "还剩 " + out.leftRows + " 份没挪走（应只剩 1 份）";
+  else if (!out.keepKept) out.fail = "被标记「建议保留」的那份也被挪走了";
+  else if (!out.toasts.some(t => t.indexOf("整组处理完") >= 0)) out.fail = "整组做完没给回执";
+  return JSON.stringify(out);
+})()
+"""
+
+
 def main():
     app_mode = "--app-mode" in sys.argv
     pos = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -133,6 +377,26 @@ def main():
     ws.cmd("Runtime.enable")
     ws.cmd("Page.enable")
     ws.cmd("Emulation.setDeviceMetricsOverride", {"width": 1180, "height": 900, "deviceScaleFactor": 1, "mobile": False})
+    if "--dup-check" in sys.argv:
+        # 重复文件"整组只留一份"专用：点两下 → 断言只剩一份
+        url = "http://127.0.0.1:%s/?t=%s" % (port, token)
+        ws.cmd("Page.navigate", {"url": url})
+        time.sleep(3)
+        r = ws.cmd("Runtime.evaluate", {"expression": DUP_JS, "awaitPromise": True, "returnByValue": True})
+        v = r.get("result", {}).get("result", {}).get("value")
+        if not v:
+            print("整组脚本异常:", json.dumps(r.get("result", {}).get("exceptionDetails", r), ensure_ascii=False)[:600])
+        d = json.loads(v) if v else {"fail": "脚本没返回"}
+        print("--- 重复文件整组 ---")
+        print(json.dumps(d, ensure_ascii=False, indent=2))
+        ok = not d.get("fail")
+        try:
+            ver = json.load(urllib.request.urlopen("http://127.0.0.1:%s/json/version" % cdp_port, timeout=3))
+            WS(ver["webSocketDebuggerUrl"]).cmd("Browser.close")
+        except Exception:
+            pass
+        print("UITEST_PASS" if ok else "UITEST_FAIL")
+        return 0 if ok else 1
     if app_mode:
         # 应用窗口里那个页面已经在跑了：不导航，直接驱动它
         print("（应用模式：直接驱动应用窗口里已加载的页面）")
@@ -142,6 +406,55 @@ def main():
         url = "http://127.0.0.1:%s/?t=%s" % (port, token)
         ws.cmd("Page.navigate", {"url": url})
         time.sleep(2.5)
+    # 先看目录栏：逐个栏目真点一遍（每次必须恰好一栏可见、高亮跟随；未解锁的栏目点了要有反应）
+    nav_ok = False
+    try:
+        r1 = ws.cmd("Runtime.evaluate", {"expression": NAV_JS, "awaitPromise": True, "returnByValue": True})
+        v1 = r1.get("result", {}).get("result", {}).get("value")
+        if not v1:
+            print("目录栏脚本异常:", json.dumps(r1.get("result", {}).get("exceptionDetails", r1), ensure_ascii=False)[:600])
+        nav = json.loads(v1) if v1 else {"fail": "脚本没返回"}
+        print("--- 目录栏 ---")
+        print(json.dumps(nav, ensure_ascii=False, indent=2))
+        nav_ok = not nav.get("fail")
+    except Exception as e:
+        print("目录栏步骤异常:", e)
+
+    # 再真点一次界面上的扫描按钮（自定义 → 扫这个文件夹）——这条路径以前没人点过
+    scan_ok = False
+    try:
+        r1b = ws.cmd("Runtime.evaluate", {"expression": SCAN_JS, "awaitPromise": True, "returnByValue": True})
+        v1b = r1b.get("result", {}).get("result", {}).get("value")
+        if not v1b:
+            print("界面扫描脚本异常:", json.dumps(r1b.get("result", {}).get("exceptionDetails", r1b), ensure_ascii=False)[:600])
+        sc = json.loads(v1b) if v1b else {"fail": "脚本没返回"}
+        print("--- 界面扫描 ---")
+        print(json.dumps(sc, ensure_ascii=False, indent=2))
+        scan_ok = not sc.get("fail")
+    except Exception as e:
+        print("界面扫描步骤异常:", e)
+
+    # 然后看空间地图：真点文件夹方块 → 必须钻进去（面包屑跟着动）；顺手抓一张图给报告用
+    tm_ok = False
+    try:
+        r2 = ws.cmd("Runtime.evaluate", {"expression": TM_JS, "awaitPromise": True, "returnByValue": True})
+        v2 = r2.get("result", {}).get("result", {}).get("value")
+        if not v2:
+            # 脚本抛异常时 CDP 不给 value，只给 exceptionDetails——不打出来就只能看到"没返回"
+            print("空间地图脚本异常:", json.dumps(r2.get("result", {}).get("exceptionDetails", r2), ensure_ascii=False)[:600])
+        tm = json.loads(v2) if v2 else {"fail": "脚本没返回"}
+        print("--- 空间地图 ---")
+        print(json.dumps(tm, ensure_ascii=False, indent=2))
+        tm_ok = (not tm.get("fail")) and tm.get("cells0", 0) >= 1 and tm.get("drilled", 0) >= 1
+        shot = ws.cmd("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": False})
+        b64 = shot.get("result", {}).get("data")
+        if b64:
+            with open("build/uitest_treemap.png", "wb") as f:
+                f.write(base64.b64decode(b64))
+            print("空间地图截图: build/uitest_treemap.png")
+    except Exception as e:
+        print("空间地图步骤异常:", e)
+
     res = ws.cmd("Runtime.evaluate", {"expression": DRIVE_JS, "awaitPromise": True, "returnByValue": True})
     val = res.get("result", {}).get("result", {}).get("value")
     if not val:
@@ -153,7 +466,8 @@ def main():
           and data.get("rowDone") is True and data.get("chip")
           and any(t.startswith("ok") for t in data.get("toasts", []))
           and data.get("swept")
-          and not str(data.get("title", "")).startswith("ERR:"))
+          and not str(data.get("title", "")).startswith("ERR:")
+          and tm_ok and nav_ok and scan_ok)
     try:
         shot = ws.cmd("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": False})
         b64 = shot.get("result", {}).get("data")
