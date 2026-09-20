@@ -33,22 +33,32 @@ static unsigned fnv1a32(const unsigned char *d, size_t n)
     return h;
 }
 
-/* 密钥：4 段分散存放，还原时按 splitmix64 掩码异或（和 Python 侧一致） */
+/* 密钥还原：32 个真字节按 slot(i)=(i*29+17)%256 打散在一张 256 字节的池子里，
+ * 位置公式和掩码都写在这儿——**故意不连续存放**，为的是让"滑窗扫密钥"这条路走不通
+ * （连续存放时，30 行脚本 0.3 秒就能扫出来，实测过）。 */
+#define KEY_SLOT_A 29u
+#define KEY_SLOT_B 17u
 static void key_bytes(unsigned char out[32])
 {
+    unsigned char pool[256];
+    memcpy(pool, ds_key_pool, sizeof pool);
     for (int i = 0; i < 32; i++) {
-        unsigned char m = (unsigned char)(sm64((uint64_t)i) & 0xFF);
-        out[i] = (unsigned char)(ds_key_seg[i / 8][i % 8] ^ m);
+        unsigned sl = ((unsigned)i * KEY_SLOT_A + KEY_SLOT_B) % 256u;
+        out[i] = (unsigned char)(pool[sl] ^ (unsigned char)(sm64(0x1000u + (uint64_t)i) & 0xFF));
     }
+    SecureZeroMemory(pool, sizeof pool);   /* 拼完就擦，别在栈上再留一份 */
 }
 
 /* ---------- 调试器闸门 ---------- */
 /* 常见逆向工具进程名（小写子串）。命中就拒绝解密——正常用户不会开着这些。
  * 万一误判（自己也开着一个），设 DS_NO_TOOL_SCAN=1 可以跳过这项。 */
 static const char *const RE_TOOLS[] = {
-    "x64dbg", "x32dbg", "windbg", "ollydbg", "ida64", "idaq64", "idaw64",
-    "ghidra", "cheatengine", "scylla", "processhacker", "systeminformer",
-    "dnspy", "ilspy", "megadumper", "extreme dumper", NULL
+    /* 只列"专门用来逆向/调试/转储"的：进程浏览器（Process Hacker 之类）不列在内，
+     * 免得好心用户开着任务管理器式的工具就起不来。 */
+    "x64dbg", "x32dbg", "windbg", "ollydbg",
+    "ida64", "idaq64", "idaw64", "idapro",
+    "ghidra", "cheatengine", "scylla", "megadumper", "extreme dumper",
+    "binary ninja", "radare2", "x96dbg", NULL
 };
 
 static int re_tool_running(void)

@@ -120,9 +120,21 @@ def c_array(data: bytes) -> str:
 
 
 # ---------- 密钥拆段存放（4×8，中间塞干扰）----------
-masked = bytes(b ^ (sm64(i) & 0xFF) for i, b in enumerate(KEY))
-segs = [masked[i * 8:(i + 1) * 8] for i in range(4)]
-noise = bytes((sm64(0x5EED + i) & 0xFF) for i in range(11))
+# 密钥不连续存放：32 个字节按 slot(i) 打散进一张 256 字节的池子，池里其余是干扰字节。
+# 为什么这么做：连续 32 字节可以被"滑动窗口 + 试解"扫出来（实测 0.3 秒就爆破掉了）；
+# 打散之后，想还原就得先逆出 slot 公式和掩码，不能靠扫。
+POOL = 256
+SLOT_A, SLOT_B = 29, 17          # slot(i) = (i*29 + 17) % 256；29 与 256 互质，铺满不重复
+
+
+def slot(i: int) -> int:
+    return (i * SLOT_A + SLOT_B) % POOL
+
+
+pool = bytearray(sm64(0x900 + j) & 0xFF for j in range(POOL))     # 先铺满干扰字节
+for i in range(32):
+    pool[slot(i)] = KEY[i] ^ (sm64(0x1000 + i) & 0xFF)            # 真字节按掩码塞进去
+pool = bytes(pool)
 
 parts = [
     "/* 自动生成：python tools/embed_assets.py —— 请勿手改；源头在 web/ 四件套。",
@@ -131,18 +143,13 @@ parts = [
     '#include "webassets.h"',
     "#include <stddef.h>",
     "",
-    "/* AES-256 密钥：拆成 4 段（每段 8 字节，均已按 splitmix64 掩码），中间另塞干扰字节 */",
-    "const unsigned char ds_key_seg[4][8] = {",
+    "/* AES-256 密钥池：32 个真字节按 slot(i)=(i*29+17)%256 打散在 256 字节里，其余是干扰字节。",
+    " * 位置公式与掩码在 src/webcrypt.c —— 想还原得先逆那几行，不能靠扫。 */",
+    "const unsigned char ds_key_pool[256] = {",
+    c_array(pool),
+    "};",
+    "",
 ]
-for i, sg in enumerate(segs):
-    parts.append("  {" + " ".join(f"0x{b:02X}," for b in sg) + "},")
-parts.append("};")
-parts.append("")
-parts.append("/* 干扰字节：和密钥无关，纯粹让静态扫内存的人多花点时间 */")
-parts.append("const unsigned char ds_key_noise[11] = {")
-parts.append("  " + " ".join(f"0x{b:02X}," for b in noise))
-parts.append("};")
-parts.append("")
 
 emits, manifest = [], {}
 for fname, sym in FILES:

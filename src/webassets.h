@@ -17,9 +17,8 @@ typedef struct {
 
 extern const WebAsset ds_web_assets[];
 
-/* AES-256 密钥拆成 4 段分散存放（都已按 splitmix64 掩码），还原见 webcrypt.c */
-extern const unsigned char ds_key_seg[4][8];
-/* 干扰字节：与密钥无关，纯粹给静态分析添点活 */
-extern const unsigned char ds_key_noise[11];
+/* AES-256 密钥池：32 个真字节按 slot(i)=(i*29+17)%256 打散在 256 字节里，
+ * 其余是干扰字节；位置公式与掩码见 webcrypt.c（故意不连续存放，让"滑窗扫密钥"失效） */
+extern const unsigned char ds_key_pool[256];
 
 #endif

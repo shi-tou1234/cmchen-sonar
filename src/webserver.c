@@ -1569,7 +1569,8 @@ int web_serve(int port, const char *autostart_root_utf8)
     /* 反调试闸门：界面代码在内存里以明文存在，被调试就等于把明文递到别人手上。
      * 宁可不开，也不在调试器下解密（webcrypt 每次解密前还会再查一次）。 */
     if (ds_debugger_present()) {
-        printf("SERVE_FAIL debugger detected - refusing to run\n");
+        printf("SERVE_FAIL 检测到调试器或逆向工具在运行：为保护界面代码，程序拒绝启动。\n");
+        printf("           （若确属误判，设环境变量 DS_NO_TOOL_SCAN=1 再启动）\n");
         fflush(stdout);
         return 2;
     }
