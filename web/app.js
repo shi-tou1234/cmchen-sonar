@@ -54,7 +54,7 @@ function countup(el, target, fmt) {
 
 /* 界面版本：页脚会印出来。用户报问题时让 TA 念一下这行，
  * 就能立刻判断"是不是旧页面 / 旧 exe"——省掉一轮猜谜。 */
-const UI_VERSION = "1.2.0";
+const UI_VERSION = "1.2.1";
 
 /* 醒目横幅：页面和程序对不上（令牌失效 / 旧页面）时必须一眼看见下一步怎么办 */
 function showTopAlert(text) {
@@ -931,7 +931,7 @@ function tierCard(tier, item, autoOpen) {
     info.className = "sub-info";
     info.innerHTML = `<span class="sub-size">${human(sub.size)}</span>` +
       (sub.files ? ` <span class="sub-count">${sub.files.toLocaleString()} 项</span>` : "") +
-      ` <span class="p" title="${esc(sub.path)}">📂 ${esc(sub.path)}</span>`;
+      ` <span class="p" title="${esc(sub.path)}">${sub.dir === 0 ? "📄" : "📂"} ${esc(sub.path)}</span>`;
     info.style.cursor = "pointer";
     info.title = "点开看这个文件夹里面";
     info.onclick = () => browse(sub.path);

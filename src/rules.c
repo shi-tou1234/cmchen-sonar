@@ -152,6 +152,15 @@ Tier rules_match(const char *rel, int *match_end_out, int *rule_out)
             if (end > best_end) { best_end = end; best = RULES[i].tier; best_rule = i; }
         }
     }
+    /* 命中位置要对齐到"整个路径段"的末尾再交出去。
+     * 规则是子串匹配："temp" 会命中 "template" 里的前 4 个字符。如果直接拿命中位置去切聚合锚点，
+     * 就会切出 `.../temp` 这种**磁盘上根本不存在的路径**（真实目录叫 template）——真机上实测
+     * 69 个"位置"里有 33 个是这种幽灵路径，用户看到的是三条症状同时出现：
+     * 点删除说"已经不在了"、点永久删除说"不是绿灯"、点开还"下拉失败"。
+     * 对齐到段尾之后，锚点必定指向一个真实存在的条目。 */
+    if (best_end > 0 && best_end < n && low[best_end] != '/') {
+        while (best_end < n && low[best_end] != '/') best_end++;
+    }
     if (match_end_out) *match_end_out = (int)best_end;
     if (rule_out) *rule_out = best_rule;
     return best;

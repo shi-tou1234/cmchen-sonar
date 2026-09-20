@@ -16,6 +16,22 @@ static char *dup_str(const char *s)
     return d;
 }
 
+/* UTF-8 路径绝对化（失败返回 NULL）。
+ * 排除前缀必须绝对化：扫描层是拿"根绝对路径 + 相对段"去比对的，
+ * 自定义扫描的根常常是 "build/xxx" 这种相对写法，不绝对化就永远比不中。 */
+static char *abs_utf8(const char *utf8)
+{
+    wchar_t *w = fs_utf8_to_utf16(utf8, -1);
+    if (!w) return NULL;
+    size_t need = GetFullPathNameW(w, 0, NULL, NULL);
+    wchar_t *wa = need ? (wchar_t *)malloc((need + 2) * sizeof(wchar_t)) : NULL;
+    char *out = NULL;
+    if (wa && GetFullPathNameW(w, (DWORD)need + 2, wa, NULL)) out = fs_utf16_to_utf8(wa);
+    free(wa);
+    free(w);
+    return out;
+}
+
 static int plan_push(char ***arr, int *n, const char *s)
 {
     char *d = dup_str(s);
@@ -53,6 +69,29 @@ ScanPlan *plan_build(const char *mode, const char *custom_root)
     } else {
         free(p);
         return NULL;
+    }
+    /* 每个根底下都跳过回收站。
+     * 为什么是"跳过"而不是"事后过滤"：用户把东西移进回收站，就是认为它"已经删了"。
+     * 扫描再把回收站里的内容算进总大小、占用排行、三盏灯，用户就会看到
+     * "我明明删了它还在"——最伤信任的一种表现。回收站自己的占用由「回收站」卡片
+     * 走系统接口（SHQueryRecycleBin）单独报，跟扫描结果不混在一起。
+     * 顺带还快一点：回收站里经常躺着好几个 GB。 */
+    for (int i = 0; i < p->nroots; i++) {
+        char *rootabs = abs_utf8(p->roots[i]);      /* 见 abs_utf8 的注释：必须绝对化 */
+        const char *base = rootabs ? rootabs : p->roots[i];
+        size_t rl = strlen(base);
+        const char *tail = "$Recycle.Bin\\";
+        int need_sep = (rl > 0 && base[rl - 1] != '\\' && base[rl - 1] != '/');
+        char *ex = (char *)malloc(rl + 2 + strlen(tail));
+        if (!ex) { free(rootabs); plan_free(p); return NULL; }
+        memcpy(ex, base, rl);
+        size_t at = rl;
+        if (need_sep) ex[at++] = '\\';
+        strcpy(ex + at, tail);
+        int rc = plan_push(&p->excluded, &p->nexcluded, ex);
+        free(ex);
+        free(rootabs);
+        if (rc != 0) { plan_free(p); return NULL; }
     }
     return p;
 }

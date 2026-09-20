@@ -63,7 +63,7 @@
 |---|---|---|
 | 目录树（arena+链式索引） | 节点存动态数组，父子兄弟用 int 索引串联 | 递归指针树在几十万文件下爆栈；索引森林可序列化、缓存友好 |
 | 显式句柄栈扫描器 | FindFirstFileExW 逐目录压栈/弹栈，40ms 分帧推进 | 单线程逻辑无线程同步坑；junction/符号链接硬闸防无限递归（反向验证过） |
-| 扫描计划 + 排除前缀 | `--plan full/quick/custom` 生成"扫哪里/跳哪里"，前缀匹配大小写不敏感 | 快速扫描跳过 C:\Windows 就是这张表；计划本身可机器断言 |
+| 扫描计划 + 排除前缀 | `--plan full/quick/custom` 生成"扫哪里/跳哪里"，前缀匹配大小写不敏感 | 快速扫描跳过 C:\Windows、每个盘都跳过 `$Recycle.Bin` 就是这张表；计划本身可机器断言 |
 | squarified treemap | Bruls 经典分行，整数精确铺满，长宽比<2.01 | 面积=大小诚实可读；纯函数可手算单测（当前版本 UI 未启用，单测保留） |
 | 定长 K 小顶堆 Top-K | 容量 K 的堆全遍历取最大 K 个 | O(n log K)；百万文件取前 20 不占额外内存 |
 | 三级哈希分桶去重 | 大小分桶→头尾 4KB 抽样 xxh64→全量 xxh64，硬链接识别 | 99% 文件第一级免费排除；jdupes/rmlint 同款流水线；跨盘按 (size,hash) 精确合并 |
@@ -81,8 +81,8 @@
 ```bat
 forge.bat cli          :: 产出 build\cmchen-sonar.exe（图标+加密内嵌界面已打进 exe）
 forge.bat clean        :: 清理中间产物
-bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=105 skipped=0
-bash tools/accept_web.sh    :: 网页端 46 项断言（token/Host/安全头/删除作业/永久删除白名单/加密资源往返）
+bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=109 skipped=0
+bash tools/accept_web.sh    :: 网页端 50 项断言（token/Host/安全头/删除作业/永久删除白名单/回收站整棵跳过/加密资源往返）
 bash tools/accept_ui.sh     :: 真实点击验收：headless Edge + CDP 真的点两下「移到回收站」，断言按钮拉栓、
                                行标掉、回执弹出、父子行联动、磁盘上真的没了（收尾用 Browser.close，不动你的浏览器）
 ```

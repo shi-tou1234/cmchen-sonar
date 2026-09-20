@@ -932,8 +932,19 @@ static void emit_tiers_locked(SB *out, uint64_t *recycle_bytes, uint64_t *recycl
                     if (sub) sb_add(out, ",");
                     sub++;
                     sb_add(out, "{\"path\":"); sb_json_str(out, bg->key);
-                    snprintf(num, sizeof num, ",\"size\":%llu,\"files\":%llu}",
-                             (unsigned long long)bg->size, (unsigned long long)bg->files);
+                    /* 锚点对齐到段尾之后，可能落在"一个文件"上（比如 npm-cache.html），
+                     * 带上类型，前端才知道该画 📄 还是 📂 */
+                    int isdir = 0;
+                    {
+                        wchar_t *w = fs_utf8_to_utf16(bg->key, -1);
+                        if (w) {
+                            DWORD a = GetFileAttributesW(w);
+                            isdir = (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
+                            free(w);
+                        }
+                    }
+                    snprintf(num, sizeof num, ",\"size\":%llu,\"files\":%llu,\"dir\":%d}",
+                             (unsigned long long)bg->size, (unsigned long long)bg->files, isdir);
                     sb_add(out, num);
                 } else { more_places++; more_size += bg->size; }
                 if (bprev) bprev->next = bg->next;

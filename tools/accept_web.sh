@@ -9,6 +9,8 @@ PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "PASS $1"; }
 bad() { FAIL=$((FAIL+1)); echo "FAIL $1"; }
 
+RBNAME='$Recycle.Bin'
+RFNAME='$RABCDEF'
 PROBE="tests/fixture_data/fixture/_accept_probe"
 rm -rf "$PROBE" 2>/dev/null
 # 第二个探针：验证"只清没被占用的文件"（整目录删不掉时的第二选择），扫描前就要存在
@@ -23,6 +25,12 @@ printf 'purge-p' > "$PROBE3/pip-cache/a.tmp"
 printf 'purge-q' > "$PROBE3/plain_dir/b.bin"
 # 第四个探针：伪造一个回收站（里面放个名字带 Temp 的东西）。
 # 这曾经是个真 bug：回收站里的内容被重新归类进"临时文件"绿灯，用户看到"删了重扫还在"。
+# 第五个探针：规则是子串匹配，"temp" 会命中 "template" 的前 4 个字符。
+# 这曾导致聚合锚点被切到 .../temp —— 一个磁盘上根本不存在的路径：点删除说"已经不在了"、
+# 点永久删除说"不是绿灯"、点开还"下拉失败"。锚点必须对齐到整个路径段。
+PROBE5="tests/fixture_data/fixture/_phantom_probe"
+rm -rf "$PROBE5"; mkdir -p "$PROBE5/template"
+printf 'phantom' > "$PROBE5/template/x.bin"
 PROBE4="tests/fixture_data/fixture/_rb_probe"
 rm -rf "$PROBE4"
 mkdir -p "$PROBE4/\$Recycle.Bin/S-1-5-21-1-1/\$RABCDEF/Temp"
@@ -94,6 +102,16 @@ import json
 p = json.load(open("build/rt_plan_f.json", encoding="utf-8"))
 assert len(p["roots"]) >= 1 and all(len(r) == 3 and r[1] == ":" for r in p["roots"]), p
 PYEOF
+python - <<'PYEOF' && ok plan_skips_recycle || bad plan_skips_recycle
+import json
+# 每个扫描根底下都必须跳过回收站：否则用户会把"已经删掉的东西"重新看一遍
+for f in ("build/rt_plan_q.json", "build/rt_plan_f.json"):
+    p = json.load(open(f, encoding="utf-8"))
+    ex = [e.lower().replace("/", chr(92)) for e in p["excluded"]]
+    for r in p["roots"]:
+        root = r if r.endswith(chr(92)) else r + chr(92)
+        assert (root + "$recycle.bin" + chr(92)).lower() in ex, (f, r, p["excluded"])
+PYEOF
 
 # 5. 扫描 fixture → status 到 ready
 curl -sf -H "$AUTH" -X POST "$B/api/scan" -d '{"mode":"custom","root":"tests/fixture_data/fixture"}' >/dev/null
@@ -123,6 +141,42 @@ for k in ("green", "yellow", "red"):
         n += 1
 assert n >= 3
 PYEOF
+
+# 7e. 三灯里每个"位置"都必须真实存在，而且必须能下钻。
+#     这是"幽灵路径"那一类 bug 的总闸门（子串命中被切到段中间 → .../temp 这种不存在的路径）。
+python - "$B" "$TOKEN" <<'PY2' && ok tier_paths_all_real || bad tier_paths_all_real
+import json, os, sys, urllib.parse, urllib.request
+B, TOK = sys.argv[1], sys.argv[2]
+r = json.load(open("build/rt_web_report.json", encoding="utf-8"))
+paths = [s["path"] for k in ("green", "yellow", "red")
+         for it in r["tiers"][k]["items"] for s in it.get("top", [])]
+assert paths, "三灯里没有任何位置"
+# ① 磁盘上必须真的存在（子串命中被切到段中间就会切出不存在的路径）
+bad = [p for p in paths if not os.path.exists(p.replace("/", os.sep))]
+assert not bad, "磁盘上不存在的位置: %r" % bad[:5]
+# ② 必须能下钻（用户点它会走到 /api/list；不存在就会"下拉失败"）
+fail = []
+for p in paths:
+    url = B + "/api/list?path=" + urllib.parse.quote(p)
+    try:
+        req = urllib.request.Request(url, headers={"X-Ds-Token": TOK})
+        with urllib.request.urlopen(req) as x:
+            if x.status != 200: fail.append((p, x.status))
+    except Exception as e:
+        fail.append((p, str(e)[:40]))
+assert not fail, "下钻失败的位置: %r" % fail[:5]
+print("  %d 个位置：存在 + 可下钻" % len(paths))
+PY2
+# 7f. 陷阱：.../template 的聚合锚点必须落在 template 上（不能被切成 .../temp）
+python - <<'PY2' && ok anchor_segment_aligned || bad anchor_segment_aligned
+import json
+r = json.load(open("build/rt_web_report.json", encoding="utf-8"))
+paths = [s["path"] for k in ("green", "yellow", "red")
+         for it in r["tiers"][k]["items"] for s in it.get("top", [])]
+hit = [p for p in paths if p.endswith("/_phantom_probe/template")]
+assert hit, "template 没被聚合到（拿到的路径里没有它）: %r" % [p for p in paths if "_phantom_probe" in p]
+assert not [p for p in paths if p.endswith("/_phantom_probe/temp")], "锚点被切成了不存在的 .../temp"
+PY2
 
 # 7. trash 探针：临时拷贝 → 移回收站 → 原位消失；越权路径被拒
 mkdir -p "$PROBE"
@@ -306,6 +360,33 @@ fi
 [ -n "$IPORT" ] && IPID=$(netstat -ano 2>/dev/null | grep -i listening | grep ":$IPORT " | awk '{print $NF}' | head -1)
 [ -n "${IPID:-}" ] && taskkill //F //PID "$IPID" >/dev/null 2>&1
 kill $ISRV 2>/dev/null
+
+# 12. 回收站必须"整棵跳过"：伪造一个含 3MB 文件的回收站，扫描结果里一个字都不该提到它，
+#     而且总大小不能把它算进去（用户的原话：移到回收站的东西不该再出现在清理建议里）
+VB="tests/fixture_data/fixture/_vanish"
+rm -rf "$VB"
+mkdir -p "$VB/$RBNAME/S-1-5-21-1-1/$RFNAME/big_cache" "$VB/live"
+head -c 3000000 /dev/urandom > "$VB/$RBNAME/S-1-5-21-1-1/$RFNAME/big_cache/big.bin"
+head -c 1000 /dev/urandom > "$VB/live/keep.bin"
+curl -sf -H "$AUTH" -X POST "$B/api/scan" -d "{\"mode\":\"custom\",\"root\":\"$VB\",\"skipDup\":true}" >/dev/null
+for i in $(seq 1 60); do
+  PH=$(curl -sf -H "$AUTH" "$B/api/status" | python -c "import json,sys; print(json.load(sys.stdin)['phase'])" 2>/dev/null)
+  [ "$PH" = "ready" ] && break
+  sleep 0.5
+done
+curl -sf -H "$AUTH" "$B/api/report" -o build/rt_vanish.json
+python - <<'PY2' && ok recycle_tree_skipped || bad recycle_tree_skipped
+import json
+r = json.load(open("build/rt_vanish.json", encoding="utf-8"))
+# excluded 字段本身就该记录被跳过的前缀，不参与"内容泄漏"检查
+scanned = {k: v for k, v in r.items() if k != "excluded"}
+blob = json.dumps(scanned, ensure_ascii=False).lower()
+assert "$recycle.bin" not in blob, "扫描结果里出现了回收站内容"
+# 只剩 live/keep.bin（1000 字节）：回收站里那 3MB 不能被算进来
+assert r["stats"]["total_size"] < 100000, r["stats"]["total_size"]
+print("  总大小 %d 字节（回收站里的 3MB 未被计入）" % r["stats"]["total_size"])
+PY2
+rm -rf "$VB" 2>/dev/null
 
 kill $SRV 2>/dev/null
 sleep 1
