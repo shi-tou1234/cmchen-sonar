@@ -22,6 +22,7 @@
 #include "treemap.h"
 #include "webassets.h"
 #include "webcrypt.h"
+#include <ctype.h>
 #include <stdint.h>
 #include <time.h>
 #include <stdio.h>
@@ -223,17 +224,29 @@ static char *lower_slash(const char *path)
     d[n] = 0;
     return d;
 }
+/* 绝对化 + 归一化：直接交给平台层。
+ * 这里原来留了一份 Windows 专属实现（GetFullPathNameW + UTF-16 转换）——那是移植时
+ * 漏掉的一处：它在 POSIX 上编不过，在 Windows 上也是"未声明调用"（MinGW 8.1 只警告，
+ * 云端 GCC 直接当错误；而且返回值是从 int 截断出来的指针，实打实的 UB）。 */
+/* 大小写不敏感的比较（原来用的是 Windows 的 _stricmp / _strnicmp，POSIX 上不存在）。
+ * 路径比较必须大小写不敏感：Windows 上 "C:/Windows" 与 "c:/windows" 是同一个位置。 */
+static int ci_eq(const char *a, const char *b)
+{
+    for (; *a && *b; a++, b++)
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
+    return *a == 0 && *b == 0;
+}
+static int ci_prefix_eq(const char *a, const char *b, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) return 0;
+    return 1;
+}
+
 static char *abs_path(const char *utf8)
 {
     if (!utf8) return NULL;          /* 兜底：调用方漏判空别再让 strlen(NULL) 把程序带走 */
-    wchar_t *w = fs_utf8_to_utf16(utf8, -1);
-    if (!w) return NULL;
-    size_t need = GetFullPathNameW(w, 0, NULL, NULL);
-    wchar_t *wa = (wchar_t *)malloc((need + 2) * sizeof(wchar_t));
-    char *out = NULL;
-    if (wa && GetFullPathNameW(w, (DWORD)need + 2, wa, NULL)) out = fs_utf16_to_utf8(wa);
-    free(wa); free(w);
-    return out;
+    return plat_abs_path(utf8);
 }
 
 /* ---------- 磁盘 ---------- */
@@ -326,7 +339,10 @@ static DS_THREAD_RET DS_THREAD_CALL trash_thread(void *arg)
     char msg[300];
     memset(msg, 0, sizeof msg);
     int kind = g_tj.kind;
-    char *path = _strdup(g_tj.path);
+    /* 自己拷一份：POSIX 是 strdup、MinGW 是 _strdup，名称不同，干脆不依赖任何一边 */
+    size_t plen = strlen(g_tj.path);
+    char *path = (char *)malloc(plen + 1);
+    if (path) memcpy(path, g_tj.path, plen + 1);
     uint64_t mv = 0, by = 0, sk = 0;
     int r = DS_TRASH_FAIL;
     char hold[400];
@@ -734,22 +750,17 @@ static DS_THREAD_RET DS_THREAD_CALL scan_thread(void *arg)
     for (int i = 0; i < n; i++) {
         /* 页面已经关了、清理线程正在等我们收手：立刻停，别再往共享结果集里写东西 */
         if (plat_atomic_get(&g_srv.scan_stop)) { scan_aborted = 1; break; }
-        /* 分母两种来法：盘根（X: 或 X:\）直接用卷"已用字节"（瞬时，免测量）；
-         * 其他目录先跑一遍轻量预测量（只枚举大小），并把"已量到多少"流式推给页面 */
         uint64_t denom = 0;
-        int is_drive_root = 0;
-        {
-            const char *rp = plan->roots[i];
-            size_t rl = strlen(rp);
-            if (rl == 2 || (rl == 3 && (rp[2] == '/' || rp[2] == 92)))
-                if ((rp[0] >= 'A' && rp[0] <= 'Z') || (rp[0] >= 'a' && rp[0] <= 'z'))
-                    if (rp[1] == ':') is_drive_root = 1;
-        }
-        if (is_drive_root) {
-            wchar_t *w = fs_utf8_to_utf16(plan->roots[i], -1);
-            ULARGE_INTEGER a, b, c2;
-            if (w && GetDiskFreeSpaceExW(w, &a, &b, &c2)) denom = b.QuadPart - c2.QuadPart;
-            free(w);
+        /* 分母两种来法：**根**（Windows 的 "C:\\"、POSIX 的 "/"）直接用卷的已用字节
+         * （瞬时，免测量）；其他目录先跑一遍轻量预测量（只枚举大小），并把"已量到多少"
+         * 流式推给页面。判断用 plat_path_is_root，比原来嗅探盘符写法更通用。 */
+        char *rootabs = plat_abs_path(plan->roots[i]);
+        int is_root = rootabs && plat_path_is_root(rootabs);
+        free(rootabs);
+        if (is_root) {
+            uint64_t total = 0, freeb = 0;
+            if (plat_volume_space(plan->roots[i], &total, &freeb))
+                denom = total > freeb ? total - freeb : 0;
             plat_mutex_lock(&g_srv.lock);
             g_srv.bytes_total += denom;
             plat_mutex_unlock(&g_srv.lock);
@@ -1428,9 +1439,9 @@ static void emit_snap_diff(SB *out)
         int covered = 0;
         for (int k = 0; k < nkept && !covered; k++) {
             size_t lk = strlen(kept[k]);
-            if (lk == li && _stricmp(its[i].path, kept[k]) == 0) covered = 1;                  /* 同一个 */
-            else if (lk < li && its[i].path[lk] == '/' && _strnicmp(its[i].path, kept[k], lk) == 0) covered = 1; /* 祖先在榜 */
-            else if (li < lk && kept[k][li] == '/' && _strnicmp(kept[k], its[i].path, li) == 0) covered = 1;     /* 后代在榜 */
+            if (lk == li && ci_eq(its[i].path, kept[k])) covered = 1;                  /* 同一个 */
+            else if (lk < li && its[i].path[lk] == '/' && ci_prefix_eq(its[i].path, kept[k], lk)) covered = 1; /* 祖先在榜 */
+            else if (li < lk && kept[k][li] == '/' && ci_prefix_eq(kept[k], its[i].path, li)) covered = 1;     /* 后代在榜 */
         }
         if (covered || nkept >= 64) continue;
         kept[nkept++] = its[i].path;
@@ -2153,19 +2164,13 @@ int web_serve(int port, const char *autostart_root_utf8)
     {
         char cands[3][1024];
         int ncand = 0;
-        wchar_t exe[MAX_PATH + 2];
-        DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
-        if (n > 0 && n < MAX_PATH) {
-            char *exeu = fs_utf16_to_utf8(exe);
-            if (exeu) {
-                char *slash = strrchr(exeu, '/');
-                char *bslash = strrchr(exeu, '\\');
-                char *p = slash > bslash ? slash : bslash;
-                if (p) *p = 0;
-                snprintf(cands[ncand++], 1024, "%s/web", exeu);
-                snprintf(cands[ncand++], 1024, "%s/../web", exeu);
-                free(exeu);
-            }
+        char *exeu = plat_exe_path();
+        if (exeu) {
+            char *slash = strrchr(exeu, '/');
+            if (slash) *slash = 0;
+            snprintf(cands[ncand++], 1024, "%s/web", exeu);
+            snprintf(cands[ncand++], 1024, "%s/../web", exeu);
+            free(exeu);
         }
         snprintf(cands[ncand++], 1024, "web");
         for (int i = 0; i < ncand; i++) {

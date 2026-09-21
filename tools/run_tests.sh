@@ -97,6 +97,43 @@ for n in ["plat_win.c", "plat_posix.c", "trash_win.c", "trash_posix.c",
 PYEOF
 then ok platform_layer_clean; else bad platform_layer_clean; fi
 
+# 平台层不变量（二）：与平台无关的文件里**不许出现任何 Win32 专属符号**。
+# 为什么这条必须有：v2.0.0 的第一次提交就是栽在这上面——webserver.c 里漏了一个用
+# GetFullPathNameW 的本地 abs_path()，本地 MinGW 8.1 只报"隐式声明"警告照常编过，
+# 云端 GCC 直接当错误、POSIX 更是编不出来，而症状是"构建全绿之后所有测试一起失败"。
+# 光查 include 不够（那个函数根本没 include windows.h，是漏了 fsutil.h），所以这里查符号。
+if python - <<'PYEOF'
+import pathlib, re
+PORTABLE = ["crypto.c", "pathutil.c", "scan.c", "plan.c", "dedup.c", "snap.c", "rules.c",
+            "topk.c", "treemap.c", "trash.c", "purge.c", "webserver.c", "dsight.c",
+            "webcrypt.c", "xxh_impl.c"]
+SYMS = r"""\b(fs_utf8_to_utf16|fs_utf16_to_utf8|fs_to_extended|GetFullPathNameW|FindFirstFile|FindNextFile|
+FindClose|CreateFileW|DeleteFileW|RemoveDirectoryW|GetFileAttributes|SetFileAttributes|MoveFileExW|
+CreateDirectoryW|GetLogicalDriveStringsW|GetDriveTypeW|GetDiskFreeSpaceExW|SHFileOperationW|
+SHQueryRecycleBinW|ShellExecute|GetModuleFileNameW|GetTempPathA|WaitForSingleObject|CreateThread|
+CloseHandle|Interlocked\w*|CRITICAL_SECTION|InitializeCriticalSection|GetTickCount64|WSAStartup|
+WSACleanup|closesocket|WideCharToMultiByte|MultiByteToWideChar|CommandLineToArgvW|LocalFree|
+BCrypt\w*|SecureZeroMemory|CreateEventW|_wfopen|_strdup|_stricmp|_strnicmp|_fseeki64|_ftelli64)\b"""
+rx = re.compile(SYMS, re.X)
+bad = []
+for name in PORTABLE:
+    in_bc = False
+    for i, l in enumerate(pathlib.Path("src", name).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        t = l
+        if in_bc:
+            if "*/" in t: t = t.split("*/", 1)[1]; in_bc = False
+            else: t = ""
+        if "/*" in t:
+            before, rest = t.split("/*", 1)
+            t = before + (rest.split("*/", 1)[1] if "*/" in rest else "")
+            if "*/" not in rest: in_bc = True
+        t = re.sub(r"//.*", "", t)
+        for m in rx.finditer(t):
+            bad.append((name, i, m.group(0)))
+assert not bad, bad[:10]
+PYEOF
+then ok no_win32_symbols; else bad no_win32_symbols; fi
+
 say "T7 snapshot diff"
 ./build/cmchen-sonar.exe --snap-save "tests/fixture_data/fixture" build/rtA.dsnk >/dev/null || bad snapA
 python - <<'PYEOF' || bad extra_write

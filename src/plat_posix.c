@@ -34,6 +34,7 @@
 #if DS_OS_MACOS
 #  include <mach-o/dyld.h>
 #  include <sys/sysctl.h>
+#  include <sys/proc.h>   /* struct kinfo_proc 与 P_TRACED：sysctl.h 不保证带进来 */
 #endif
 
 /* ==================== 线程 ==================== */
@@ -236,14 +237,16 @@ int plat_dir_next(PlatDir *d, PlatEntry *out)
 
         /* 先看 d_type：目录不需要 stat（扫描器不用目录的 size），符号链接更不需要。
          * 只有"普通文件"才为了拿大小付一次 lstat —— 这是 POSIX 侧省下最多系统调用的地方。 */
-        int is_dir = 0, is_rep = 0, need_stat = 1;
+        int is_dir = 0, is_rep = 0, need_stat = 1, is_other = 0;
         uint64_t size = 0;
 #ifdef DT_DIR
         if (e->d_type == DT_DIR)      { is_dir = 1; need_stat = 0; }
         else if (e->d_type == DT_LNK) { is_rep = 1;  need_stat = 0; }
         else if (e->d_type == DT_REG) { need_stat = 1; }
-        else if (e->d_type != DT_UNKNOWN) { need_stat = 0; }   /* 管道/设备/socket：不算文件 */
+        else if (e->d_type != DT_UNKNOWN) { is_other = 1; need_stat = 0; }  /* 管道/设备/socket */
 #endif
+        if (is_other) { free(full); continue; }   /* 不是目录、不是链接、也不是普通文件：跳过 */
+
         if (need_stat) {
             struct stat st;
             if (lstat(full, &st) != 0) { free(full); continue; }

@@ -6071,5 +6071,5 @@ const WebAsset ds_web_assets[] = {
   { "/pure.js", ds_web_pure_data, sizeof(ds_web_pure_data), 3416, 2689696764, 2260099901 },
   { "/favicon.png", ds_web_favicon_data, sizeof(ds_web_favicon_data), 9390, 674870782, 3837648869 },
   { "/brand.png", ds_web_brand_data, sizeof(ds_web_brand_data), 28237, 240575375, 2139348166 },
-  { NULL, NULL, 0, 0, 0 },
+  { NULL, NULL, 0, 0, 0, 0 },
 };

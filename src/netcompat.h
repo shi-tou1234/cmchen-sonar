@@ -21,6 +21,7 @@ typedef SOCKET plat_socket;
 #  define plat_sock_errno()    WSAGetLastError()
 #else
 #  include <sys/types.h>
+#  include <sys/time.h>   /* struct timeval：SO_RCVTIMEO 要用 */
 #  include <sys/socket.h>
 #  include <netinet/in.h>
 #  include <netinet/tcp.h>

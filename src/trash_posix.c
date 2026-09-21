@@ -19,6 +19,7 @@
 #include "trash.h"
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>   /* strncasecmp：在 strings.h，string.h 里没有 */
 #include <stdio.h>
 #include <errno.h>
 #include <time.h>

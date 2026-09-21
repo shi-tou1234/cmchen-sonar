@@ -8,6 +8,7 @@
 #include "scan.h"
 #include "plat.h"
 #include "pathutil.h"
+#include <ctype.h>   /* tolower：隐式声明在云端 GCC 上是错误，不是警告 */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>

@@ -166,7 +166,7 @@ for fname, sym in FILES:
     manifest[fname] = {"gz_len": len(gz), "fnv1a32": fnv1a32(gz), "raw_len": len(raw),
                        "seed": seed}
 
-parts.append("const WebAsset ds_web_assets[] = {\n" + "\n".join(emits) + "\n  { NULL, NULL, 0, 0, 0 },\n};\n")
+parts.append("const WebAsset ds_web_assets[] = {\n" + "\n".join(emits) + "\n  { NULL, NULL, 0, 0, 0, 0 },\n};\n")
 OUT.write_text("\n".join(parts), encoding="utf-8", newline="\n")
 MANIFEST.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
 print(f"written {OUT}\nwritten {MANIFEST}")

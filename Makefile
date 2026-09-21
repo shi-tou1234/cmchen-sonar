@@ -13,6 +13,12 @@ CC      ?= cc
 CFLAGS  ?= -std=gnu99 -O2 -Wall -Wextra
 # 大文件定位（fseeko/ftello）在 32 位系统上要靠它才拿到 64 位 off_t
 CFLAGS  += -D_FILE_OFFSET_BITS=64
+# 与 forge.bat 的 STRICT 对齐：把"隐式声明 / 指针从 int 截断"这类警告升成错误。
+# 为什么值得这么严：v2.0.0 第一次提交就是栽在这上面——本地 MinGW 只警告、照常编过，
+# 云端 GCC 与 POSIX 编译器直接报错，症状却是"构建全绿之后所有测试一起失败"。
+# 这类问题在编得过的那台机器上永远看不见，所以宁可在编译期就炸。
+CFLAGS  += -Werror=implicit-function-declaration -Werror=incompatible-pointer-types \
+           -Werror=int-conversion -Werror=implicit-int
 LDLIBS  += -lpthread -lm
 
 BUILD := build

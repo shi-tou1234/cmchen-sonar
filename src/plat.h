@@ -26,7 +26,7 @@
 
 /* ==================== 线程 ==================== */
 #if DS_OS_WINDOWS
-#  define DS_THREAD_RET    unsigned
+#  define DS_THREAD_RET    unsigned long   /* 与 LPTHREAD_START_ROUTINE 的返回类型逐字一致 */
 #  define DS_THREAD_CALL   __stdcall
 #  define DS_THREAD_RETURN 0
 #else

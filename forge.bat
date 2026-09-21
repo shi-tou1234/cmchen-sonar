@@ -11,12 +11,25 @@ rem LINE ENDINGS: this file must stay CRLF. Writing it back as LF-only makes cmd
 rem mis-parse the multi-line blocks below (for/if blocks fall apart into stray commands)
 rem -- hit for real while editing it with a tool that normalised to LF.
 setlocal
-rem Toolchain: default to the local MinGW-w64 install, but let the environment win --
-rem CI runners have MinGW somewhere else (chocolatey), and hardcoding a path made this
-rem script unusable there (which is why release.yml used to call gcc directly).
+rem Toolchain: prefer the local MinGW-w64 install, but let the environment win --
+rem CI runners have MinGW somewhere else (chocolatey). If the configured path does not
+rem exist, fall back to whatever is on PATH. Without this fallback a wrong hardcoded
+rem path fails in a way that looks like "every single test failed" rather than
+rem "compiler not found", which costs a lot of time to diagnose.
 if not defined GCC set GCC=D:\mingw64\bin\gcc.exe
+if not exist "%GCC%" for %%G in (gcc.exe) do set GCC=%%~$PATH:G
 if not defined WINDRES set WINDRES=D:\mingw64\bin\windres.exe
+if not exist "%WINDRES%" for %%G in (windres.exe) do set WINDRES=%%~$PATH:G
 if not defined OBJCOPY set OBJCOPY=D:\mingw64\bin\objcopy.exe
+if not exist "%OBJCOPY%" for %%G in (objcopy.exe) do set OBJCOPY=%%~$PATH:G
+if not exist "%GCC%" (
+  echo BUILD_FAILED: gcc not found. Set GCC to a MinGW-w64 gcc, or put it on PATH.
+  exit /b 1
+)
+if not exist "%WINDRES%" (
+  echo BUILD_FAILED: windres not found. Set WINDRES, or put MinGW-w64 bin on PATH.
+  exit /b 1
+)
 set FLAGS=-std=c99 -O2 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -D_WIN32_WINNT=0x0A00
 set HARDEN=-fno-ident -fno-asynchronous-unwind-tables -fno-unwind-tables -ffunction-sections -fdata-sections
 set LDX=-mwindows -static -s -Wl,--gc-sections -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va
@@ -48,7 +61,7 @@ if "%1"=="clean" goto clean
 goto cli
 
 :cli
-%GCC% %FLAGS% %HARDEN% -Ithird_party %CLI_SRC% build\resources.o %LDX% -o build\cmchen-sonar.exe -lbcrypt -lshell32 -lole32 -luuid -lws2_32
+%GCC% %FLAGS% %STRICT% %HARDEN% -Ithird_party %CLI_SRC% build\resources.o %LDX% -o build\cmchen-sonar.exe -lbcrypt -lshell32 -lole32 -luuid -lws2_32
 if errorlevel 1 exit /b 1
 rem .comment carries a GCC version string (a free hint for reverse engineers); drop it.
 rem If objcopy refuses, keep the working exe -- hardening is best-effort, correctness is not.
@@ -66,3 +79,9 @@ for %%D in (_edgeprofile _edgeprofile_dup uitest snap_test tm_probe isolated app
 del /q build\*.exe build\*.o build\*.json build\*.dsnk build\*.log build\*.png build\*.root 2>nul
 echo CLEAN_OK
 exit /b 0
+
+rem STRICT: promote the warnings that the cloud GCC treats as ERRORS by default.
+rem Local MinGW 8.1 only warns about these, which is exactly how a broken build
+rem (implicit declaration / pointer-from-int) once shipped: it built here and failed
+rem on CI. Making the local build as strict as the cloud one closes that gap.
+set STRICT=-Werror=implicit-function-declaration -Werror=incompatible-pointer-types -Werror=int-conversion -Werror=implicit-int
