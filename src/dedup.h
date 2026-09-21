@@ -3,6 +3,7 @@
 #ifndef DEDUP_H
 #define DEDUP_H
 
+#include <stdint.h>   /* uint64_t：本头文件直接用它，不靠 scan.h 传递 */
 #include "scan.h"
 
 typedef struct { uint64_t size; uint64_t hash; int *members; int n; } DupGroup;

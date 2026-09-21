@@ -6,6 +6,10 @@ name: ci
 # 而"与平台无关的那些文件一个 Win32 头都不许 include"这条约束，在 Windows 上是**看不出来**的
 # ——本地怎么编都过。只有真的在 ubuntu / macOS 上编一遍，才能证明这个分层没被破坏。
 # （tools/run_tests.sh 里另有一条静态断言盯着同一个约束，两道一起上。）
+#
+# 这套矩阵已经抓到过三类只有跨平台编译才会暴露的问题：跨文件 static 函数当隐式声明、
+# 微软专属函数（strtok_s）混进共用文件、头文件用了 size_t 却没 include <stddef.h>。
+# 它们的共同点是"在 Windows 上恰好能编过"，所以这条流水线不是装饰。
 on:
   push:
     branches: ['**']
@@ -36,9 +40,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install MinGW-w64
+      # 为什么这么啰嗦：choco 的 mingw 包要从 github.com/niXman 的 Release 下载，
+      # 实测会偶发 504 Gateway Timeout（同一份代码 release.yml 里就成功过），
+      # 而失败症状是"Install MinGW-w64 失败"，看起来像代码问题。所以：
+      # 先用 runner 上可能已装好的 MSYS2 mingw64，没有再 choco 重试三次。
+      - name: Ensure MinGW-w64
         shell: pwsh
-        run: choco install mingw -y --no-progress
+        run: |
+          $cands = @("C:\msys64\mingw64\bin",
+                     "C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin")
+          foreach ($d in $cands) {
+            if (Test-Path "$d\gcc.exe") {
+              Write-Host "Using preinstalled MinGW-w64: $d"
+              $d | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+              exit 0
+            }
+          }
+          for ($i = 1; $i -le 3; $i++) {
+            Write-Host "choco install mingw (attempt $i of 3)"
+            choco install mingw -y --no-progress
+            if (Test-Path "$($cands[1])\gcc.exe") {
+              $cands[1] | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+              exit 0
+            }
+            Start-Sleep -Seconds 20
+          }
+          throw "no MinGW-w64 gcc available (choco failed 3 times, no MSYS2 fallback)"
 
       - name: Regenerate embedded web assets (gzip + AES-256)
         run: python tools/embed_assets.py
@@ -50,10 +77,6 @@ jobs:
           # 所以这里显式排除（会打一行 NOTE，不静默跳过）；本机跑 bash tools/run_tests.sh
           # 才是含这四条的完整版。
           DS_NO_UI_TESTS: '1'
-          GCC: C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin\gcc.exe
-          WINDRES: C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin\windres.exe
-          OBJCOPY: C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin\objcopy.exe
         run: |
-          export PATH="/c/ProgramData/chocolatey/lib/mingw/tools/install/mingw64/bin:$PATH"
           gcc --version | head -1
           bash tools/run_tests.sh

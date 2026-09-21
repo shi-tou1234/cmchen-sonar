@@ -5,6 +5,11 @@
 #ifndef SCAN_H
 #define SCAN_H
 
+/* size_t：本头文件下面的原型要用它。不能指望 <stdint.h> 把它带出来——
+ * MinGW 的 stdint.h 会、glibc 与 macOS 的不会，于是"本地编得过、CI 直接
+ * unknown type name 'size_t'"（v2.0.1 的 macOS/ubuntu 构建就是这么挂的）。
+ * 头文件自己用到的类型，自己 include，这条规矩别破。 */
+#include <stddef.h>
 #include <stdint.h>
 
 typedef struct Node Node;
