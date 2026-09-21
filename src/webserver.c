@@ -230,7 +230,7 @@ static char *lower_slash(const char *path)
  * 云端 GCC 直接当错误；而且返回值是从 int 截断出来的指针，实打实的 UB）。 */
 /* 大小写不敏感的比较（原来用的是 Windows 的 _stricmp / _strnicmp，POSIX 上不存在）。
  * 路径比较必须大小写不敏感：Windows 上 "C:/Windows" 与 "c:/windows" 是同一个位置。 */
-/* 逐行切分（就地写 ' '，跳过空行），从 buf 的 *pos 处继续。
+/* 逐行切分（就地写 '\0'，跳过空行），从 buf 的 *pos 处继续。
  * 为什么自己写：原来用的是 strtok_s —— 那是微软的 secure-CRT / C11 Annex K 函数，
  * glibc 与 macOS 上根本不存在（那边叫 strtok_r）。为一个换行切分去认两套名字不值，
  * 而且这套代码是三平台共用的。 */
@@ -298,7 +298,7 @@ static void emit_disks(SB *out)
 /* ---------- 服务器状态 ---------- */
 typedef struct {
     PlatMutex lock;
-    volatile LONG scanning;        /* 0=空闲 1=忙 */
+    volatile long scanning;        /* 0=空闲 1=忙 */
     char phase[16];                /* idle|scanning|dedup|ready|error */
     char mode[8];
     int skip_dup;                  /* 本次扫描跳过去重阶段 */
@@ -306,11 +306,11 @@ typedef struct {
     char cur[500];
     char recent[1600];             /* 最近条目名（'\n' 分隔），扫描文件流动画用 */
     char *report_cache;            /* 扫描完成后预构建的报告 JSON（/api/report 直接吐它） */
-    volatile LONG bye_requested;   /* 页面关闭告别信 → 主循环收到后清理退出 */
-    volatile LONG bye_at;          /* 收到告别信的时刻（epoch 秒）；用来算宽限期 */
+    volatile long bye_requested;   /* 页面关闭告别信 → 主循环收到后清理退出 */
+    volatile long bye_at;          /* 收到告别信的时刻（epoch 秒）；用来算宽限期 */
     int bye_pending;               /* 已收到告别信、正在宽限期内（只有服务线程读写） */
-    volatile LONG scan_stop;       /* 1=请求扫描线程尽快收手（页面关闭时置位） */
-    volatile LONG last_seen;       /* 最近一次页面心跳（epoch 秒；0=尚无页面连过） */
+    volatile long scan_stop;       /* 1=请求扫描线程尽快收手（页面关闭时置位） */
+    volatile long last_seen;       /* 最近一次页面心跳（epoch 秒；0=尚无页面连过） */
     int roots_total, roots_done;
     char error[256];
     ScanPlan *plan;
@@ -327,7 +327,7 @@ static Srv g_srv;
 /* 应用窗口宿主用：服务 listen 成功后放行，并把完整地址交出来 */
 /* 用"标志位 + 轮询"而不是 Windows 事件对象：三平台只有这一种写法不引入额外依赖，
  * 而这里最长也就等几秒（等 listen 就绪），10ms 一轮完全够。 */
-static volatile LONG g_ready_flag;
+static volatile long g_ready_flag;
 static char g_endpoint[256];
 
 /* ---------- 删除作业（跑在后台线程上） ----------
@@ -336,14 +336,14 @@ static char g_endpoint[256];
  * 用户看到的就是"点了删除之后整个页面死掉了、像没反应"。现在改成：
  *   提交 → 立刻回 202 → 页面每 0.4 秒问一次 /api/trash-status（显示"已等 N 秒"）→ 出结果。 */
 typedef struct {
-    volatile LONG busy;      /* 0=空闲 1=有作业在跑 */
+    volatile long busy;      /* 0=空闲 1=有作业在跑 */
     int kind;                /* 0=整体删 1=只清没被占用的文件 */
     char path[1200];
     int code;
     char msg[300];
     char holders[400];       /* 删除失败时问出来的"是谁占着"（'\n' 分隔，最多 3 个） */
     uint64_t moved, bytes, skipped;
-    volatile LONG started_ms;
+    volatile long started_ms;
 } TrashJob;
 static TrashJob g_tj;
 static void fill_holders(const char *path_abs, char *out, size_t outsz);   /* 定义在下面（要用到树查找） */
@@ -397,7 +397,7 @@ static int trash_submit(int kind, const char *path)
     g_tj.holders[0] = 0;
     g_tj.moved = g_tj.bytes = g_tj.skipped = 0;
     plat_mutex_unlock(&g_srv.lock);
-    plat_atomic_set(&g_tj.started_ms, (LONG)plat_now_ms());
+    plat_atomic_set(&g_tj.started_ms, (long)plat_now_ms());
     PlatThread th;
     if (!plat_thread_start(&th, trash_thread, NULL)) {
         plat_atomic_set(&g_tj.busy, 0);   /* 线程起不来：放行 busy，别把作业卡死 */
@@ -411,7 +411,7 @@ static int trash_submit(int kind, const char *path)
  * 浏览器拿不到本机绝对路径，所以由本机进程弹 Windows 原生"选择文件夹"对话框。
  * 对话框是模态的 → 同样放后台线程，页面轮询结果，期间页面照常可用。 */
 typedef struct {
-    volatile LONG busy;
+    volatile long busy;
     char start[1200];
     int result;          /* 1=选中 0=取消 -1=失败 */
     char *path;          /* malloc；下一次作业时释放 */
@@ -439,7 +439,7 @@ static DS_THREAD_RET DS_THREAD_CALL pick_thread(void *arg)
 
 static void emit_pick_status(SB *out)
 {
-    LONG busy = plat_atomic_cas(&g_pj.busy, 0, 0);
+    long busy = plat_atomic_cas(&g_pj.busy, 0, 0);
     plat_mutex_lock(&g_srv.lock);
     int res = g_pj.result;
     char pathbuf[1400];
@@ -462,7 +462,7 @@ static void emit_pick_status(SB *out)
 static void emit_trash_status(SB *out)
 {
     char num[256];
-    LONG busy = plat_atomic_cas(&g_tj.busy, 0, 0);
+    long busy = plat_atomic_cas(&g_tj.busy, 0, 0);
     plat_mutex_lock(&g_srv.lock);
     int code = g_tj.code;
     char msg[300];
@@ -471,7 +471,7 @@ static void emit_trash_status(SB *out)
     snprintf(hold, sizeof hold, "%s", g_tj.holders);
     uint64_t mv = g_tj.moved, by = g_tj.bytes, sk = g_tj.skipped;
     plat_mutex_unlock(&g_srv.lock);
-    LONG started = plat_atomic_cas(&g_tj.started_ms, 0, 0);
+    long started = plat_atomic_cas(&g_tj.started_ms, 0, 0);
     unsigned long elapsed = busy ? (unsigned long)(plat_now_ms() - (uint64_t)started) : 0;
     sb_add(out, "{\"busy\":");
     sb_add(out, busy ? "1" : "0");
@@ -2352,7 +2352,7 @@ int web_serve(int port, const char *autostart_root_utf8)
                     emit_disks(&out);
                     send_json_sb(cs, 200, &out);
                 } else if (!strcmp(path, "/api/ping") && is_get) {
-                    plat_atomic_set(&g_srv.last_seen, (LONG)time(NULL));
+                    plat_atomic_set(&g_srv.last_seen, (long)time(NULL));
                     send_json(cs, 200, "{\"ok\":1}");
                 } else if (!strcmp(path, "/api/bye") && is_post) {
                     plat_atomic_set(&g_srv.bye_requested, 1); /* 告别信：本次循环结束就清理退出 */

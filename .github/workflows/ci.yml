@@ -47,7 +47,10 @@ jobs:
       - name: Ensure MinGW-w64
         shell: pwsh
         run: |
+          # 第三个候选是 choco mingw 16.x 的新落盘位置：包改用自带安装器，
+          # 不再解压到 tools\install 下（本 run 实测路径，旧包路径仍保留兜底）。
           $cands = @("C:\msys64\mingw64\bin",
+                     "C:\ProgramData\mingw64\mingw64\bin",
                      "C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin")
           foreach ($d in $cands) {
             if (Test-Path "$d\gcc.exe") {
@@ -59,9 +62,13 @@ jobs:
           for ($i = 1; $i -le 3; $i++) {
             Write-Host "choco install mingw (attempt $i of 3)"
             choco install mingw -y --no-progress
-            if (Test-Path "$($cands[1])\gcc.exe") {
-              $cands[1] | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
-              exit 0
+            # 装完重扫一遍全部候选（choco 包升级换落盘位置时不用再来改这里）
+            foreach ($d in $cands) {
+              if (Test-Path "$d\gcc.exe") {
+                Write-Host "MinGW-w64 ready at: $d"
+                $d | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+                exit 0
+              }
             }
             Start-Sleep -Seconds 20
           }
