@@ -63,7 +63,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "assets-info failed" }
           if ($assets -match "ASSET_FAIL") { throw "asset decrypt failed: $($assets -join '; ')" }
           $n = ($assets | Where-Object { $_ -like "ASSET *" }).Count
-          if ($n -ne 5) { throw "expected 5 embedded assets, got $n" }
+          # 内嵌资源数：index.html / style.css / app.js / pure.js / favicon.png / brand.png
+          if ($n -ne 6) { throw "expected 6 embedded assets, got $n" }
           Write-Host "assets decrypt ok ($n)"
 
           # 2) 反爬自查：exe 里不该有明文界面代码 / 密钥原文 / 未加密的 gzip 流
@@ -98,7 +99,8 @@ jobs:
           $B = "http://127.0.0.1:$port"
           $H = "X-Ds-Token: $token"
           foreach ($pair in @(@("index.html", "web\index.html"), @("style.css", "web\style.css"),
-                              @("app.js", "web\app.js"), @("brand.png", "web\brand.png"))) {
+                              @("app.js", "web\app.js"), @("pure.js", "web\pure.js"),
+                              @("brand.png", "web\brand.png"))) {
             $got = "$iso\got_$($pair[0])"
             curl.exe -s --compressed -H $H "$B/$($pair[0])" -o $got
             if ((Get-FileHash $got -Algorithm SHA256).Hash -ne (Get-FileHash $pair[1] -Algorithm SHA256).Hash) {

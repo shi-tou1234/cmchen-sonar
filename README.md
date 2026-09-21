@@ -5,6 +5,8 @@
 - 单个 exe 文件（约 0.4MB），拷给任何人都能直接运行
 - 界面在程序自己的窗口里（米黄纸卡片风格，支持深浅色）——Windows 自带的 WebView2 内核渲染，不用装任何东西、也不会开浏览器
 - 所有删除**只进回收站**，随时可以还原；扫描全程只读，绝不会弄坏你的文件
+- 右上角 🌓 切换明暗：**跟随系统 / 亮 / 暗**三态，切换是圆形揭示；切换栏目时只让内容区过渡、目录栏钉住不动
+- 当前版本 **v1.5.0**（界面版本号也印在页脚，报问题时念一下就知道是不是旧版本）
 - 左边一列**目录栏**：点哪一项只看哪一项，不用把整页滚到底；「长期好习惯」三条小叮嘱常驻在目录栏下方
 
 ---
@@ -93,7 +95,7 @@
 ```bat
 forge.bat cli          :: 产出 build\cmchen-sonar.exe（图标+加密内嵌界面已打进 exe）
 forge.bat clean        :: 清理中间产物
-bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=171 skipped=0
+bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=182 skipped=0
 bash tools/accept_web.sh    :: 接口与页面 57 项断言（token/Host/安全头/删除作业/永久删除白名单/回收站整棵跳过/
                               选文件夹弹窗/加密资源往返/占用者指名道姓/快照对比）
 bash tools/accept_ui.sh     :: 真实点击验收：headless Edge + CDP 真的点两下「移到回收站」，断言按钮拉栓、
