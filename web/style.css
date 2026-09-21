@@ -560,7 +560,7 @@ tr.row-note-row td { padding: 0 8px 10px; }
 
 /* ---------- 深夜书房：暖黑双轨 ---------- */
 @media (prefers-color-scheme: dark) {
-  body:not(.light-mode) {
+  html:not([data-theme="light"]) body {
     --bg-0: #171208; --bg-1: #100c05; --paper: #241c0e; --paper-2: #1e170b;
     --ink: #ece0c4; --ink-2: #bfae8c; --ink-3: #94825f; --line: #3b3020; --line-2: #4d4028;
     /* 暗房提亮三灯与鎏金：保证暗底对比度 ≥ 4.5:1 */
@@ -570,25 +570,25 @@ tr.row-note-row td { padding: 0 8px 10px; }
     --shadow-2: 0 2px 4px rgba(0,0,0,.45), 0 12px 28px rgba(0,0,0,.4), 0 28px 64px rgba(0,0,0,.35);
     --shadow-3: 0 4px 10px rgba(0,0,0,.5), 0 22px 48px rgba(0,0,0,.5), 0 44px 96px rgba(0,0,0,.45);
   }
-  body:not(.light-mode)::after { background: radial-gradient(ellipse 120% 90% at 50% 10%, transparent 55%, rgba(0,0,0,.5) 100%); }
-  body:not(.light-mode) .primary-btn { background: linear-gradient(160deg, #d8b866, #b98f3a); color: #241a0e; }
-  body:not(.light-mode) .primary-btn:hover { background: linear-gradient(160deg, #e6c87e, #c99c48); }
+  html:not([data-theme="light"]) body::after { background: radial-gradient(ellipse 120% 90% at 50% 10%, transparent 55%, rgba(0,0,0,.5) 100%); }
+  html:not([data-theme="light"]) body .primary-btn { background: linear-gradient(160deg, #d8b866, #b98f3a); color: #241a0e; }
+  html:not([data-theme="light"]) body .primary-btn:hover { background: linear-gradient(160deg, #e6c87e, #c99c48); }
   /* 子卡层次：加深内衬 + 淡金描边（rim light） */
-  body:not(.light-mode) .stat, body:not(.light-mode) .advice-list li, body:not(.light-mode) .mode-btn {
+  html:not([data-theme="light"]) body .stat, html:not([data-theme="light"]) body .advice-list li, html:not([data-theme="light"]) body .mode-btn {
     background: rgba(0,0,0,.22); border-color: rgba(236,224,196,.09);
   }
-  body:not(.light-mode) .tier-item { /* 三边描边，左边保留灯色强调 */
+  html:not([data-theme="light"]) body .tier-item { /* 三边描边，左边保留灯色强调 */
     background: rgba(0,0,0,.22);
     border-top-color: rgba(236,224,196,.09); border-right-color: rgba(236,224,196,.09); border-bottom-color: rgba(236,224,196,.09);
   }
-  body:not(.light-mode) .pill { background: rgba(0,0,0,.2); }
-  body:not(.light-mode) .sub-row { border-bottom-color: rgba(236,224,196,.1); }
-  body:not(.light-mode) .file-stream { background: rgba(0,0,0,.28); }
-  body:not(.light-mode) .seg-bar, body:not(.light-mode) .od-bar, body:not(.light-mode) .bar.prog { background: rgba(0,0,0,.4); }
-  body:not(.light-mode) ::-webkit-scrollbar-thumb { border-color: var(--bg-0); }
-  body:not(.light-mode) ::selection { background: rgba(169,126,36,.45); }
+  html:not([data-theme="light"]) body .pill { background: rgba(0,0,0,.2); }
+  html:not([data-theme="light"]) body .sub-row { border-bottom-color: rgba(236,224,196,.1); }
+  html:not([data-theme="light"]) body .file-stream { background: rgba(0,0,0,.28); }
+  html:not([data-theme="light"]) body .seg-bar, html:not([data-theme="light"]) body .od-bar, html:not([data-theme="light"]) body .bar.prog { background: rgba(0,0,0,.4); }
+  html:not([data-theme="light"]) body ::-webkit-scrollbar-thumb { border-color: var(--bg-0); }
+  html:not([data-theme="light"]) body ::selection { background: rgba(169,126,36,.45); }
 }
-body.dark-mode {
+html[data-theme="dark"] body {
   --bg-0: #171208; --bg-1: #100c05; --paper: #241c0e; --paper-2: #1e170b;
   --ink: #ece0c4; --ink-2: #bfae8c; --ink-3: #94825f; --line: #3b3020; --line-2: #4d4028;
   --green: #63bd80; --yellow: #d4a63f; --red: #e0715f; --blue: #82aac9; --gold: #c99c48;
@@ -597,22 +597,22 @@ body.dark-mode {
   --shadow-2: 0 2px 4px rgba(0,0,0,.45), 0 12px 28px rgba(0,0,0,.4), 0 28px 64px rgba(0,0,0,.35);
   --shadow-3: 0 4px 10px rgba(0,0,0,.5), 0 22px 48px rgba(0,0,0,.5), 0 44px 96px rgba(0,0,0,.45);
 }
-body.dark-mode::after { background: radial-gradient(ellipse 120% 90% at 50% 10%, transparent 55%, rgba(0,0,0,.5) 100%); }
-body.dark-mode .primary-btn { background: linear-gradient(160deg, #d8b866, #b98f3a); color: #241a0e; }
-body.dark-mode .primary-btn:hover { background: linear-gradient(160deg, #e6c87e, #c99c48); }
-body.dark-mode .stat, body.dark-mode .advice-list li, body.dark-mode .mode-btn {
+html[data-theme="dark"] body::after { background: radial-gradient(ellipse 120% 90% at 50% 10%, transparent 55%, rgba(0,0,0,.5) 100%); }
+html[data-theme="dark"] body .primary-btn { background: linear-gradient(160deg, #d8b866, #b98f3a); color: #241a0e; }
+html[data-theme="dark"] body .primary-btn:hover { background: linear-gradient(160deg, #e6c87e, #c99c48); }
+html[data-theme="dark"] body .stat, html[data-theme="dark"] body .advice-list li, html[data-theme="dark"] body .mode-btn {
   background: rgba(0,0,0,.22); border-color: rgba(236,224,196,.09);
 }
-body.dark-mode .tier-item {
+html[data-theme="dark"] body .tier-item {
   background: rgba(0,0,0,.22);
   border-top-color: rgba(236,224,196,.09); border-right-color: rgba(236,224,196,.09); border-bottom-color: rgba(236,224,196,.09);
 }
-body.dark-mode .pill { background: rgba(0,0,0,.2); }
-body.dark-mode .sub-row { border-bottom-color: rgba(236,224,196,.1); }
-body.dark-mode .file-stream { background: rgba(0,0,0,.28); }
-body.dark-mode .seg-bar, body.dark-mode .od-bar, body.dark-mode .bar.prog { background: rgba(0,0,0,.4); }
-body.dark-mode ::-webkit-scrollbar-thumb { border-color: var(--bg-0); }
-body.dark-mode ::selection { background: rgba(169,126,36,.45); }
+html[data-theme="dark"] body .pill { background: rgba(0,0,0,.2); }
+html[data-theme="dark"] body .sub-row { border-bottom-color: rgba(236,224,196,.1); }
+html[data-theme="dark"] body .file-stream { background: rgba(0,0,0,.28); }
+html[data-theme="dark"] body .seg-bar, html[data-theme="dark"] body .od-bar, html[data-theme="dark"] body .bar.prog { background: rgba(0,0,0,.4); }
+html[data-theme="dark"] body ::-webkit-scrollbar-thumb { border-color: var(--bg-0); }
+html[data-theme="dark"] body ::selection { background: rgba(169,126,36,.45); }
 
 /* ---------- 减动效：全部静止，内容直出 ---------- */
 @media (prefers-reduced-motion: reduce) {
@@ -907,3 +907,12 @@ html.ds-vt-panel .tm-cell rect.tm-f { animation: none !important; }
 .side-notes p:last-child { margin-bottom: 0; }
 .side-notes b { color: var(--accent-deep); }
 @media (max-width: 920px) { .side-notes { display: none; } }
+
+/* ---------- 主题按钮：三态图标（对齐 blog-starter 的 ThemeIcon） ---------- */
+#theme-btn .ico { font-size: 15px; line-height: 1; }
+#theme-btn .ico.moon, #theme-btn .ico.system { display: none; }
+html[data-theme="dark"] #theme-btn .ico.sun { display: none; }
+html[data-theme="dark"] #theme-btn .ico.moon { display: inline; }
+html.system-theme #theme-btn .ico.sun,
+html.system-theme #theme-btn .ico.moon { display: none; }
+html.system-theme #theme-btn .ico.system { display: inline; }

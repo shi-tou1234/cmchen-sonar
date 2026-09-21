@@ -95,6 +95,15 @@ if python tools/test_treemap_api.py --selftest > build/rt_treemap_selftest.txt 2
 say "T9f 重复文件整组处理 (真点一遍：拉栓 → 只留一份 → 磁盘复核)"
 if bash tools/accept_dup.sh >/dev/null 2>&1; then ok dup_bulk_ui 4; else bad dup_bulk_ui; fi
 
+say "T9g 前端冒烟 (Node：语法 + id 对账 + 纯函数)"
+if node tools/smoke_js.js > build/rt_smoke_js.txt 2>&1; then
+  JS=$(grep -c '^PASS' build/rt_smoke_js.txt)
+  ok js_smoke "$JS"
+else
+  echo "--- node tools/smoke_js.js 失败 ---"; cat build/rt_smoke_js.txt
+  bad "js_smoke($(grep -c '^PASS' build/rt_smoke_js.txt))"
+fi
+
 say "T10 embedded assets (AES-256 round-trip)"
 ./build/cmchen-sonar.exe --assets-info > build/rt_assets.txt 2>&1
 if python - <<'PYEOF'

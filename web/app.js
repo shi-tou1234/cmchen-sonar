@@ -31,13 +31,6 @@ const api = (p, opt) => {
   return fetch(p, o).then(async (r) => [r, await r.text()]);
 };
 
-function human(n) {
-  if (!isFinite(n) || n <= 0) return "0 B";
-  const u = ["B", "KB", "MB", "GB", "TB"];
-  let i = 0;
-  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-  return (i === 0 ? n : n.toFixed(n >= 100 ? 0 : 1)) + " " + u[i];
-}
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
@@ -85,52 +78,90 @@ window.addEventListener("unhandledrejection", (e) => {
 /* 明暗切换：默认跟随系统，点一下强制切换并记住。
  * 动画学习 blog-starter：优先 View Transitions 以按钮为圆心的圆形揭示；
  * 不支持的浏览器降级为整体轻微沉降；reduced-motion 下全部关闭。 */
-const themeRevealStyle = document.createElement("style");
-document.head.appendChild(themeRevealStyle);
-let themeAnimTimer = 0;
+/* ---------- 主题：三态（dark / light / system）+ 圆形揭示 ----------
+ * 这套是对着 blog-starter 的 ThemeIcon.astro 搬的：
+ *   · 状态存在 html[data-theme]（显式 light 也写，避免删属性导致部分样式失效），system 另挂一个类
+ *   · 切换走 View Transitions 圆形揭示：圆心＝按钮中心，半径算到能盖住屏幕
+ *   · 两个容易漏的细节：themeSwitching 防重入（连点不会叠过渡、也就不会"停顿后跳变"）、
+ *     揭示期间冻结元素级颜色过渡（它们和 clip-path 抢帧）
+ *   · 降级：不支持 View Transitions 就整体轻微沉降一下 */
+const THEME_KEY = "ds-theme";
+const THEMES = ["dark", "light", "system"];
+const themeRevealStyle = (() => {
+  let el = document.getElementById("theme-reveal-style");
+  if (!el) { el = document.createElement("style"); el.id = "theme-reveal-style"; document.head.appendChild(el); }
+  return el;
+})();
+let themeSwitching = false;
+let themeAnimTimer;
 
-function applyTheme(dark) {
-  document.body.classList.toggle("dark-mode", dark);
-  document.body.classList.toggle("light-mode", !dark);
-  localStorage.setItem("ds-theme", dark ? "dark" : "light");
+const getTheme = () => {
+  let t = "";
+  try { t = localStorage.getItem(THEME_KEY) || ""; } catch (e) { t = ""; }
+  return THEMES.includes(t) ? t : "system";
+};
+const resolvedTheme = (theme) => theme === "system"
+  ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+  : theme;
+
+function setTheme(theme) {
+  const html = document.documentElement;
+  html.classList.toggle("system-theme", theme === "system");
+  html.setAttribute("data-theme", resolvedTheme(theme));   /* 亮色也显式写，别删属性 */
+  try { localStorage.setItem(THEME_KEY, theme); } catch (e) { /* 隐私模式：存不了就只作用于本次 */ }
 }
 
+/* 跟随系统：只在 system 态下响应 */
+const onSystemThemeChange = (e) => {
+  if (document.documentElement.classList.contains("system-theme"))
+    document.documentElement.setAttribute("data-theme", e.matches ? "dark" : "light");
+};
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", onSystemThemeChange);
+
+const revealKeyframes = (btn) => {
+  const rect = btn.getBoundingClientRect();
+  const x = rect.left + rect.width / 2;
+  const y = rect.top + rect.height / 2;
+  const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + 20;
+  const xPercent = (x / innerWidth) * 100;
+  const yPercent = (y / innerHeight) * 100;
+  /* circle() 的百分比半径相对 hypot(宽,高)/√2 解析；用百分比而非 px，
+     避免高 DPR 屏幕上快照按设备像素栅格化导致半径缩水 */
+  const ref = Math.hypot(innerWidth, innerHeight) / Math.SQRT2;
+  return `@keyframes ds-reveal { from { clip-path: circle(0% at ${xPercent.toFixed(4)}% ${yPercent.toFixed(4)}%); } ` +
+    `to { clip-path: circle(${((radius / ref) * 100).toFixed(4)}% at ${xPercent.toFixed(4)}% ${yPercent.toFixed(4)}%); } }`;
+};
+
 on("theme-btn", "onclick", (ev) => {
-  const nextDark = !document.body.classList.contains("dark-mode");
-  const motionOK = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (document.startViewTransition && motionOK) {
-    const rect = ev.currentTarget.getBoundingClientRect();
-    const x = rect.left + rect.width / 2;
-    const y = rect.top + rect.height / 2;
-    const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + 20;
-    /* circle() 的百分比半径相对 hypot(宽,高)/√2 解析；用百分比避免高 DPR 下半径缩水 */
-    const ref = Math.hypot(innerWidth, innerHeight) / Math.SQRT2;
-    const rp = (radius / ref) * 100;
-    const xp = ((x / innerWidth) * 100).toFixed(4);
-    const yp = ((y / innerHeight) * 100).toFixed(4);
-    themeRevealStyle.textContent =
-      `@keyframes ds-reveal { from { clip-path: circle(0% at ${xp}% ${yp}%); } ` +
-      `to { clip-path: circle(${rp.toFixed(4)}% at ${xp}% ${yp}%); } }`;
-    document.documentElement.classList.add("ds-vt");
-    const vt = document.startViewTransition(() => applyTheme(nextDark));
-    vt.finished.catch(() => {}).finally(() => document.documentElement.classList.remove("ds-vt"));
+  if (themeSwitching) return;                       /* 连点：等这一轮跑完 */
+  const html = document.documentElement;
+  const nowDark = html.getAttribute("data-theme") === "dark";
+  /* Shift+点击＝回到"跟随系统"（不改变默认行为，只是留个出口） */
+  const nextTheme = ev.shiftKey ? "system" : (nowDark ? "light" : "dark");
+  const motionOK = matchMedia("(prefers-reduced-motion: no-preference)").matches;
+
+  if (motionOK && document.startViewTransition) {
+    themeRevealStyle.textContent = revealKeyframes(ev.currentTarget);
+    html.classList.add("ds-vt");
+    themeSwitching = true;
+    const vt = document.startViewTransition(() => setTheme(nextTheme));
+    vt.finished.catch(() => {}).finally(() => {
+      themeSwitching = false;
+      html.classList.remove("ds-vt");
+    });
     return;
   }
-  applyTheme(nextDark);
+  setTheme(nextTheme);                              /* 降级：直接切 + 轻微沉降 */
   if (motionOK) {
-    const root = document.documentElement;
-    root.classList.remove("ds-anim");
-    void root.offsetWidth;
-    root.classList.add("ds-anim");
-    window.clearTimeout(themeAnimTimer);
-    themeAnimTimer = window.setTimeout(() => root.classList.remove("ds-anim"), 400);
+    html.classList.remove("ds-anim");
+    void html.offsetWidth;
+    html.classList.add("ds-anim");
+    clearTimeout(themeAnimTimer);
+    themeAnimTimer = setTimeout(() => html.classList.remove("ds-anim"), 400);
   }
 });
-(() => {
-  const t = localStorage.getItem("ds-theme");
-  if (t === "dark") document.body.classList.add("dark-mode");
-  if (t === "light") document.body.classList.add("light-mode");
-})();
+
+setTheme(getTheme());                               /* 首次：按存的偏好（默认跟随系统）落定 */
 
 /* 页脚印上界面版本：出问题时看一眼就知道是不是旧页面 */
 (() => {
@@ -299,26 +330,6 @@ async function startScan(mode, root) {
   pollStatus();
 }
 
-/* 速度与剩余时间：两个纯函数（好单测、好反验）。
- * 采样不足、字节倒退、总大小未知一律返回"没有"，绝不给用户编一个假数字。 */
-function speedSample(prevBytes, prevMs, bytes, ms) {
-  if (prevBytes == null || prevMs == null) return -1;
-  const dt = (ms - prevMs) / 1000;
-  if (!(dt > 0.05)) return -1;
-  const db = bytes - prevBytes;
-  if (db < 0) return -1;
-  return db / dt;
-}
-function etaText(bytes, total, speedBps) {
-  if (!(total > 0) || bytes >= total || !(speedBps > 0)) return "";
-  const sp = speedBps >= 1048576 ? (speedBps / 1048576).toFixed(1) + " MB/s"
-    : speedBps >= 1024 ? Math.round(speedBps / 1024) + " KB/s"
-      : Math.max(1, Math.round(speedBps)) + " B/s";
-  const left = (total - bytes) / speedBps;
-  const t = left < 1 ? "不到 1 秒" : left < 60 ? Math.round(left) + " 秒" : Math.round(left / 60) + " 分钟";
-  return `约 ${sp} · 还剩 ${t}`;
-}
-
 let lastReport = null;   /* 最近一次报告 JSON（导出与自检用；数字来源仍是内核） */
 let progPrev = null, progSpeed = 0;   /* 上一次采样点与平滑后的速率（每轮扫描开始时清空） */
 
@@ -422,75 +433,6 @@ function driveOf(root) {
   return m ? m[1].toUpperCase() + ":" : "";
 }
 
-/* ---------- 导出扫描结果（Markdown / CSV）----------
- * 数字全部来自 C 内核算出的报告 JSON（这里只做排版，不编任何数字）。
- * 为什么要它：写报告、交给别人看、留档——截图不如一份能粘进文档的表。 */
-function exportMd(rep) {
-  const g = rep.tiers.green, y = rep.tiers.yellow, r = rep.tiers.red;
-  const L = [];
-  L.push("# cmchen Sonar 扫描报告", "");
-  L.push(`- 生成时间：${new Date().toLocaleString()}`);
-  L.push(`- 扫描范围：${rep.roots.join("、")}（模式：${{ full: "全盘", quick: "快速", custom: "自定义" }[rep.mode] || rep.mode}）`);
-  L.push(`- 规模：${rep.stats.files.toLocaleString()} 个文件 · ${rep.stats.dirs.toLocaleString()} 个文件夹 · 共 ${human(rep.stats.total_size)}`);
-  if (rep.stats.denied || rep.stats.truncated || rep.stats.excluded) {
-    L.push(`- 跳过的：${rep.stats.denied} 处无权限 · ${rep.stats.truncated} 个联接/快捷方式 · ${rep.stats.excluded} 个系统目录按规则跳过`);
-  }
-  L.push("", "## 结论", "");
-  L.push(ovConclusion(g.total, y.total, r.total, rep.dup_waste || 0).replace(/<\/?b>/g, ""));
-  L.push("", "## 三盏灯（能不能删）", "");
-  L.push("| 灯 | 类别 | 大小 | 位置数 | 能不能删 | 怎么删 |");
-  L.push("|---|---|---|---|---|---|");
-  const rowOf = (icon, it, can, how) => `| ${icon} | ${it.label} | ${human(it.size)} | ${it.places} | ${can} | ${how} |`;
-  g.items.forEach((it) => L.push(rowOf("🟢", it, it.can_delete, it.how)));
-  y.items.forEach((it) => L.push(rowOf("🟡", it, it.can_delete, it.how)));
-  r.items.forEach((it) => L.push(rowOf("🔴", it, it.can_delete, it.how)));
-  L.push("", `合计：🟢 ${human(g.total)} · 🟡 ${human(y.total)} · 🔴 ${human(r.total)}`);
-  L.push("", "## 重复文件", "");
-  if (rep.dup.groups > 0) {
-    L.push(`共 ${rep.dup.groups} 组，处理掉最多可省约 ${human(rep.dup_waste)}。`, "");
-    L.push("| 组 | 份数 | 单份大小 | 可省 | 建议保留 |");
-    L.push("|---|---|---|---|---|");
-    (rep.dup.items || []).forEach((grp) => {
-      const mem = (m) => (typeof m === "string" ? m : m && m.path) || "";
-      L.push(`| ${mem(grp.members[0]).split("/").pop()} | ${grp.members.length} | ${human(grp.size)} | ${human(grp.size * (grp.members.length - 1))} | ${mem(grp.members[0])} |`);
-    });
-  } else {
-    L.push("这次扫描没发现重复文件。");
-  }
-  L.push("", "## 占地方最大的 20 个目录", "");
-  L.push("| # | 大小 | 路径 |");
-  L.push("|---|---|---|");
-  (rep.top_dirs || []).forEach((it, i) => L.push(`| ${i + 1} | ${human(it.size)} | ${it.path} |`));
-  L.push("", "## 说明", "");
-  L.push("- 所有数字来自扫描那一刻的快照；删掉东西后请重新扫描刷新。");
-  L.push("- 删除只进回收站；**清空回收站才真正释放空间**。");
-  L.push("- 本报告由 cmchen Sonar 生成（纯 C 内核 + 本机界面，无联网）。");
-  return L.join("\n") + "\n";
-}
-
-function exportCsv(rep) {
-  const esc2 = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
-  const L = ["区段,项目,大小(字节),大小,位置数,备注"];
-  L.push(["总览", "扫描合计", rep.stats.total_size, human(rep.stats.total_size), "", rep.roots.join(" ")].map(esc2).join(","));
-  const tiers = [["🟢 可自动清理", rep.tiers.green], ["🟡 需人工判断", rep.tiers.yellow], ["🔴 谨慎清理", rep.tiers.red]];
-  tiers.forEach(([nm, t]) => {
-    L.push(["三盏灯", nm, t.total, human(t.total), (t.items || []).length, ""].map(esc2).join(","));
-    (t.items || []).forEach((it) => {
-      L.push(["三盏灯·明细", it.label, it.size, human(it.size), it.places, it.how].map(esc2).join(","));
-    });
-  });
-  L.push(["重复文件", "可省合计", rep.dup_waste || 0, human(rep.dup_waste || 0), rep.dup.groups || 0, ""].map(esc2).join(","));
-  (rep.dup.items || []).forEach((grp) => {
-    const mem = (m) => (typeof m === "string" ? m : m && m.path) || "";
-    L.push(["重复文件·组", mem(grp.members[0]), grp.size, human(grp.size), grp.members.length,
-            "可省 " + human(grp.size * (grp.members.length - 1))].map(esc2).join(","));
-  });
-  (rep.top_dirs || []).forEach((it, i) => {
-    L.push(["最大目录", it.path, it.size, human(it.size), "", "第 " + (i + 1) + " 名"].map(esc2).join(","));
-  });
-  return "\ufeff" + L.join("\r\n") + "\r\n";   /* 带 BOM：Excel 打开中文不乱码 */
-}
-
 function download(name, text, mime) {
   try {
     const blob = new Blob([text], { type: mime + ";charset=utf-8" });
@@ -504,22 +446,6 @@ function download(name, text, mime) {
     setTimeout(() => URL.revokeObjectURL(url), 4000);
     return true;
   } catch (e) { return false; }
-}
-
-/* 扫描结语：一个数字 + 一句提醒，纯函数（好单测）。数字全部来自接口。
- * 不把绿灯和重复文件相加——两者可能重叠，相加会虚报，宁可分开说。 */
-function ovConclusion(g, y, rr, dupWaste) {
-  if (!(g > 0) && !(dupWaste > 0)) {
-    return rr + y > 0
-      ? `这次没发现能直接清的：🟡 ${human(y)} 要你自己看一眼、🔴 ${human(rr)} 别手动删。`
-      : "这次没发现可清理的内容——盘很干净。";
-  }
-  let s = "本次可清：";
-  if (g > 0) s += `🟢 绿灯 <b>${human(g)}</b>`;
-  if (dupWaste > 0) s += `${g > 0 ? " ＋ " : ""}重复文件最多 <b>${human(dupWaste)}</b>`;
-  if (g > 0 && dupWaste > 0) s += "（可能重叠，别相加）";
-  s += "；清完记得<b>清空回收站</b>才真正释放空间。";
-  return s;
 }
 
 function renderOverview(rep, disks) {

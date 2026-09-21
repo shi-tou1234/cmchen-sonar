@@ -13,6 +13,23 @@
 
 # PROGRESS · cmchen Sonar 界面改版记录
 
+## 第十三轮 · 主题照搬 blog-starter + 从其他项目借来两条（2026-09-21，领导交办）
+- **主题切换整体对齐 blog-starter**（`src/components/control/ThemeIcon.astro`）：
+  · 状态改成 `html[data-theme="dark|light"]` 三态（dark / light / **system**）+ 跟随系统变化；CSS 里 16 条
+    `body.dark-mode` 改成 `html[data-theme="dark"] body`，媒体查询改成"只有用户明确选过 light 才压住"
+  · 补上 starter 有、我们原来缺的两处：**`themeSwitching` 防重入锁**（连点不叠过渡）、揭示期间冻结元素级颜色过渡
+  · 图标三态（sun / moon / system）；Shift+点击＝回到"跟随系统"（不改变默认行为，只留个出口）
+  · 验收补一条真点断言：点一下换主题、再点一下还原（`ui_accept` 里 `theme:[light,dark,light]`）
+- **从 D:\项目\ 其他项目借来两条**（详见报告 §8.6）：
+  · 串口/js/pure.js → 新增 `web/pure.js`：六个纯函数抽成"浏览器 + Node 双模"（human/speedSample/etaText/
+    ovConclusion/exportMd/exportCsv），Node 直接可测；`embed_assets.py` 的内嵌清单同步加上它（漏加＝exe 白屏，
+    这条也进了冒烟检查）
+  · 串口/tests/smoke.js → 新增 `tools/smoke_js.js`：语法 + **app.js 用到的每个 id 与 index.html／动态创建／
+    内嵌清单三方对账** + 纯函数已知用例。它防的两类我们**各踩过一次**（`toplists` 残留、`#rescan` 被删），
+    反向验证过：改坏一个 id 立刻红（`theme-btnX`）
+- 验收：`bash tools/run_tests.sh` → `ALL PASS assertions=182 skipped=0`（新增 T9g 前端冒烟 10 条）；冻结指纹 9/9 OK
+
+
 ## 第十二轮 · 长习惯进侧栏 + 树图与灯对齐 + 过渡只动内容区（2026-09-21，领导交办）
 - **长期好习惯**：从正文最底挪进**目录栏下方**（`side-notes`，常驻可见），四条压成三条短句；窄窗口自动收起。
 - **空间地图配色对齐三盏灯**（两处）：

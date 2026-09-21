@@ -101,6 +101,8 @@ bash tools/accept_ui.sh     :: 真实点击验收：headless Edge + CDP 真的�
 bash tools/accept_dup.sh    :: 重复文件「整组只留一份」真点一遍：拉栓 → 组里只剩 1 份 → 磁盘复核
 bash tools/accept_app.sh    :: 应用模式验收：不带参数启动 → 必须开出本程序自己的窗口（类名 SonarApp）、
                               标题跟着页面走、窗口里真的画出了界面、黑窗已隐藏、关掉即退出
+node tools/smoke_js.js      :: 前端冒烟（纯 Node，零依赖）：语法、app.js 用到的每个 id 与页面/内嵌清单对账、
+                               pure.js 纯函数的已知用例——防的是「白屏型引用错误」与「id 对不上点了没反应」
 python tools/test_treemap_api.py :: 空间地图接口的数值性质（Σ面积=600000/不重叠/面积误差/与清单对拍/守卫），
                               --selftest 用六种坏响应证明判据自己会红
 ```
@@ -112,11 +114,12 @@ python tools/test_treemap_api.py :: 空间地图接口的数值性质（Σ面积
 ```
 assets/     应用图标（app.ico / app_256.png）与版本资源
 src/        C 源码（scan/plan/treemap/topk/dedup/rules/trash/purge/snap/fsutil/webserver/webcrypt/webassets/appwin/dsight…）
-web/        界面四件套（index.html / style.css / app.js + 图标，构建时加密内嵌进 exe）
+web/        界面（index.html / style.css / app.js / pure.js 纯函数层 + 图标，构建时加密内嵌进 exe）
 tools/      embed_assets.py（gzip+AES 内嵌）/ make_icons.py / make_fixture.py / fixture_check.py
             run_tests.sh（总验收）/ accept_web.sh / accept_ui.sh + uitest_cdp.py（真点一遍）
             accept_dup.sh（整组处理）/ accept_app.sh + accept_app_ui.sh（应用窗口）/ test_treemap_api.py（树图接口）
-            shot_panel.py（给某一栏截图，文档配图用）
+            shot_panel.py / shot_dark.py（给某一栏截图、深色截图，文档配图用）
+            smoke_js.js（Node 冒烟：语法 + 元素 id 对账 + 纯函数已知用例，零依赖）
 tests/      判卷脚本（treemap / dedup / tiers / snap / plan）
 docs/       代码精读手册（数据结构与算法视角，含"别的语言怎么做"）/ 课程设计报告 / img/（报告用截图）
 third_party xxhash 单头文件、WebView2 SDK 头与 loader

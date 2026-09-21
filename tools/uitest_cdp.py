@@ -111,7 +111,23 @@ NAV_JS = r"""
   }
   const wait = [...document.querySelectorAll("#nav .nav-item")].filter(b => b.classList.contains("wait"));
   out.waitItems = wait.map(b => b.dataset.panel);
-  // 计数徽标：报告出来之后目录栏上应该有好几项带着数（徽标空了不会影响别的功能，所以必须专门盯）
+  // 主题切换（三态 + 圆形揭示）：真点一下要换主题，再点一下要换回来（别留个半截状态影响后面的截图）
+  const themeBtn = document.querySelector("#theme-btn");
+  const themeOf = () => document.documentElement.getAttribute("data-theme");
+  if (!themeBtn) out.sweep.push("没有主题切换按钮");
+  else {
+    const t0 = themeOf();
+    themeBtn.click();
+    await sleep(700);
+    const t1 = themeOf();
+    themeBtn.click();
+    await sleep(700);
+    out.theme = [t0, t1, themeOf()];
+    if (!(t0 && t1 && t1 !== t0 && themeOf() === t0))
+      out.sweep.push("主题切换没生效或没还原：" + JSON.stringify(out.theme));
+  }
+
+  // 计数徽标：报告出来之后目录栏上应该有几项带着数（徽标空了不会影响别的功能，所以必须专门盯）
   out.badges = items.filter(b => ((b.querySelector(".badge") || {}).textContent || "").trim()).length;
   if (out.badges < 4) out.sweep.push("目录栏徽标几乎全是空的（只有 " + out.badges + " 项有数）");
   // "跟上次比"这一栏：必须有话说——要么给出对比结果，要么说清为什么还没有（空白=用户看不懂）
