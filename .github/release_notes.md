@@ -1,3 +1,27 @@
+## cmchen Sonar v2.0.1 · 构建修复版
+
+**如果你拿到的 v2.0.0 构建失败（"全部报错"），这版就是修那个的。** 功能与 v2.0.0 完全一致，只动了构建与编译期严格性。
+
+### v2.0.0 为什么编不过
+
+一类"**本地只警告、云端当错误**"的问题——这个工程历史上已经踩过两次（提交信息里写着"云端 gcc 15.2 隐式声明为错误; 本地 8.1 仅警告故未发现"），这次又漏了三处：
+
+1. `webserver.c` 里残留了一个 Windows 专属的本地 `abs_path()`（用 `GetFullPathNameW` + UTF-16 转换）——移植到平台层时漏掉了它，而它既没 include `windows.h` 也没 include `fsutil.h`，于是本地只是"隐式声明"警告、照常编过；云端 GCC 直接报错，POSIX 更是编不出来。**更糟的是它返回的指针是从 int 截断出来的，是实打实的未定义行为**（也就是说 v2.0.0 里凡是走这条路的绝对路径都可能已经坏了）。同一文件里还有 4 处同类残留一并修掉（`_strdup`、`GetDiskFreeSpaceExW`、`_stricmp`/`_strnicmp`、`GetModuleFileNameW`）。
+2. `scan.c` 用了 `tolower` 却没 include `ctype.h`。
+3. `plat_win.c` 的线程返回类型用了 `unsigned`，与 `LPTHREAD_START_ROUTINE` 的 `unsigned long` 类型不兼容（GCC 14+ 把 `-Wincompatible-pointer-types` 当错误）。
+
+顺带修掉三处只会在 macOS/Linux 上炸的问题（本机编不到，靠逐行核对头文件找出）：`trash_posix.c` 用 `strncasecmp` 却没 include `strings.h`；`plat_posix.c` 的 `P_TRACED` 在 `sys/proc.h` 里；`plat_posix.c` 会把 FIFO/设备文件当成 0 字节文件收进来（注释写着"不算文件"但代码没做）。
+
+### 防止再犯：让本地构建和云端一样严格
+
+- `forge.bat` 新增 `STRICT`：把隐式声明、指针从 int 截断、隐式 int 全部**升成错误**——本地编不过，就不用等云端告诉你。
+- `Makefile` 用同一组 `-Werror`（POSIX 侧编不过就立刻炸，而不是悄悄编出一个坏的二进制）。
+- `forge.bat` 的工具链改成"硬编码路径不存在就回退 PATH"，找不到时明确报错（原来路径不对的症状是"每条测试都失败"，极难定位）。
+- 验收新增一条常驻断言：**平台无关的文件里不许出现任何 Win32 专属符号**。只查 include 是不够的——这次漏掉的那个函数恰恰没有 include `windows.h`。
+- Windows 全量验收：`ALL PASS assertions=184 skipped=0`（新增 1 条符号级断言）。
+
+---
+
 ## cmchen Sonar v2.0.0 · 磁盘空间管家
 
 **打开就能用的磁盘清理助手**：单个可执行文件（约 0.4MB）、不用安装、不用联网。**Windows / macOS / Linux 都能用，内核是同一份。**
