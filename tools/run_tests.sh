@@ -3,6 +3,9 @@
 # 判定只依赖：forge.bat、tests/、tools/ 冻结脚本 + 文件系统。任何 SKIP 不允许出现。
 set -u
 cd "$(dirname "$0")/.."
+# 全新检出时 build/ 还不存在：下面的日志重定向、以及各步骤写的中间产物都要用它，
+# 所以必须在这里先建出来（原来靠 forge.bat 自己 mkdir，现在我们在它之前就要写日志了）。
+mkdir -p build
 PASS=0; FAIL=0; CHECKS=0
 ok()  { PASS=$((PASS+1)); CHECKS=$((CHECKS+${2:-1})); echo "PASS $1"; }
 bad() { FAIL=$((FAIL+1)); echo "FAIL $1"; }
