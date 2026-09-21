@@ -273,7 +273,7 @@ function showPanel(id, opt) {
   if (HAS_VT && from !== to) {
     /* 往下走就从下方进、往上走从上方进——方向感让"换栏"这件事看得明白 */
     const dir = PANEL_ORDER.indexOf(to) >= PANEL_ORDER.indexOf(from) ? 1 : -1;
-    document.documentElement.style.setProperty("--vt-shift", (dir * 14) + "px");
+    document.documentElement.style.setProperty("--vt-shift", (dir * 10) + "px");
     document.documentElement.classList.add("ds-vt-panel");
     const vt = document.startViewTransition(swap);
     vt.finished.catch(() => {}).finally(() => document.documentElement.classList.remove("ds-vt-panel"));

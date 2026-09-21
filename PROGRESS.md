@@ -13,6 +13,20 @@
 
 # PROGRESS · cmchen Sonar 界面改版记录
 
+## 第十四轮 · 主题揭示覆盖卡片区 + 栏目切换提速（2026-09-21，领导实测反馈）
+- **现象**：切主题时「跟上次比」那张卡是"啪"地整块变色，而页面其它地方是圆形扫过来的。
+- **根因**：上一轮给内容区加了独立快照名（`fade-slot`，为栏目切换服务），于是主题过渡时这块被从
+  **整页快照**里拆成了独立层，走的是浏览器默认的交叉淡入淡出 —— 圆形扫的是 root 层，它不在里面。
+- **修法**：主题过渡期间把这个名字撤掉（`html.ds-vt main.page, html.ds-vt .side { view-transition-name: none; }`），
+  让卡片与目录栏回到整页快照里，跟着圆形一起被扫过。栏目切换那套（`ds-vt-panel`）不受影响。
+- **顺手**：栏目切换提速 —— 出 `.26s→.16s`、入 `.34s→.22s`，方向位移 `14px→10px`，降级关键帧 `.34s→.24s` 同步收短。
+- **补一条机制断言**（就是这次回归的点）：主题过渡时内容区的 `view-transition-name` 必须是 `none`；
+  实测输出 `vtNameInTheme: "none"` —— 以后谁再给它加独立快照名，这条会红。
+- **forge.bat 加友好提示**：exe 还在运行（窗口开着）时，链接只会给一句 `Permission denied`，看着像代码坏了。
+  现在先查进程并打印 `BUILD_FAILED: cmchen-sonar.exe is running - close its window, then build again.`
+- 验收：`bash tools/run_tests.sh` → `ALL PASS assertions=182 skipped=0`；冻结指纹 9/9 OK
+
+
 ## 第十三轮 · 主题照搬 blog-starter + 从其他项目借来两条（2026-09-21，领导交办）
 - **主题切换整体对齐 blog-starter**（`src/components/control/ThemeIcon.astro`）：
   · 状态改成 `html[data-theme="dark|light"]` 三态（dark / light / **system**）+ 跟随系统变化；CSS 里 16 条

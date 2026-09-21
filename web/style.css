@@ -641,6 +641,10 @@ html.ds-vt::view-transition-new(root) {
   /* ds-reveal 关键帧由脚本按按钮位置动态注入；linear 避免缓动尾段与快照移除叠加跳变 */
   animation: ds-reveal 0.52s linear both; opacity: 1; z-index: 2;
 }
+/* 主题过渡期间：把内容区/目录栏的独立快照名撤掉 —— 让它们回到"整页快照"里，
+   跟着圆形揭示一起被扫过。不撤的话，这块有自己的快照层，会整块交叉淡入淡出
+   （现象：卡片"啪"地一下换色，而页面其它地方是圆形扫过来的）。 */
+html.ds-vt main.page, html.ds-vt .side { view-transition-name: none; }
 html.ds-vt *, html.ds-vt *::before, html.ds-vt *::after { transition: none !important; }
 
 /* 降级（无 View Transitions）：整体轻微沉降提示变化 */
@@ -818,7 +822,7 @@ html.ds-anim body { animation: ds-settle 0.36s ease-out both; }
 .side-foot .ghost-btn { font-size: 12px; padding: 4px 10px; }
 
 .panel { display: none; }
-.panel.active:not(.hidden) { display: block; animation: panel-in .34s var(--eq) both; }
+.panel.active:not(.hidden) { display: block; animation: panel-in .24s var(--eq) both; }
 @keyframes panel-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
 /* 栏目切换的过渡：用 View Transitions 做交叉淡入 + 方向感——
@@ -832,8 +836,8 @@ html.ds-vt-ok .panel.active:not(.hidden) { animation: none; }
      原来整个 root 一起位移 14px，连侧栏都跟着跳一下，看着就是一顿一顿的。 */
 main.page { view-transition-name: fade-slot; }
 .side { view-transition-name: side-slot; }
-html.ds-vt-panel::view-transition-old(fade-slot) { animation: vt-panel-out .26s var(--eq) both; }
-html.ds-vt-panel::view-transition-new(fade-slot) { animation: vt-panel-in .34s var(--ex) both; }
+html.ds-vt-panel::view-transition-old(fade-slot) { animation: vt-panel-out .16s var(--eq) both; }
+html.ds-vt-panel::view-transition-new(fade-slot) { animation: vt-panel-in .22s var(--ex) both; }
 html.ds-vt-panel::view-transition-old(side-slot),
 html.ds-vt-panel::view-transition-new(side-slot) { animation: none; }
 html.ds-vt-panel::view-transition-old(root),

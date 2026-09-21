@@ -19,6 +19,14 @@ set CORE=src\fsutil.c src\cli_wargs.c src\plan.c src\scan.c src\topk.c src\treem
 set CLI_SRC=%CORE% src\webserver.c src\webassets.c src\dsight.c
 if not exist build mkdir build
 
+rem If a previous copy is still running, the linker only reports a bare
+rem "Permission denied" and it looks like a code problem. Say it plainly first.
+tasklist /FI "IMAGENAME eq cmchen-sonar.exe" 2>nul | find /i "cmchen-sonar.exe" >nul
+if not errorlevel 1 (
+  echo BUILD_FAILED: cmchen-sonar.exe is running - close its window, then build again.
+  exit /b 1
+)
+
 rem regen embedded assets when python exists; committed src\webassets.c is the fallback
 where python >nul 2>&1 && python tools\embed_assets.py >nul
 

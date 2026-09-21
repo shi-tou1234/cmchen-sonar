@@ -127,6 +127,19 @@ NAV_JS = r"""
       out.sweep.push("主题切换没生效或没还原：" + JSON.stringify(out.theme));
   }
 
+  // 机制断言：主题过渡时"内容区"不能有自己的快照名 —— 有的话它会被从整页快照里拆出来，
+  // 表现就是卡片整块变色、而不是跟着圆形揭示一起被扫过（这条是真实反馈修出来的）
+  {
+    const html = document.documentElement;
+    const keep = html.className;
+    html.classList.add("ds-vt");
+    const page = document.querySelector("main.page");
+    const nm = page ? getComputedStyle(page).viewTransitionName : "";
+    html.className = keep;
+    out.vtNameInTheme = nm;
+    if (nm && nm !== "none") out.sweep.push("主题过渡时卡片区还有独立快照名（会整块变色）：" + nm);
+  }
+
   // 计数徽标：报告出来之后目录栏上应该有几项带着数（徽标空了不会影响别的功能，所以必须专门盯）
   out.badges = items.filter(b => ((b.querySelector(".badge") || {}).textContent || "").trim()).length;
   if (out.badges < 4) out.sweep.push("目录栏徽标几乎全是空的（只有 " + out.badges + " 项有数）");
