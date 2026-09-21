@@ -12,8 +12,13 @@
  * Windows 不允许非前台进程随便抢前台——直接 SetForegroundWindow 会被静默忽略，
  * 表现就是"点了浏览…什么都没发生"（实测：窗口确实建出来了，但压在浏览器后面，截屏都拍不到）。
  * 解法：另起一个看门狗线程，等窗口建好后把自己的线程输入挂到前台线程上再置顶，硬拉出来。 */
+/* 只在 Windows 上编译：POSIX 侧的同名实现在 pickdir_posix.c
+ * （那边的「选择文件夹」走 zenity / kdialog / osascript）。 */
+#include "plat.h"
+
+#if DS_OS_WINDOWS
+
 #define WIN32_LEAN_AND_MEAN 1
-#include "pickdir.h"
 #include "fsutil.h"
 #include "appwin.h"
 #include <windows.h>
@@ -154,7 +159,7 @@ static int pick_classic(const wchar_t *start, char **out_utf8, char *msg, size_t
 }
 
 /* ---------- 入口 ---------- */
-int ds_pick_dir(const char *start_utf8, char **out_utf8, char *msg, size_t msgsz)
+int plat_pick_dir(const char *start_utf8, char **out_utf8, char *msg, size_t msgsz)
 {
     if (out_utf8) *out_utf8 = NULL;
     if (msg && msgsz) msg[0] = 0;
@@ -162,19 +167,16 @@ int ds_pick_dir(const char *start_utf8, char **out_utf8, char *msg, size_t msgsz
     if (FAILED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)))
         return -1;
 
+    /* 预选位置：绝对化交给平台层（原来这里手写了一遍 GetFullPathNameW） */
     wchar_t *start = NULL;
     if (start_utf8 && start_utf8[0]) {
-        wchar_t *w = fs_utf8_to_utf16(start_utf8, -1);
-        if (w) {
-            size_t need = GetFullPathNameW(w, 0, NULL, NULL);
-            wchar_t *wa = need ? (wchar_t *)malloc((need + 2) * sizeof(wchar_t)) : NULL;
-            if (wa && GetFullPathNameW(w, (DWORD)need + 2, wa, NULL)) start = wa;
-            else free(wa);
-            free(w);
-        }
+        char *abs = plat_abs_path(start_utf8);
+        if (abs) { start = fs_utf8_to_utf16(abs, -1); free(abs); }
     }
     int rc = pick_modern(start, out_utf8, msg, msgsz);
     if (rc < 0) rc = pick_classic(start, out_utf8, msg, msgsz);   /* 现代版建不出来就走经典 */
     free(start);
     return rc;
 }
+
+#endif /* DS_OS_WINDOWS */

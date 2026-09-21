@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "cli_wargs.h"
-#include "fsutil.h"
+#include "plat.h"
 #include "scan.h"
 #include "topk.h"
 #include "dedup.h"
@@ -57,10 +57,12 @@ static int collect_top(const Scanner *s, int want_dir, int K, DSPair **out)
 
 static void free_top(DSPair *p, int n) { for (int i = 0; i < n; i++) free(p[i].path); free(p); }
 
-int main(void)
+int main(int argc, char **argv)
 {
     Args a;
-    if (!args_parse(&a)) { printf("args fail\n"); return 3; }
+    /* argv 交给平台层：Windows 侧要用 GetCommandLineW 重新取一遍，
+     * 否则中文路径/中文 cwd 下 mingw 的 ACP argv 会是乱码（POSIX 侧就是原样拷贝）。 */
+    if (!args_parse(&a, argc, argv)) { printf("args fail\n"); return 3; }
     int rc = 0;
     if (a.argc == 1) {
         /* 双击/无参数 = 打开本程序自己的应用窗口（界面在内嵌的 WebView2 里跑）。
@@ -97,9 +99,7 @@ int main(void)
         else {
             while (!scan_done(s)) scan_step_ms(s, 5000);
             TierTotals t = rules_scan_totals(s);
-            wchar_t *wp = fs_utf8_to_utf16(a.argv[3], -1);
-            FILE *f = wp ? _wfopen(wp, L"wb") : NULL;
-            free(wp);
+            FILE *f = plat_fopen(a.argv[3], "wb");
             if (!f) { rc = 1; printf("TIERS_WRITE_FAIL\n"); }
             else {
                 fprintf(f, "{\"v\":1,\"green\":%llu,\"yellow\":%llu,\"red\":%llu,\"other\":%llu,\"total\":%llu}\n",

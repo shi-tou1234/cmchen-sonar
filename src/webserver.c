@@ -1,13 +1,16 @@
-/* 最小 HTTP/1.1 服务（winsock2 手写，无第三方依赖）：
+/* 最小 HTTP/1.1 服务（手写 socket，无第三方依赖）：
  * 主线程 accept+应答（Connection: close），扫描在独立线程分帧推进。
- * 共享状态一把 CRITICAL_SECTION：扫描线程只在批间隙写 status；
+ * 共享状态一把 PlatMutex：扫描线程只在批间隙写 status；
  * 结果（Scanner/DupGroup）的读取门槛=phase=="ready"（在锁内置位），
- * 重扫时在锁内先释放旧结果——报告构建全程持锁，天然互斥。 */
-#define WIN32_LEAN_AND_MEAN 1
-#include <winsock2.h>
-#include <ws2tcpip.h>
+ * 重扫时在锁内先释放旧结果——报告构建全程持锁，天然互斥。
+ *
+ * v2.0.0 起 socket / 线程 / 原子 / 文件系统全部走平台层（plat.h + netcompat.h）：
+ * 三个平台共用这一个文件，平台差异只剩"启动收尾、超时设置、select 的 nfds"三处，
+ * 都收在 plat_net_* 里。 */
 #include "webserver.h"
-#include "fsutil.h"
+#include "netcompat.h"
+#include "plat.h"
+#include "pathutil.h"
 #include "scan.h"
 #include "plan.h"
 #include "rules.h"
@@ -16,19 +19,17 @@
 #include "snap.h"
 #include "trash.h"
 #include "purge.h"
-#include "pickdir.h"
 #include "treemap.h"
 #include "webassets.h"
 #include "webcrypt.h"
-#include <windows.h>
-#include <shellapi.h>
-#include <bcrypt.h>
 #include <stdint.h>
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+/* 告别信的宽限期（秒）：见 web_serve 主循环里的说明 */
+#define BYE_GRACE_SEC 5
 #define MAX_HEADER (16 * 1024)
 #define MAX_BODY (1024 * 1024)
 #define TOPK 20
@@ -236,47 +237,38 @@ static char *abs_path(const char *utf8)
 }
 
 /* ---------- 磁盘 ---------- */
+/* 盘列表：Windows = 各个固定盘符；POSIX = 一个 "/"（平台层负责枚举）。
+ * 字段形状保持不变（letter/type/total/used/free），前端与验收断言都不用改。 */
 static void emit_disks(SB *out)
 {
-    wchar_t buf[1024];
-    DWORD n = GetLogicalDriveStringsW(1024, buf);
     sb_add(out, "{\"disks\":[");
     int first = 1;
-    if (n > 0 && n <= 1024) {
-        for (DWORD i = 0; buf[i]; i += wcslen(buf + i) + 1) {
-            UINT t = GetDriveTypeW(buf + i);
-            const char *type = t == DRIVE_FIXED ? "fixed" : t == DRIVE_REMOVABLE ? "removable"
-                             : t == DRIVE_CDROM ? "cdrom" : t == DRIVE_REMOTE ? "remote" : "other";
-            ULONGLONG total = 0, free64 = 0;
-            wchar_t vol[MAX_PATH + 1] = L"";
-            if (t == DRIVE_FIXED || t == DRIVE_REMOVABLE) {
-                ULARGE_INTEGER a, b, c;
-                if (GetDiskFreeSpaceExW(buf + i, &a, &b, &c)) { total = b.QuadPart; free64 = c.QuadPart; }
-                DWORD sn, mcl, flags;
-                GetVolumeInformationW(buf + i, vol, MAX_PATH, &sn, &mcl, &flags, NULL, 0);
-            }
-            char *lu = fs_utf16_to_utf8(buf + i);
-            char *lab = fs_utf16_to_utf8(vol);
+    char **roots = NULL;
+    int nroots = 0;
+    if (plat_fixed_roots(&roots, &nroots) == 0) {
+        for (int i = 0; i < nroots; i++) {
+            uint64_t total = 0, free64 = 0;
+            plat_volume_space(roots[i], &total, &free64);
             if (!first) sb_add(out, ",");
             first = 0;
-            sb_add(out, "{\"letter\":"); sb_json_str(out, lu ? lu : "");
-            sb_add(out, ",\"label\":"); sb_json_str(out, lab ? lab : "");
-            sb_add(out, ",\"type\":"); sb_json_str(out, type);
+            sb_add(out, "{\"letter\":"); sb_json_str(out, roots[i]);
+            sb_add(out, ",\"label\":\"\"");
+            sb_add(out, ",\"type\":\"fixed\"");
             char num[128];
             snprintf(num, sizeof num, ",\"total\":%llu,\"used\":%llu,\"free\":%llu}",
                      (unsigned long long)total,
                      (unsigned long long)(total > free64 ? total - free64 : 0),
                      (unsigned long long)free64);
             sb_add(out, num);
-            free(lu); free(lab);
         }
+        plat_free_roots(roots, nroots);
     }
     sb_add(out, "]}");
 }
 
 /* ---------- 服务器状态 ---------- */
 typedef struct {
-    CRITICAL_SECTION lock;
+    PlatMutex lock;
     volatile LONG scanning;        /* 0=空闲 1=忙 */
     char phase[16];                /* idle|scanning|dedup|ready|error */
     char mode[8];
@@ -286,12 +278,17 @@ typedef struct {
     char recent[1600];             /* 最近条目名（'\n' 分隔），扫描文件流动画用 */
     char *report_cache;            /* 扫描完成后预构建的报告 JSON（/api/report 直接吐它） */
     volatile LONG bye_requested;   /* 页面关闭告别信 → 主循环收到后清理退出 */
+    volatile LONG bye_at;          /* 收到告别信的时刻（epoch 秒）；用来算宽限期 */
+    int bye_pending;               /* 已收到告别信、正在宽限期内（只有服务线程读写） */
+    volatile LONG scan_stop;       /* 1=请求扫描线程尽快收手（页面关闭时置位） */
     volatile LONG last_seen;       /* 最近一次页面心跳（epoch 秒；0=尚无页面连过） */
     int roots_total, roots_done;
     char error[256];
     ScanPlan *plan;
     Scanner **scanners; int nscanners, scan_cap;
     DupGroup **dups; int *ndups;
+    PlatThread scan_th;            /* 扫描线程句柄：退出清理时要等它停下来再释放结果集 */
+    int scan_th_valid;
     char webroot[1024];
     int web_dev;                   /* DS_WEB_DEV=1：网页从磁盘 web/ 读（开发态热改），否则内嵌优先 */
 } Srv;
@@ -299,7 +296,9 @@ typedef struct {
 static Srv g_srv;
 
 /* 应用窗口宿主用：服务 listen 成功后放行，并把完整地址交出来 */
-static HANDLE g_ready_ev;
+/* 用"标志位 + 轮询"而不是 Windows 事件对象：三平台只有这一种写法不引入额外依赖，
+ * 而这里最长也就等几秒（等 listen 就绪），10ms 一轮完全够。 */
+static volatile LONG g_ready_flag;
 static char g_endpoint[256];
 
 /* ---------- 删除作业（跑在后台线程上） ----------
@@ -320,7 +319,7 @@ typedef struct {
 static TrashJob g_tj;
 static void fill_holders(const char *path_abs, char *out, size_t outsz);   /* 定义在下面（要用到树查找） */
 
-static DWORD WINAPI trash_thread(LPVOID arg)
+static DS_THREAD_RET DS_THREAD_CALL trash_thread(void *arg)
 {
     (void)arg;
     ds_hide_thread_from_debugger();   /* 新线程也对调试器隐身 */
@@ -344,32 +343,35 @@ static DWORD WINAPI trash_thread(LPVOID arg)
     } else {
         snprintf(msg, sizeof msg, "内存不够，作业没跑起来。");
     }
-    EnterCriticalSection(&g_srv.lock);
+    plat_mutex_lock(&g_srv.lock);
     g_tj.code = r;
     snprintf(g_tj.msg, sizeof g_tj.msg, "%s", msg);
     snprintf(g_tj.holders, sizeof g_tj.holders, "%s", hold);
     g_tj.moved = mv; g_tj.bytes = by; g_tj.skipped = sk;
-    LeaveCriticalSection(&g_srv.lock);
-    InterlockedExchange(&g_tj.busy, 0);   /* 最后再放行，保证读到的结果已经写完 */
-    return 0;
+    plat_mutex_unlock(&g_srv.lock);
+    plat_atomic_set(&g_tj.busy, 0);   /* 最后再放行，保证读到的结果已经写完 */
+    return DS_THREAD_RETURN;
 }
 
 /* 提交一个删除作业；有作业在跑就返回 0（调用方回 409） */
 static int trash_submit(int kind, const char *path)
 {
-    if (InterlockedCompareExchange(&g_tj.busy, 1, 0) != 0) return 0;
-    EnterCriticalSection(&g_srv.lock);
+    if (plat_atomic_cas(&g_tj.busy, 1, 0) != 0) return 0;
+    plat_mutex_lock(&g_srv.lock);
     g_tj.kind = kind;
     snprintf(g_tj.path, sizeof g_tj.path, "%s", path ? path : "");
     g_tj.code = -1;
     g_tj.msg[0] = 0;
     g_tj.holders[0] = 0;
     g_tj.moved = g_tj.bytes = g_tj.skipped = 0;
-    LeaveCriticalSection(&g_srv.lock);
-    InterlockedExchange(&g_tj.started_ms, (LONG)GetTickCount64());
-    HANDLE h = CreateThread(NULL, 0, trash_thread, NULL, 0, NULL);
-    if (!h) { InterlockedExchange(&g_tj.busy, 0); return 0; }
-    CloseHandle(h);
+    plat_mutex_unlock(&g_srv.lock);
+    plat_atomic_set(&g_tj.started_ms, (LONG)plat_now_ms());
+    PlatThread th;
+    if (!plat_thread_start(&th, trash_thread, NULL)) {
+        plat_atomic_set(&g_tj.busy, 0);   /* 线程起不来：放行 busy，别把作业卡死 */
+        return 0;
+    }
+    plat_thread_dispose(&th);   /* 不等它：作业进度靠 /api/trash-status 轮询 */
     return 1;
 }
 
@@ -385,34 +387,34 @@ typedef struct {
 } PickJob;
 static PickJob g_pj;
 
-static DWORD WINAPI pick_thread(LPVOID arg)
+static DS_THREAD_RET DS_THREAD_CALL pick_thread(void *arg)
 {
     (void)arg;
     ds_hide_thread_from_debugger();   /* 新线程也对调试器隐身 */
     char *out = NULL;
     char msg[300];
     msg[0] = 0;
-    int r = ds_pick_dir(g_pj.start, &out, msg, sizeof msg);
-    EnterCriticalSection(&g_srv.lock);
+    int r = plat_pick_dir(g_pj.start, &out, msg, sizeof msg);
+    plat_mutex_lock(&g_srv.lock);
     free(g_pj.path);
     g_pj.path = out;
     g_pj.result = r;
     snprintf(g_pj.msg, sizeof g_pj.msg, "%s", msg);
-    LeaveCriticalSection(&g_srv.lock);
-    InterlockedExchange(&g_pj.busy, 0);
-    return 0;
+    plat_mutex_unlock(&g_srv.lock);
+    plat_atomic_set(&g_pj.busy, 0);
+    return DS_THREAD_RETURN;
 }
 
 static void emit_pick_status(SB *out)
 {
-    LONG busy = InterlockedCompareExchange(&g_pj.busy, 0, 0);
-    EnterCriticalSection(&g_srv.lock);
+    LONG busy = plat_atomic_cas(&g_pj.busy, 0, 0);
+    plat_mutex_lock(&g_srv.lock);
     int res = g_pj.result;
     char pathbuf[1400];
     snprintf(pathbuf, sizeof pathbuf, "%s", g_pj.path ? g_pj.path : "");
     char msgbuf[300];
     snprintf(msgbuf, sizeof msgbuf, "%s", g_pj.msg);
-    LeaveCriticalSection(&g_srv.lock);
+    plat_mutex_unlock(&g_srv.lock);
     sb_add(out, "{\"busy\":");
     sb_add(out, busy ? "1" : "0");
     sb_add(out, ",\"result\":");
@@ -428,17 +430,17 @@ static void emit_pick_status(SB *out)
 static void emit_trash_status(SB *out)
 {
     char num[256];
-    LONG busy = InterlockedCompareExchange(&g_tj.busy, 0, 0);
-    EnterCriticalSection(&g_srv.lock);
+    LONG busy = plat_atomic_cas(&g_tj.busy, 0, 0);
+    plat_mutex_lock(&g_srv.lock);
     int code = g_tj.code;
     char msg[300];
     snprintf(msg, sizeof msg, "%s", g_tj.msg);
     char hold[400];
     snprintf(hold, sizeof hold, "%s", g_tj.holders);
     uint64_t mv = g_tj.moved, by = g_tj.bytes, sk = g_tj.skipped;
-    LeaveCriticalSection(&g_srv.lock);
-    LONG started = InterlockedCompareExchange(&g_tj.started_ms, 0, 0);
-    unsigned long elapsed = busy ? (unsigned long)(GetTickCount64() - (uint64_t)started) : 0;
+    plat_mutex_unlock(&g_srv.lock);
+    LONG started = plat_atomic_cas(&g_tj.started_ms, 0, 0);
+    unsigned long elapsed = busy ? (unsigned long)(plat_now_ms() - (uint64_t)started) : 0;
     sb_add(out, "{\"busy\":");
     sb_add(out, busy ? "1" : "0");
     snprintf(num, sizeof num, ",\"elapsed_ms\":%lu,\"moved\":%llu,\"bytes\":%llu,\"skipped\":%llu",
@@ -475,8 +477,8 @@ static char g_token[33];
 static void token_generate(void)
 {
     unsigned char raw[16] = { 0 };
-    if (BCryptGenRandom(NULL, raw, sizeof raw, BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) {
-        ULONGLONG t = GetTickCount64(); /* 随机源不可用时的本地兜底 */
+    if (!plat_random_bytes(raw, sizeof raw)) {
+        uint64_t t = plat_now_ms(); /* 随机源不可用时的本地兜底 */
         for (int i = 0; i < 16; i++) { raw[i] = (unsigned char)(t ^ (t >> (i % 8))); t *= 0x9E3779B97F4A7C15ULL; }
     }
     static const char *HEXD = "0123456789abcdef";
@@ -572,11 +574,11 @@ static int host_ok(const char *hdr)
 
 static void status_set(const char *phase, const char *err)
 {
-    EnterCriticalSection(&g_srv.lock);
+    plat_mutex_lock(&g_srv.lock);
     snprintf(g_srv.phase, sizeof g_srv.phase, "%s", phase);
     if (err) snprintf(g_srv.error, sizeof g_srv.error, "%s", err);
     else g_srv.error[0] = 0;
-    LeaveCriticalSection(&g_srv.lock);
+    plat_mutex_unlock(&g_srv.lock);
 }
 
 static void free_results_locked(void)
@@ -621,23 +623,26 @@ static void snap_dir(char *out, size_t outsz)
  * 为什么不用 SHCreateDirectoryExW：实测在这个进程里它对不存在的路径不生效
  * （返回也看不出问题），结果就是"快照一直没写成功、而调用方以为写过了"——
  * 这种"看起来干了其实没干"的 API 一律换成自己能验证的实现。 */
-static int make_dir_tree(const wchar_t *w)
+/* 逐段建目录。为什么不用系统的一步建目录接口：实测那种 API 对不存在的路径不生效
+ * （返回也看不出问题），结果就是"快照一直没写成功、而调用方以为写过了"——
+ * 这种"看起来干了其实没干"的 API 一律换成自己能验证的实现（建完再查一次）。 */
+static int make_dir_tree(const char *path_utf8)
 {
-    if (!w || !w[0]) return 0;
-    wchar_t tmp[1200];
-    size_t n = wcslen(w);
-    if (n >= 1200) return 0;
-    wcscpy(tmp, w);
-    for (size_t i = 3; i <= n; i++) {
-        if (tmp[i] == L'\\' || tmp[i] == L'/' || tmp[i] == 0) {
-            wchar_t save = tmp[i];
+    if (!path_utf8 || !path_utf8[0]) return 0;
+    char tmp[1200];
+    size_t n = strlen(path_utf8);
+    if (n >= sizeof tmp) return 0;
+    memcpy(tmp, path_utf8, n + 1);
+    for (size_t i = 1; i <= n; i++) {
+        if (tmp[i] == '/' || tmp[i] == '\\' || tmp[i] == 0) {
+            char save = tmp[i];
             tmp[i] = 0;
-            CreateDirectoryW(tmp, NULL);   /* 已存在也无所谓 */
+            if (tmp[0]) plat_mkdir(tmp);   /* 已存在也无所谓 */
             tmp[i] = save;
             if (save == 0) break;
         }
     }
-    return GetFileAttributesW(w) != INVALID_FILE_ATTRIBUTES;
+    return plat_exists(path_utf8);
 }
 
 /* 扫描线程调（scanning 仍为 1、结果集没人动，所以不用持锁） */
@@ -645,10 +650,7 @@ static void snap_save_all(void)
 {
     char dir[1100];
     snap_dir(dir, sizeof dir);
-    wchar_t *wdir = fs_utf8_to_utf16(dir, -1);
-    int made = wdir ? make_dir_tree(wdir) : 0;
-    free(wdir);
-    if (!made) return;   /* 目录建不出来就不写：宁可这次没有快照，也不把文件散到别处 */
+    if (!make_dir_tree(dir)) return;   /* 目录建不出来就不写：宁可这次没有快照，也不把文件散到别处 */
     for (int i = 0; i < g_srv.nscanners && i < 16; i++) {
         const Scanner *s = g_srv.scanners[i];
         if (!s || scan_node_count(s) > SNAP_MAX_NODES) continue;
@@ -657,28 +659,19 @@ static void snap_save_all(void)
         snprintf(prev, sizeof prev, "%s/%d.prev.dsnk", dir, i);
         snprintf(curroot, sizeof curroot, "%s/%d.root", dir, i);
         snprintf(prevroot, sizeof prevroot, "%s/%d.prev.root", dir, i);
-        wchar_t *wc = fs_utf8_to_utf16(cur, -1);
-        wchar_t *wp = fs_utf8_to_utf16(prev, -1);
-        wchar_t *wr1 = fs_utf8_to_utf16(curroot, -1);
-        wchar_t *wr2 = fs_utf8_to_utf16(prevroot, -1);
-        if (wc && wp && GetFileAttributesW(wc) != INVALID_FILE_ATTRIBUTES)
-            MoveFileExW(wc, wp, MOVEFILE_REPLACE_EXISTING);   /* 上次那份留成 prev */
-        if (wr1 && wr2 && GetFileAttributesW(wr1) != INVALID_FILE_ATTRIBUTES)
-            MoveFileExW(wr1, wr2, MOVEFILE_REPLACE_EXISTING); /* 连同"上一份属于哪个根"一起留 */
-        free(wc); free(wp); free(wr1); free(wr2);
+        if (plat_exists(cur)) plat_rename_replace(cur, prev);         /* 上次那份留成 prev */
+        if (plat_exists(curroot)) plat_rename_replace(curroot, prevroot); /* 连同"上一份属于哪个根"一起留 */
         if (snap_save(s, cur) == SNAP_OK) {
             /* 快照重建出来的树不带根路径（scan_build 没这个字段），所以把"这份快照是哪个根"
              * 单独写一个旁挂文件——对比时要靠它确认"上次扫的是不是同一个地方"。 */
             char rootf[1400];
             snprintf(rootf, sizeof rootf, "%s/%d.root", dir, i);
-            wchar_t *wr = fs_utf8_to_utf16(rootf, -1);
-            FILE *rf = wr ? _wfopen(wr, L"wb") : NULL;
+            FILE *rf = plat_fopen(rootf, "wb");
             if (rf) {
                 const char *ra = scan_abspath(s);
                 if (ra) fputs(ra, rf);
                 fclose(rf);
             }
-            free(wr);
         }
     }
 }
@@ -689,44 +682,58 @@ static void report_build_locked(SB *out);   /* 定义在下方：扫描线程发
 static void measure_cb(void *ctx, uint64_t total_so_far)
 {
     (void)ctx;
-    EnterCriticalSection(&g_srv.lock);
+    plat_mutex_lock(&g_srv.lock);
     g_srv.bytes = total_so_far;
-    LeaveCriticalSection(&g_srv.lock);
+    plat_mutex_unlock(&g_srv.lock);
 }
 
-/* 页面关闭后的自动清理：释放全部运行态 + 移除约定的临时目录（本程序平时零临时文件，
- * 此处是保险丝）。返回后主循环 break，进程正常退出。 */
-static void cleanup_run_state(void)
+/* 页面关闭后的自动清理：先让扫描线程停下来，再释放全部运行态。
+ *
+ * v2.0.0 修的 P0：原来这里**不看扫描是否在跑**就直接 free 结果集，而扫描线程是 detached、
+ * 无停止位、并且还握着 plan 指针继续解引用——用户"扫描中途关掉页面/刷新"时就是一次
+ * use-after-free（进程可能直接崩）。现在改成三步：置停止位 → 带超时等它收手 → 才释放。
+ * 等不到（超时）就**放弃这次退出**，把退出推迟到下一次循环——宁可晚一点退出，也不能踩空。
+ * 返回 1=已清理干净可以退出；0=扫描线程还没停，这次先别退。 */
+static int cleanup_run_state(void)
 {
-    EnterCriticalSection(&g_srv.lock);
+    plat_atomic_set(&g_srv.scan_stop, 1);
+    if (g_srv.scan_th_valid) {
+        if (plat_thread_join(&g_srv.scan_th, 5000) != 1) return 0;   /* 没停就别释放 */
+        g_srv.scan_th_valid = 0;
+    }
+    plat_mutex_lock(&g_srv.lock);
     free_results_locked();
     free(g_srv.report_cache);
     g_srv.report_cache = NULL;
-    LeaveCriticalSection(&g_srv.lock);
-    char tmp[MAX_PATH + 32];
-    if (GetTempPathA(MAX_PATH, tmp)) {
-        char dir[MAX_PATH + 64];
-        snprintf(dir, sizeof dir, "%scmchen-sonar", tmp);
-        wchar_t *w = fs_utf8_to_utf16(dir, -1);
-        if (w) { RemoveDirectoryW(w); free(w); } /* 空目录才移除；不存在也无妨 */
+    plat_mutex_unlock(&g_srv.lock);
+    /* 保险丝：本程序平时零临时文件，这里只是把约定的临时目录清掉（空目录才删得掉） */
+    char *td = plat_temp_dir();
+    if (td) {
+        char *dir = path_join(td, "cmchen-sonar");
+        if (dir) { plat_rmdir(dir); free(dir); }
+        free(td);
     }
+    return 1;
 }
 
-static DWORD WINAPI scan_thread(LPVOID arg)
+static DS_THREAD_RET DS_THREAD_CALL scan_thread(void *arg)
 {
     (void)arg;
     ds_hide_thread_from_debugger();   /* 新线程也对调试器隐身 */
-    EnterCriticalSection(&g_srv.lock);
+    plat_mutex_lock(&g_srv.lock);
     ScanPlan *plan = g_srv.plan;
     int n = plan ? plan->nroots : 0;
     g_srv.roots_total = n;
     g_srv.roots_done = 0;
     g_srv.files = g_srv.bytes = 0;
     g_srv.bytes_total = 0;
-    LeaveCriticalSection(&g_srv.lock);
+    plat_mutex_unlock(&g_srv.lock);
 
     uint64_t prev_files = 0, prev_bytes = 0;
+    int scan_aborted = 0;
     for (int i = 0; i < n; i++) {
+        /* 页面已经关了、清理线程正在等我们收手：立刻停，别再往共享结果集里写东西 */
+        if (plat_atomic_get(&g_srv.scan_stop)) { scan_aborted = 1; break; }
         /* 分母两种来法：盘根（X: 或 X:\）直接用卷"已用字节"（瞬时，免测量）；
          * 其他目录先跑一遍轻量预测量（只枚举大小），并把"已量到多少"流式推给页面 */
         uint64_t denom = 0;
@@ -743,18 +750,18 @@ static DWORD WINAPI scan_thread(LPVOID arg)
             ULARGE_INTEGER a, b, c2;
             if (w && GetDiskFreeSpaceExW(w, &a, &b, &c2)) denom = b.QuadPart - c2.QuadPart;
             free(w);
-            EnterCriticalSection(&g_srv.lock);
+            plat_mutex_lock(&g_srv.lock);
             g_srv.bytes_total += denom;
-            LeaveCriticalSection(&g_srv.lock);
+            plat_mutex_unlock(&g_srv.lock);
             status_set("scanning", NULL);
         } else {
             status_set("measuring", NULL);
-            EnterCriticalSection(&g_srv.lock); g_srv.bytes = 0; LeaveCriticalSection(&g_srv.lock);
+            plat_mutex_lock(&g_srv.lock); g_srv.bytes = 0; plat_mutex_unlock(&g_srv.lock);
             denom = scan_measure_root(plan->roots[i],
                     (const char *const *)plan->excluded, plan->nexcluded, measure_cb, NULL);
-            EnterCriticalSection(&g_srv.lock);
+            plat_mutex_lock(&g_srv.lock);
             g_srv.bytes_total += denom;
-            LeaveCriticalSection(&g_srv.lock);
+            plat_mutex_unlock(&g_srv.lock);
             status_set("scanning", NULL);
         }
         Scanner *s = scan_begin(plan->roots[i]);
@@ -762,32 +769,38 @@ static DWORD WINAPI scan_thread(LPVOID arg)
             char msg[160];
             snprintf(msg, sizeof msg, "scan_begin OOM (%s)", plan->roots[i]);
             status_set("error", msg);
-            EnterCriticalSection(&g_srv.lock); g_srv.scanning = 0; LeaveCriticalSection(&g_srv.lock);
+            plat_mutex_lock(&g_srv.lock); g_srv.scanning = 0; plat_mutex_unlock(&g_srv.lock);
             return 0;
         }
         scan_set_excludes(s, (const char *const *)plan->excluded, plan->nexcluded);
         while (!scan_done(s)) {
+            if (plat_atomic_get(&g_srv.scan_stop)) {   /* 停止位：把当前这棵树放掉就走 */
+                scan_free(s);
+                scan_aborted = 1;
+                break;
+            }
             scan_step_ms(s, 40);
             uint64_t f, d, b;
             char cur[400], rec[1500];
             scan_progress(s, &f, &d, &b, cur, sizeof cur);
             scan_recent(s, rec, sizeof rec);
-            EnterCriticalSection(&g_srv.lock);
+            plat_mutex_lock(&g_srv.lock);
             g_srv.files = prev_files + f;
             g_srv.bytes = prev_bytes + b;
             snprintf(g_srv.cur, sizeof g_srv.cur, "%s", cur);
             snprintf(g_srv.recent, sizeof g_srv.recent, "%s", rec);
-            LeaveCriticalSection(&g_srv.lock);
+            plat_mutex_unlock(&g_srv.lock);
         }
+        if (scan_aborted) break;   /* s 已在上面释放，别再碰它 */
         if (scan_node_count(s) <= 1 && scan_err(s)) {
             char msg[220];
             snprintf(msg, sizeof msg, "root not scannable: %s (%s)", plan->roots[i], scan_err(s));
             status_set("error", msg);
             scan_free(s);
-            EnterCriticalSection(&g_srv.lock); g_srv.scanning = 0; LeaveCriticalSection(&g_srv.lock);
+            plat_mutex_lock(&g_srv.lock); g_srv.scanning = 0; plat_mutex_unlock(&g_srv.lock);
             return 0;
         }
-        EnterCriticalSection(&g_srv.lock);
+        plat_mutex_lock(&g_srv.lock);
         if (g_srv.nscanners >= g_srv.scan_cap) {
             int nc = g_srv.scan_cap ? g_srv.scan_cap * 2 : 8;
             Scanner **ps = (Scanner **)realloc(g_srv.scanners, (size_t)nc * sizeof(Scanner *));
@@ -803,7 +816,7 @@ static DWORD WINAPI scan_thread(LPVOID arg)
         g_srv.ndups[g_srv.nscanners] = 0;
         g_srv.nscanners++;
         g_srv.roots_done = i + 1;
-        LeaveCriticalSection(&g_srv.lock);
+        plat_mutex_unlock(&g_srv.lock);
         {
             uint64_t f, d, b;
             scan_progress(s, &f, &d, &b, NULL, 0);
@@ -814,71 +827,84 @@ static DWORD WINAPI scan_thread(LPVOID arg)
     status_set("dedup", NULL);
     /* 可选跳过去重（整盘时最慢的一步，勾选后直接出报告） */
     {
-        EnterCriticalSection(&g_srv.lock);
+        plat_mutex_lock(&g_srv.lock);
         int skip = g_srv.skip_dup;
-        LeaveCriticalSection(&g_srv.lock);
+        plat_mutex_unlock(&g_srv.lock);
         if (skip) {
             SB cache; cache.buf = NULL; cache.len = cache.cap = 0;
             report_build_locked(&cache);
             snap_save_all();                     /* 顺手存快照：下次扫描就能"跟上一次比" */
-            EnterCriticalSection(&g_srv.lock);
+            plat_mutex_lock(&g_srv.lock);
             g_srv.report_cache = cache.buf;
             snprintf(g_srv.phase, sizeof g_srv.phase, "ready");
             g_srv.scanning = 0;
             g_srv.cur[0] = 0;
             g_srv.recent[0] = 0;
-            LeaveCriticalSection(&g_srv.lock);
+            plat_mutex_unlock(&g_srv.lock);
             return 0;
         }
     }
     /* 去重是重活（要读文件内容），必须在锁外跑；每完成一块盘持锁发布一次，
      * 否则整段去重期间 /api/status 全部被堵死——页面表现为"扫一半卡住"（已实测复现过）。 */
     for (int i = 0; i < g_srv.nscanners; i++) {
+        if (plat_atomic_get(&g_srv.scan_stop)) { scan_aborted = 1; break; }
         DupGroup *gs = NULL;
         int ng = dup_run(g_srv.scanners[i], &gs);
-        EnterCriticalSection(&g_srv.lock);
+        plat_mutex_lock(&g_srv.lock);
         g_srv.dups[i] = gs;
         g_srv.ndups[i] = ng;
         g_srv.roots_done = i + 1;
-        LeaveCriticalSection(&g_srv.lock);
+        plat_mutex_unlock(&g_srv.lock);
+    }
+    if (scan_aborted) {
+        /* 被要求收手：什么都不发布（结果集由清理方统一释放），把 scanning 放掉就行 */
+        plat_mutex_lock(&g_srv.lock);
+        snprintf(g_srv.phase, sizeof g_srv.phase, "idle");
+        g_srv.scanning = 0;
+        g_srv.cur[0] = 0;
+        g_srv.recent[0] = 0;
+        plat_mutex_unlock(&g_srv.lock);
+        return DS_THREAD_RETURN;
     }
     /* 预构建报告缓存：此刻 scanning 仍为 1，结果集无人会动；构建完才发布 ready */
     {
         SB cache; cache.buf = NULL; cache.len = cache.cap = 0;
         report_build_locked(&cache);
         snap_save_all();                     /* 顺手存快照：下次扫描就能"跟上一次比" */
-        EnterCriticalSection(&g_srv.lock);
+        plat_mutex_lock(&g_srv.lock);
         g_srv.report_cache = cache.buf;   /* 所有权移交；失败时为 NULL，/api/report 回 409 */
         snprintf(g_srv.phase, sizeof g_srv.phase, "ready");
         g_srv.scanning = 0;
         g_srv.cur[0] = 0;
         g_srv.recent[0] = 0;
-        LeaveCriticalSection(&g_srv.lock);
+        plat_mutex_unlock(&g_srv.lock);
     }
-    return 0;
+            return DS_THREAD_RETURN;
 }
 
 static int start_scan(const char *mode, const char *root, int skip_dup)
 {
-    if (InterlockedCompareExchange(&g_srv.scanning, 1, 0) != 0) return 409;
+    if (plat_atomic_cas(&g_srv.scanning, 1, 0) != 0) return 409;
     ScanPlan *p = plan_build(mode, root);
     if (!p) {
-        InterlockedExchange(&g_srv.scanning, 0);
+        plat_atomic_set(&g_srv.scanning, 0);
         return 400;
     }
-    EnterCriticalSection(&g_srv.lock);
+    plat_mutex_lock(&g_srv.lock);
     free_results_locked();
     g_srv.plan = p;
     g_srv.skip_dup = skip_dup;
     snprintf(g_srv.mode, sizeof g_srv.mode, "%.7s", mode ? mode : "");
-    LeaveCriticalSection(&g_srv.lock);
-    HANDLE h = CreateThread(NULL, 0, scan_thread, NULL, 0, NULL);
-    if (!h) {
-        status_set("error", "CreateThread failed");
-        EnterCriticalSection(&g_srv.lock); g_srv.scanning = 0; LeaveCriticalSection(&g_srv.lock);
+    plat_mutex_unlock(&g_srv.lock);
+    /* 上一轮的句柄如果还在（上一轮正常跑完了），先放掉，别让句柄越积越多 */
+    if (g_srv.scan_th_valid) { plat_thread_dispose(&g_srv.scan_th); g_srv.scan_th_valid = 0; }
+    plat_atomic_set(&g_srv.scan_stop, 0);
+    if (!plat_thread_start(&g_srv.scan_th, scan_thread, NULL)) {
+        status_set("error", "scan thread start failed");
+        plat_mutex_lock(&g_srv.lock); g_srv.scanning = 0; plat_mutex_unlock(&g_srv.lock);
         return 500;
     }
-    CloseHandle(h);
+    g_srv.scan_th_valid = 1;
     return 202;
 }
 
@@ -1111,14 +1137,7 @@ static void emit_tiers_locked(SB *out, uint64_t *recycle_bytes, uint64_t *recycl
                     /* 锚点对齐到段尾之后，可能落在"一个文件"上（比如 npm-cache.html），
                      * 带上类型，前端才知道该画 📄 还是 📂 */
                     int isdir = 0;
-                    {
-                        wchar_t *w = fs_utf8_to_utf16(bg->key, -1);
-                        if (w) {
-                            DWORD a = GetFileAttributesW(w);
-                            isdir = (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
-                            free(w);
-                        }
-                    }
+                    plat_stat(bg->key, NULL, &isdir, NULL);
                     snprintf(num, sizeof num, ",\"size\":%llu,\"files\":%llu,\"dir\":%d}",
                              (unsigned long long)bg->size, (unsigned long long)bg->files, isdir);
                     sb_add(out, num);
@@ -1141,7 +1160,7 @@ static void emit_tiers_locked(SB *out, uint64_t *recycle_bytes, uint64_t *recycl
     sb_add(out, num);
 }
 
-static void send_json_sb(SOCKET c, int code, SB *sb);   /* 定义在下方 */
+static void send_json_sb(plat_socket c, int code, SB *sb);   /* 定义在下方 */
 static int under_scanned_root(const char *path_utf8, int allow_root);   /* 定义在下方 */
 static int find_node_by_abs(const Scanner *s, const char *abs_utf8, int *out_node);   /* 定义在下方 */
 
@@ -1341,27 +1360,14 @@ static void emit_snap_diff(SB *out)
             char rootf[1400], ro[1400];
             snprintf(rootf, sizeof rootf, "%s/%d.prev.root", dir, i);
             ro[0] = 0;
-            wchar_t *wr = fs_utf8_to_utf16(rootf, -1);
-            FILE *rf = wr ? _wfopen(wr, L"rb") : NULL;
+            FILE *rf = plat_fopen(rootf, "rb");
             if (rf) { size_t got = fread(ro, 1, sizeof ro - 1, rf); ro[got] = 0; fclose(rf); }
-            free(wr);
             char *rn2 = abs_disp(scan_abspath(now));
             int same = ro[0] && same_path_ci(ro, rn2);
             free(rn2);
             if (!same) { nmismatch++; scan_free(old); continue; }
         }
-        if (!prev_time[0]) {
-            wchar_t *wp = fs_utf8_to_utf16(prevf, -1);
-            WIN32_FILE_ATTRIBUTE_DATA fa;
-            if (wp && GetFileAttributesExW(wp, GetFileExInfoStandard, &fa)) {
-                FILETIME ft; SYSTEMTIME st;
-                FileTimeToLocalFileTime(&fa.ftLastWriteTime, &ft);
-                FileTimeToSystemTime(&ft, &st);
-                snprintf(prev_time, sizeof prev_time, "%04d-%02d-%02d %02d:%02d",
-                         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
-            }
-            free(wp);
-        }
+        if (!prev_time[0]) plat_mtime_str(prevf, prev_time, sizeof prev_time);
         SnapChange *ad = NULL, *ch = NULL, *rm = NULL;
         int na = 0, nc = 0, nr = 0;
         if (snap_compare(old, now, &ad, &na, &ch, &nc, &rm, &nr) == SNAP_OK) {
@@ -1373,15 +1379,15 @@ static void emit_snap_diff(SB *out)
             /* 根本身不进榜：它的变化量就是总量变化，已经在 totals 里说过了 */
             for (int k = 0; k < nc; k++) {
                 if (!ch[k].path[0]) continue;
-                diffit_push(&its, &nit, &icap, fs_path_join(root, ch[k].path), ch[k].size, ch[k].prev);
+                diffit_push(&its, &nit, &icap, path_join(root, ch[k].path), ch[k].size, ch[k].prev);
             }
             for (int k = 0; k < na; k++) {
                 if (!ad[k].path[0]) continue;
-                diffit_push(&its, &nit, &icap, fs_path_join(root, ad[k].path), ad[k].size, 0);
+                diffit_push(&its, &nit, &icap, path_join(root, ad[k].path), ad[k].size, 0);
             }
             for (int k = 0; k < nr; k++) {
                 if (!rm[k].path[0]) continue;
-                diffit_push(&its, &nit, &icap, fs_path_join(root, rm[k].path), 0, rm[k].prev);
+                diffit_push(&its, &nit, &icap, path_join(root, rm[k].path), 0, rm[k].prev);
             }
             free(root);
             int rn = scan_root(now), ro = scan_root(old);
@@ -1477,7 +1483,7 @@ static Tier dir_dominant_tier(const Scanner *s, int node, int *budget)
 }
 
 /* GET /api/list?path=…：目录下钻——返回某已扫目录的子项（按大小降序，最多 100） */
-static void handle_list(SOCKET c, const char *query)
+static void handle_list(plat_socket c, const char *query)
 {
     SB out; out.buf = NULL; out.len = out.cap = 0;
     char *pdec = query_param(query, "path");
@@ -1566,7 +1572,7 @@ static void handle_list(SOCKET c, const char *query)
  * 面积严格正比于大小（squarified treemap，整数精确铺满）；子项多于 n 时其余合成一个
  * 聚合块，它同样参与布局——所以"面积＝大小"对没画出来的那些项也成立，不会偷偷缩水。
  * 守卫链与 handle_list 完全一致：绝对化 → 在扫描根内 → 在树里找得到。 */
-static void handle_treemap(SOCKET c, const char *query)
+static void handle_treemap(plat_socket c, const char *query)
 {
     SB out; out.buf = NULL; out.len = out.cap = 0;
     char *pdec = query_param(query, "path");
@@ -1729,32 +1735,29 @@ static void handle_treemap(SOCKET c, const char *query)
     free(items); free(outs); free(kids); free(pdec);
 }
 
-/* 回收站占用（Shell 查询，各固定盘） */
+/* 回收站占用。平台层各自去问系统（Windows = SHQueryRecycleBin；POSIX = 数 home 回收站），
+ * 这里只负责拼 JSON——形状与原来一致（letter/bytes/count + total/total_count）。 */
 static void emit_recycle(SB *out)
 {
-    wchar_t buf[1024];
-    DWORD n = GetLogicalDriveStringsW(1024, buf);
     long long total = 0, totaln = 0;
     sb_add(out, "{\"items\":[");
     int first = 1;
-    if (n > 0 && n <= 1024) {
-        for (DWORD i = 0; buf[i]; i += wcslen(buf + i) + 1) {
-            if (GetDriveTypeW(buf + i) != DRIVE_FIXED) continue;
-            SHQUERYRBINFO rb;
-            memset(&rb, 0, sizeof rb);
-            rb.cbSize = sizeof rb;
-            long long sz = 0, cnt = 0;
-            if (SUCCEEDED(SHQueryRecycleBinW(buf + i, &rb))) { sz = rb.i64Size; cnt = rb.i64NumItems; }
-            char *lu = fs_utf16_to_utf8(buf + i);
+    char **roots = NULL;
+    int nroots = 0;
+    if (plat_fixed_roots(&roots, &nroots) == 0) {
+        for (int i = 0; i < nroots; i++) {
+            uint64_t sz = 0, cnt = 0;
+            if (!plat_recycle_bin_info(&cnt, &sz)) { sz = 0; cnt = 0; }
             if (!first) sb_add(out, ",");
             first = 0;
-            sb_add(out, "{\"letter\":"); sb_json_str(out, lu ? lu : "");
+            sb_add(out, "{\"letter\":"); sb_json_str(out, roots[i]);
             char num[96];
-            snprintf(num, sizeof num, ",\"bytes\":%lld,\"count\":%lld}", sz, cnt);
+            snprintf(num, sizeof num, ",\"bytes\":%lld,\"count\":%lld}",
+                     (long long)sz, (long long)cnt);
             sb_add(out, num);
-            total += sz; totaln += cnt;
-            free(lu);
+            total += (long long)sz; totaln += (long long)cnt;
         }
+        plat_free_roots(roots, nroots);
     }
     char num[96];
     snprintf(num, sizeof num, "],\"total\":%lld,\"total_count\":%lld}", total, totaln);
@@ -1953,7 +1956,7 @@ static const char *SEC_HEADERS =
     "style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; "
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n";
 
-static void send_resp_ex(SOCKET c, int code, const char *ctype, const char *body, size_t blen, const char *extra_hdr)
+static void send_resp_ex(plat_socket c, int code, const char *ctype, const char *body, size_t blen, const char *extra_hdr)
 {
     char hdr[1600];
     const char *reason = code == 200 ? "OK" : code == 202 ? "Accepted" : code == 400 ? "Bad Request"
@@ -1974,15 +1977,15 @@ static void send_resp_ex(SOCKET c, int code, const char *ctype, const char *body
         off += (size_t)n;
     }
 }
-static void send_resp(SOCKET c, int code, const char *ctype, const char *body, size_t blen)
+static void send_resp(plat_socket c, int code, const char *ctype, const char *body, size_t blen)
 {
     send_resp_ex(c, code, ctype, body, blen, NULL);
 }
-static void send_json(SOCKET c, int code, const char *json)
+static void send_json(plat_socket c, int code, const char *json)
 {
     send_resp(c, code, "application/json; charset=utf-8", json, strlen(json));
 }
-static void send_json_sb(SOCKET c, int code, SB *sb)
+static void send_json_sb(plat_socket c, int code, SB *sb)
 {
     if (!sb->buf) sb_add(sb, "{}");
     send_json(c, code, sb->buf ? sb->buf : "{}");
@@ -1990,7 +1993,7 @@ static void send_json_sb(SOCKET c, int code, SB *sb)
     sb->buf = NULL;
 }
 
-static void serve_static(SOCKET c, const char *urlpath, const char *set_cookie)
+static void serve_static(plat_socket c, const char *urlpath, const char *set_cookie)
 {
     if (strstr(urlpath, "..")) { send_json(c, 404, "{\"error\":\"not found\"}"); return; }
     if (!strcmp(urlpath, "/") || !strcmp(urlpath, "")) urlpath = "/index.html"; /* 先落位，再判 MIME */
@@ -2030,10 +2033,7 @@ static void serve_static(SOCKET c, const char *urlpath, const char *set_cookie)
     char full[2048];
     snprintf(full, sizeof full, "%s%s", g_srv.webroot, urlpath);
     /* 开发态（web_dev=1）走磁盘，改完刷新即可；否则这只是"内嵌表里没有"的兜底 */
-    wchar_t *w = fs_utf8_to_utf16(full, -1);
-    if (!w) { send_json(c, 404, "{\"error\":\"not found\"}"); return; }
-    FILE *f = _wfopen(w, L"rb");
-    free(w);
+    FILE *f = plat_fopen(full, "rb");
     if (f) {
         fseek(f, 0, SEEK_END);
         long sz = ftell(f);
@@ -2088,7 +2088,7 @@ static int under_scanned_root(const char *path_utf8, int allow_root)
 }
 
 typedef struct { int port; const char *root; } ServeArgs;
-static DWORD WINAPI serve_thread(LPVOID arg)
+static DS_THREAD_RET DS_THREAD_CALL serve_thread(void *arg)
 {
     ServeArgs *a = (ServeArgs *)arg;
     ds_hide_thread_from_debugger();   /* 新线程也对调试器隐身 */
@@ -2104,23 +2104,37 @@ int web_serve_background(int port, const char *autostart_root, char *out_url, si
     args.port = port;
     args.root = autostart_root;
     g_endpoint[0] = 0;
-    g_ready_ev = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!g_ready_ev) return 1;
-    HANDLE h = CreateThread(NULL, 0, serve_thread, &args, 0, NULL);
-    if (!h) return 1;
-    CloseHandle(h);
-    if (WaitForSingleObject(g_ready_ev, (DWORD)wait_ms) != WAIT_OBJECT_0 || !g_endpoint[0]) return 1;
+    plat_atomic_set(&g_ready_flag, 0);
+    PlatThread th;
+    if (!plat_thread_start(&th, serve_thread, &args)) return 1;
+    plat_thread_dispose(&th);   /* 不 join：服务线程活到进程结束，这里只要知道它起来了 */
+    /* 等 listen 就绪：轮询标志位（最长 wait_ms） */
+    for (int waited = 0; waited < wait_ms; waited += 10) {
+        if (plat_atomic_get(&g_ready_flag) && g_endpoint[0]) break;
+        plat_sleep_ms(10);
+    }
+    if (!plat_atomic_get(&g_ready_flag) || !g_endpoint[0]) return 1;
     if (out_url && outsz) snprintf(out_url, outsz, "%s", g_endpoint);
     return 0;
+}
+
+/* 统一的收尾：关监听 socket + 收网络栈。
+ *
+ * v2.0.0 修的 P0：原来 web_serve 的**每一条**返回路径都不关监听 socket，也不收网络栈。
+ * 后果是"窗口还开着、服务已经死了、端口还绑着、backlog 排满但没人 accept"——
+ * 之后连上去的请求会挂到 30 秒超时。现在所有出口都汇到这一个函数。 */
+static void serve_teardown(plat_socket ls)
+{
+    if (ls != PLAT_INVALID_SOCKET) plat_closesocket(ls);
+    plat_net_cleanup();
 }
 
 /* ---------- 主入口 ---------- */
 int web_serve(int port, const char *autostart_root_utf8)
 {
-    WSADATA wsa;
-    SetConsoleOutputCP(65001); /* 控制台按 UTF-8 显示（SERVE 行的中文路径不再乱码） */
-    ds_hide_thread_from_debugger();   /* 主线程对调试器隐身 */
-    SetConsoleTitleW(L"cmchen Sonar");
+    plat_socket ls = PLAT_INVALID_SOCKET;
+    int rc = 0;
+    plat_console_init("cmchen Sonar");
     /* 反调试闸门：界面代码在内存里以明文存在，被调试就等于把明文递到别人手上。
      * 宁可不开，也不在调试器下解密（webcrypt 每次解密前还会再查一次）。 */
     if (ds_debugger_present()) {
@@ -2129,8 +2143,8 @@ int web_serve(int port, const char *autostart_root_utf8)
         fflush(stdout);
         return 2;
     }
-    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { printf("SERVE_FAIL wsastartup\n"); return 1; }
-    InitializeCriticalSection(&g_srv.lock);
+    if (!plat_net_startup()) { printf("SERVE_FAIL net startup\n"); return 1; }
+    plat_mutex_init(&g_srv.lock);
     snprintf(g_srv.phase, sizeof g_srv.phase, "idle");
     token_generate();
     { const char *d = getenv("DS_WEB_DEV"); g_srv.web_dev = (d && d[0] == '1') ? 1 : 0; }
@@ -2157,10 +2171,10 @@ int web_serve(int port, const char *autostart_root_utf8)
         for (int i = 0; i < ncand; i++) {
             char *canon = abs_path(cands[i]);
             if (!canon) continue;
-            wchar_t *w = fs_utf8_to_utf16(canon, -1);
-            DWORD at = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
-            free(w);
-            if (at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY)) {
+            uint64_t dsz = 0;
+            int isdir = 0;
+            plat_stat(canon, &dsz, &isdir, NULL);
+            if (isdir) {
                 snprintf(g_srv.webroot, sizeof g_srv.webroot, "%s", canon);
                 free(canon);
                 break;
@@ -2170,53 +2184,66 @@ int web_serve(int port, const char *autostart_root_utf8)
         if (!g_srv.webroot[0]) snprintf(g_srv.webroot, sizeof g_srv.webroot, "web");
     }
 
-    SOCKET ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (ls == INVALID_SOCKET) { printf("SERVE_FAIL socket\n"); return 1; }
-    BOOL reuse = TRUE;
-    setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, (const char *)&reuse, sizeof reuse);
+    ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (ls == PLAT_INVALID_SOCKET) { printf("SERVE_FAIL socket\n"); rc = 1; goto out; }
+    plat_net_set_reuseaddr(ls);
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof addr);
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); /* 只绑本机回环 */
     addr.sin_port = htons((unsigned short)port);
-    if (bind(ls, (struct sockaddr *)&addr, sizeof addr) != 0) { printf("SERVE_FAIL bind port=%d\n", port); return 1; }
+    if (bind(ls, (struct sockaddr *)&addr, sizeof addr) != 0) {
+        printf("SERVE_FAIL bind port=%d\n", port); rc = 1; goto out;
+    }
     struct sockaddr_in got;
     int glen = sizeof got;
     getsockname(ls, (struct sockaddr *)&got, &glen);
     int real_port = ntohs(got.sin_port);
-    if (listen(ls, 8) != 0) { printf("SERVE_FAIL listen\n"); return 1; }
+    if (listen(ls, 8) != 0) { printf("SERVE_FAIL listen\n"); rc = 1; goto out; }
     printf("SERVE http://127.0.0.1:%d/?t=%s webroot=%s\n", real_port, g_token, g_srv.webroot);
     fflush(stdout);
     /* 应用窗口那条路要拿真实端口：把完整地址交出去并放行等待者 */
     snprintf(g_endpoint, sizeof g_endpoint, "http://127.0.0.1:%d/?t=%s", real_port, g_token);
-    if (g_ready_ev) SetEvent(g_ready_ev);
+    plat_atomic_set(&g_ready_flag, 1);
     if (!getenv("DS_NO_OPEN")) {
         char url[192];
         snprintf(url, sizeof url, "http://127.0.0.1:%d/?t=%s", real_port, g_token);
-        ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
+        plat_open_url(url);
     }
     if (autostart_root_utf8 && autostart_root_utf8[0]) start_scan("custom", autostart_root_utf8, 0);
 
-    time_t last_seen_snapshot = 0;
     for (;;) {
-        /* 告别信 / 心跳超时 → 页面已关闭：自动清理本次运行并退出 */
-        if (InterlockedCompareExchange(&g_srv.bye_requested, 0, 0) == 1) {
-            status_set("idle", NULL);
-            cleanup_run_state();
-            puts("CLEANUP page closed, cleaned and exited"); fflush(stdout);
-            return 0;
+        /* 告别信 → 页面已关闭。**但不能立刻退出**：刷新也会触发 pagehide 发出告别信，
+         * 一收到就退，服务就永久死了（应用窗口还开着、页面失联，用户只能关窗重开）。
+         * 所以先进宽限期：宽限期内只要再收到一次心跳（刷新后页面会重新 ping），
+         * 就当作"是刷新"并撤销退出；一直没心跳才真的清理退出。
+         * 这条是 v2.0.0 修的 P0（配套：应用窗口里已经关掉 Ctrl+R / F5）。 */
+        if (plat_atomic_cas(&g_srv.bye_requested, 0, 0) == 1 && !g_srv.bye_pending) {
+            g_srv.bye_pending = 1;
+            plat_atomic_set(&g_srv.bye_at, (long)time(NULL));
+        }
+        if (g_srv.bye_pending) {
+            time_t seen = (time_t)plat_atomic_get(&g_srv.last_seen);
+            if (seen > (time_t)plat_atomic_get(&g_srv.bye_at)) {
+                g_srv.bye_pending = 0;              /* 宽限期内又有心跳 → 是刷新 */
+                plat_atomic_set(&g_srv.bye_requested, 0);
+                plat_atomic_set(&g_srv.bye_at, 0);
+            } else if (time(NULL) - (time_t)plat_atomic_get(&g_srv.bye_at) >= BYE_GRACE_SEC) {
+                status_set("idle", NULL);
+                if (!cleanup_run_state()) continue;   /* 扫描线程还没停：下一圈再试 */
+                puts("CLEANUP page closed, cleaned and exited"); fflush(stdout);
+                goto out;
+            }
         }
         {
-            time_t ls = (time_t)InterlockedCompareExchange(&g_srv.last_seen, 0, 0);
-            if (ls != 0 && time(NULL) - ls > 60) { /* 心跳消失 60 秒=页面已关闭 */
+            time_t ls2 = (time_t)plat_atomic_get(&g_srv.last_seen);
+            if (ls2 != 0 && time(NULL) - ls2 > 60) { /* 心跳消失 60 秒=页面已关闭 */
                 status_set("idle", NULL);
-                cleanup_run_state();
-            puts("CLEANUP heartbeat lost, cleaned and exited"); fflush(stdout);
-                return 0;
+                if (!cleanup_run_state()) continue;
+                puts("CLEANUP heartbeat lost, cleaned and exited"); fflush(stdout);
+                goto out;
             }
-            last_seen_snapshot = ls;
         }
-        (void)last_seen_snapshot;
 
         /* accept 带超时（select），让上面的检查有机会运行 */
         {
@@ -2224,14 +2251,12 @@ int web_serve(int port, const char *autostart_root_utf8)
             FD_ZERO(&rf);
             FD_SET(ls, &rf);
             struct timeval tv2 = { 1, 0 };
-            int sr = select(0, &rf, NULL, NULL, &tv2);
+            int sr = select(plat_net_select_nfds(ls), &rf, NULL, NULL, &tv2);
             if (sr <= 0) continue; /* 超时/中断：回到检查 */
         }
-        SOCKET cs = accept(ls, NULL, NULL);
-        if (cs == INVALID_SOCKET) continue;
-        DWORD tv = 30000;
-        setsockopt(cs, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof tv);
-        setsockopt(cs, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv, sizeof tv);
+        plat_socket cs = accept(ls, NULL, NULL);
+        if (cs == PLAT_INVALID_SOCKET) continue;
+        plat_net_set_timeout(cs, 30000);
 
         char hdr[MAX_HEADER + 1];
         size_t hgot = 0, hlen = 0, clen = 0;
@@ -2279,7 +2304,7 @@ int web_serve(int port, const char *autostart_root_utf8)
                 if (!host_ok(hdr)) {
                     send_json(cs, 403, "{\"error\":\"host not allowed\"}");
                     free(body);
-                    closesocket(cs);
+                    plat_closesocket(cs);
                     continue;
                 }
                 /* 闸门二：全部请求（含静态资源）必须带 token —— 没有令牌连 app.js/style.css 都拿不到，
@@ -2298,7 +2323,7 @@ int web_serve(int port, const char *autostart_root_utf8)
                         send_json(cs, 403, "{\"error\":\"bad or missing token\"}");
                     }
                     free(body);
-                    closesocket(cs);
+                    plat_closesocket(cs);
                     continue;
                 }
 
@@ -2307,10 +2332,10 @@ int web_serve(int port, const char *autostart_root_utf8)
                     emit_disks(&out);
                     send_json_sb(cs, 200, &out);
                 } else if (!strcmp(path, "/api/ping") && is_get) {
-                    InterlockedExchange(&g_srv.last_seen, (LONG)time(NULL));
+                    plat_atomic_set(&g_srv.last_seen, (LONG)time(NULL));
                     send_json(cs, 200, "{\"ok\":1}");
                 } else if (!strcmp(path, "/api/bye") && is_post) {
-                    InterlockedExchange(&g_srv.bye_requested, 1); /* 告别信：本次循环结束就清理退出 */
+                    plat_atomic_set(&g_srv.bye_requested, 1); /* 告别信：本次循环结束就清理退出 */
                     send_json(cs, 200, "{\"ok\":1}");
                 } else if (!strcmp(path, "/api/plan") && is_get) {
                     const char *m = strstr(query, "mode=");
@@ -2349,9 +2374,11 @@ int web_serve(int port, const char *autostart_root_utf8)
                     else send_json(cs, rc, "{\"error\":\"bad request\"}");
                     free(mode); free(root);
                 } else if (!strcmp(path, "/api/status") && is_get) {
+                    /* 状态轮询也算心跳：页面主线程偶尔卡一下（比如渲染大报告）不该被当成页面已关 */
+                    plat_atomic_set(&g_srv.last_seen, (long)time(NULL));
                     SB out; out.buf = NULL; out.len = out.cap = 0;
                     char num[256];
-                    EnterCriticalSection(&g_srv.lock);
+                    plat_mutex_lock(&g_srv.lock);
                     sb_add(&out, "{\"phase\":"); sb_json_str(&out, g_srv.phase);
                     sb_add(&out, ",\"mode\":"); sb_json_str(&out, g_srv.mode);
                     snprintf(num, sizeof num, ",\"files\":%llu,\"bytes\":%llu,\"roots_done\":%d,\"roots_total\":%d,",
@@ -2376,15 +2403,15 @@ int web_serve(int port, const char *autostart_root_utf8)
                     sb_add(&out, "]");
                     sb_add(&out, ",\"error\":"); sb_json_str(&out, g_srv.error);
                     sb_add(&out, "}");
-                    LeaveCriticalSection(&g_srv.lock);
+                    plat_mutex_unlock(&g_srv.lock);
                     send_json_sb(cs, 200, &out);
                 } else if (!strcmp(path, "/api/report") && is_get) {
                     /* 吐预构建缓存快照：不再请求时现算（大扫描上曾持锁数百毫秒） */
                     char *snap = NULL;
-                    EnterCriticalSection(&g_srv.lock);
+                    plat_mutex_lock(&g_srv.lock);
                     if (!g_srv.scanning && !strcmp(g_srv.phase, "ready") && g_srv.report_cache)
                         snap = strdup(g_srv.report_cache);
-                    LeaveCriticalSection(&g_srv.lock);
+                    plat_mutex_unlock(&g_srv.lock);
                     if (snap) { send_json(cs, 200, snap); free(snap); }
                     else send_json(cs, 409, "{\"error\":\"not ready\"}");
                 } else if (!strcmp(path, "/api/list") && is_get) {
@@ -2405,7 +2432,7 @@ int web_serve(int port, const char *autostart_root_utf8)
                     emit_recycle(&out);
                     send_json_sb(cs, 200, &out);
                 } else if (!strcmp(path, "/api/recycle/open") && is_post) {
-                    int okopen = (INT_PTR)ShellExecuteW(NULL, L"open", L"shell:RecycleBinFolder", NULL, NULL, SW_SHOWNORMAL) > 32;
+                    int okopen = plat_open_recycle_bin();
                     if (okopen) send_json(cs, 200, "{\"ok\":1}");
                     else send_json(cs, 500, "{\"error\":\"open failed\"}");
                 } else if (!strcmp(path, "/api/trash") && is_post) {
@@ -2486,26 +2513,26 @@ int web_serve(int port, const char *autostart_root_utf8)
                 } else if (!strcmp(path, "/api/pick-folder") && is_post) {
                     /* 弹 Windows 原生"选择文件夹"窗口（本机进程才能做：浏览器拿不到绝对路径） */
                     SB out; out.buf = NULL; out.len = out.cap = 0;
-                    if (InterlockedCompareExchange(&g_pj.busy, 1, 0) != 0) {
+                    if (plat_atomic_cas(&g_pj.busy, 1, 0) != 0) {
                         sb_add(&out, "{\"busy\":1,\"error\":\"已经有一个选择窗口开着了，先在那个窗口里选完或取消\"}");
                         send_json_sb(cs, 409, &out);
                     } else {
                         char *startj = json_get_string(body, "start");
-                        EnterCriticalSection(&g_srv.lock);
+                        plat_mutex_lock(&g_srv.lock);
                         snprintf(g_pj.start, sizeof g_pj.start, "%s", startj ? startj : "");
                         free(g_pj.path);
                         g_pj.path = NULL;
                         g_pj.result = 0;
                         g_pj.msg[0] = 0;
-                        LeaveCriticalSection(&g_srv.lock);
+                        plat_mutex_unlock(&g_srv.lock);
                         free(startj);
-                        HANDLE h = CreateThread(NULL, 0, pick_thread, NULL, 0, NULL);
-                        if (!h) {
-                            InterlockedExchange(&g_pj.busy, 0);
-                            sb_add(&out, "{\"error\":\"开不了选择窗口\"}");
+                        PlatThread th;
+                        if (!plat_thread_start(&th, pick_thread, NULL)) {
+                            plat_atomic_set(&g_pj.busy, 0);
+                            sb_add(&out, "{\"error\":\"起不了选择窗口\"}");
                             send_json_sb(cs, 500, &out);
                         } else {
-                            CloseHandle(h);
+                            plat_thread_dispose(&th);
                             sb_add(&out, "{\"started\":1}");
                             send_json_sb(cs, 202, &out);
                         }
@@ -2528,28 +2555,9 @@ int web_serve(int port, const char *autostart_root_utf8)
                         sb_add(&out, "{\"error\":\"path not allowed\"}");
                         send_json_sb(cs, 400, &out);
                     } else {
-                        wchar_t *w = fs_utf8_to_utf16(pdec, -1);
-                        wchar_t *wext = fs_to_extended(pdec); /* 属性查询走长路径形式：深层目录也认得出 */
-                        DWORD at = wext ? GetFileAttributesW(wext) : INVALID_FILE_ATTRIBUTES;
-                        free(wext);
-                        int okopen = 0;
-                        if (w && at != INVALID_FILE_ATTRIBUTES) {
-                            if (at & FILE_ATTRIBUTE_DIRECTORY) {
-                                okopen = (INT_PTR)ShellExecuteW(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL) > 32;
-                            } else {
-                                /* 用 wcscpy/wcscat 拼，别用 swprintf：MinGW 的 %s 在宽格式化里
-                                 * 当窄字符串，路径会被截到第一个字节（/select,"D 这种残串）。 */
-                                wchar_t *args = (wchar_t *)malloc((wcslen(w) + 12) * sizeof(wchar_t));
-                                if (args) {
-                                    wcscpy(args, L"/select,\"");
-                                    wcscat(args, w);
-                                    wcscat(args, L"\"");
-                                    okopen = (INT_PTR)ShellExecuteW(NULL, L"open", L"explorer.exe", args, NULL, SW_SHOWNORMAL) > 32;
-                                    free(args);
-                                }
-                            }
-                        }
-                        free(w);
+                        /* 打开位置交给平台层：Windows 走资源管理器（文件还要"选中"它），
+                         * macOS / Linux 走 Finder / xdg-open。 */
+                        int okopen = plat_open_path(pdec);
                         if (okopen) { sb_add(&out, "{\"ok\":1}"); send_json_sb(cs, 200, &out); }
                         else { sb_add(&out, "{\"error\":\"open failed\"}"); send_json_sb(cs, 500, &out); }
                     }
@@ -2569,6 +2577,9 @@ int web_serve(int port, const char *autostart_root_utf8)
             send_json(cs, 400, "{\"error\":\"bad request\"}");
         }
         free(body);
-        closesocket(cs);
+        plat_closesocket(cs);
     }
+out:
+    serve_teardown(ls);
+    return rc;
 }

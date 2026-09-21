@@ -5,7 +5,7 @@
   tests/fixture_data/fixture/
     g/00..19          20 目录 × 75 文件 = 1500 文件
     s/a0..a9          10 目录，各 5 个 b 子目录 × 30 文件 = 1500 文件
-    s/loop            → 指回 s 自身的 junction（扫描必须截断，计 truncated）
+    s/loop            → 指回 s 自身的链接（扫描必须截断，计 truncated）
     dup/d1..d5        5 份同内容 2MB（去重组）
     dup/trap_a.bin    1MB 内容A ┐ 同大小不同内容（陷阱对，不成组）
     dup/trap_b.bin    1MB 内容B ┘
@@ -13,8 +13,12 @@
     green/temp gt.dat 3072B    green/npm-cache gn.dat 4096B    green/pip-cache gp.dat 5120B（绿灯样本）
     yellow/node_modules/pkg/idx.js 10240B    yellow/Downloads/dl.zip 20480B（黄灯样本）
     red/appdata_huge/blob.dat 30720B（红灯样本）
-    locked/l1..l3.dat 4096B×3（icacls 拒绝访问；扫描计 denied，内容不可见）
+    locked/l1..l3.dat 4096B×3（拒绝访问；扫描计 denied，内容不可见）
 主树 3000 文件大小唯一（j+1），保证 Top-20 边界无并列。
+
+三平台通用：Windows 用 icacls 拒绝访问 + mklink /J 造 junction；
+POSIX 用 chmod 000 + os.symlink 造自环符号链接。两边要对齐的语义只有两条
+——「locked 打不开」与「s/loop 必须被截断」，判卷基准（manifest）完全相同。
 """
 import json
 import os
@@ -22,6 +26,8 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+IS_WIN = os.name == "nt"
 
 BASE = Path(__file__).resolve().parent.parent / "tests" / "fixture_data"
 ROOT = BASE / "fixture"
@@ -40,8 +46,9 @@ def content(seed: int, size: int) -> bytes:
 
 def chmod_retry(func, path, exc):
     try:
-        subprocess.run(["icacls", path, "/reset", "/Q"], capture_output=True)
-        os.chmod(path, 0o777)
+        if IS_WIN:
+            subprocess.run(["icacls", path, "/reset", "/Q"], capture_output=True)
+        os.chmod(path, 0o700 if os.path.isdir(path) else 0o600)
         func(path)
     except OSError:
         pass
@@ -51,7 +58,14 @@ def cleanup():
     if ROOT.exists():
         lk = ROOT / "locked"
         if lk.exists():
-            subprocess.run(["icacls", str(lk), "/reset", "/T", "/Q"], capture_output=True)
+            if IS_WIN:
+                subprocess.run(["icacls", str(lk), "/reset", "/T", "/Q"], capture_output=True)
+            else:
+                # POSIX：chmod 000 过的目录连自己都进不去，先放开再删
+                try:
+                    os.chmod(lk, 0o700)
+                except OSError:
+                    pass
         shutil.rmtree(ROOT, onexc=chmod_retry)
 
 
@@ -89,12 +103,19 @@ def build():
     write(ROOT / "red" / "appdata_huge" / "blob.dat", 30720, 6)
     for li in range(1, 4):
         write(ROOT / "locked" / f"l{li}.dat", 4096, 40 + li)
-    # junction：s/loop -> s（自环）
-    subprocess.run(["cmd", "/c", "mklink", "/J", str(ROOT / "s" / "loop"), str(ROOT / "s")],
-                   check=True, capture_output=True)
-    # denied：locked 拒绝 Everyone 完全控制
-    subprocess.run(["icacls", str(ROOT / "locked"), "/deny", "*S-1-1-0:(OI)(CI)(F)"],
-                   check=True, capture_output=True)
+    # s/loop：指回 s 自身的链接（自环）。Windows 用 junction，POSIX 用符号链接指向 "."。
+    if IS_WIN:
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(ROOT / "s" / "loop"), str(ROOT / "s")],
+                       check=True, capture_output=True)
+    else:
+        os.symlink(".", ROOT / "s" / "loop")
+    # locked 拒绝访问：Windows 用 icacls 拒绝 Everyone；POSIX 直接把权限位清空。
+    # （POSIX 下以 root 跑会失效——CI 的 runner 都是普通用户，真机上注意别用 sudo 跑验收。）
+    if IS_WIN:
+        subprocess.run(["icacls", str(ROOT / "locked"), "/deny", "*S-1-1-0:(OI)(CI)(F)"],
+                       check=True, capture_output=True)
+    else:
+        os.chmod(ROOT / "locked", 0o000)
 
 
 def walk_expected():
@@ -177,7 +198,8 @@ def main():
     files, dirs, denied, trunc = walk_expected()
     # 验证拒绝生效：locked 真的读不到
     if "locked" not in [d for d in denied]:
-        print("FATAL: locked 未被拒绝访问，icacls 未生效", file=sys.stderr)
+        how = "icacls" if IS_WIN else "chmod 000"
+        print(f"FATAL: locked 未被拒绝访问，{how} 未生效（POSIX 下别用 root 跑验收）", file=sys.stderr)
         return 1
     import hashlib
     node_size, subtree = expected_nodes(files, dirs, denied, trunc)

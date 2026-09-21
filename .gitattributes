@@ -7,3 +7,7 @@
 *.glb binary
 *.dll binary
 third_party/WebView2.h -text
+# forge.bat 必须按 CRLF 检出：cmd.exe 读 .bat 用的是 OEM 代码页，
+# 而且 LF-only 会让它把多行 for/if 块解析散架（实测：块里的命令被当成独立命令执行）。
+# 上面那条 * eol=lf 会把它也规范化成 LF，所以这里必须显式覆盖。
+forge.bat text eol=crlf

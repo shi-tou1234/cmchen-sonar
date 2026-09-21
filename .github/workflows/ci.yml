@@ -1,0 +1,59 @@
+name: ci
+
+# 三平台持续集成：Windows 用 MinGW-w64 + forge.bat，macOS / Linux 用 make。
+#
+# 为什么值得为这个项目加三平台矩阵：v2.0.0 把工程拆成了「平台无关核心 + 平台层」两层，
+# 而"与平台无关的那些文件一个 Win32 头都不许 include"这条约束，在 Windows 上是**看不出来**的
+# ——本地怎么编都过。只有真的在 ubuntu / macOS 上编一遍，才能证明这个分层没被破坏。
+# （tools/run_tests.sh 里另有一条静态断言盯着同一个约束，两道一起上。）
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  posix:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: cc --version | head -1
+      - name: Build + POSIX acceptance
+        run: make check
+
+  windows:
+    name: windows-latest
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MinGW-w64
+        shell: pwsh
+        run: choco install mingw -y --no-progress
+
+      - name: Regenerate embedded web assets (gzip + AES-256)
+        run: python tools/embed_assets.py
+
+      - name: Build + acceptance
+        shell: bash
+        env:
+          # 这四条要真开窗口 / 真开 headless Edge 点页面。Runner 上没有交互桌面会话，
+          # 所以这里显式排除（会打一行 NOTE，不静默跳过）；本机跑 bash tools/run_tests.sh
+          # 才是含这四条的完整版。
+          DS_NO_UI_TESTS: '1'
+          GCC: C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin\gcc.exe
+          WINDRES: C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin\windres.exe
+          OBJCOPY: C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin\objcopy.exe
+        run: |
+          export PATH="/c/ProgramData/chocolatey/lib/mingw/tools/install/mingw64/bin:$PATH"
+          gcc --version | head -1
+          bash tools/run_tests.sh

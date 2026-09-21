@@ -35,6 +35,35 @@ function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
 
+/* 让"看起来能点"的东西真的能用键盘点。
+ * 面包屑、可点表格行、行内路径都是 span/tr/td——改成 button 会拆掉表格和行内排版，
+ * 所以只补键盘通路：tabindex="0" + role + Enter/Space 激活（样式见 .crumb/.sub-info/tr.rowlink）。 */
+function keyable(el, act) {
+  if (!el) return el;
+  el.tabIndex = 0;
+  el.setAttribute("role", "button");
+  el.onkeydown = (ev) => {
+    if (ev.key === "Enter" || ev.key === " " || ev.key === "Spacebar") { ev.preventDefault(); act(); }
+  };
+  return el;
+}
+
+/* 换掉一大片 DOM 之后把键盘焦点接回来。
+ * innerHTML 一换，被聚焦的那个元素就被销毁了，焦点会掉回 body——用户 Tab 一下才发现
+ * 得从文档头重新数过来。所以容器给 tabindex="-1"，换完再 .focus()。
+ * had 用来判断"焦点本来就在这块里"：页面初次渲染时不该把焦点从别处抢过来。 */
+const hadFocusIn = (el) => !!el && el.contains(document.activeElement);
+function restoreFocus(target, had) {
+  if (!had || !target || !target.isConnected) return;
+  try { target.focus({ preventScroll: true }); } catch (e) { target.focus(); }
+}
+/* 这两个容器会被整体换掉内容（空间地图画布 / 下钻清单），先让它们本身可被脚本聚焦，
+   才能在下钻之后把焦点交还回来（tabindex="-1"：只进脚本焦点，不进 Tab 顺序）。 */
+(() => {
+  const svg = $("tm-svg"); if (svg) svg.setAttribute("tabindex", "-1");
+  const bb = $("brow-body"); if (bb) bb.setAttribute("tabindex", "-1");
+})();
+
 /* 数字滚动：rAF 缓动到目标值；减动效或异常值直接落定 */
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
 function countup(el, target, fmt) {
@@ -51,7 +80,7 @@ function countup(el, target, fmt) {
 
 /* 界面版本：页脚会印出来。用户报问题时让 TA 念一下这行，
  * 就能立刻判断"是不是旧页面 / 旧 exe"——省掉一轮猜谜。 */
-const UI_VERSION = "1.5.0";
+const UI_VERSION = "2.0.0";
 
 /* 醒目横幅：页面和程序对不上（令牌失效 / 旧页面）时必须一眼看见下一步怎么办 */
 function showTopAlert(text) {
@@ -109,12 +138,28 @@ function setTheme(theme) {
   html.classList.toggle("system-theme", theme === "system");
   html.setAttribute("data-theme", resolvedTheme(theme));   /* 亮色也显式写，别删属性 */
   try { localStorage.setItem(THEME_KEY, theme); } catch (e) { /* 隐私模式：存不了就只作用于本次 */ }
+  syncThemeBtn(theme);
+}
+
+/* 按钮上只有 ☀️/🌙/🌓 三个图标，"Shift+点击＝跟随系统"只写在 title 里——读屏用户什么都听不到。
+   所以把"现在是什么主题、按下去会怎样"写进 aria-label，并用 aria-pressed 表示当前是不是深色。 */
+function syncThemeBtn(theme) {
+  const btn = $("theme-btn");
+  if (!btn) return;
+  const dark = resolvedTheme(theme) === "dark";
+  btn.setAttribute("aria-pressed", dark ? "true" : "false");
+  btn.setAttribute("aria-label",
+    theme === "system"
+      ? `明暗主题：跟随系统（当前${dark ? "深色" : "浅色"}）。点一下强制切换，Shift+点击仍是跟随系统`
+      : `明暗主题：${theme === "dark" ? "深色" : "浅色"}。点一下切换，Shift+点击回到跟随系统`);
 }
 
 /* 跟随系统：只在 system 态下响应 */
 const onSystemThemeChange = (e) => {
-  if (document.documentElement.classList.contains("system-theme"))
+  if (document.documentElement.classList.contains("system-theme")) {
     document.documentElement.setAttribute("data-theme", e.matches ? "dark" : "light");
+    syncThemeBtn("system");   /* 系统配色变了，按钮上的可访问名也要跟着变 */
+  }
 };
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", onSystemThemeChange);
 
@@ -145,6 +190,7 @@ on("theme-btn", "onclick", (ev) => {
     html.classList.add("ds-vt");
     themeSwitching = true;
     const vt = document.startViewTransition(() => setTheme(nextTheme));
+    if (vt.ready) vt.ready.catch(() => {});   /* 被跳过的那次 VT：ready 会 AbortError 拒绝，接住它（同上） */
     vt.finished.catch(() => {}).finally(() => {
       themeSwitching = false;
       html.classList.remove("ds-vt");
@@ -173,9 +219,50 @@ let lastScan = null;   /* {mode, root} 供重扫 */
 let pollTimer = null;
 
 /* ---------- 扫描入口：一行轻按钮 ---------- */
+/* 行内确认（替代原生 confirm）：说明 + 一个"确认"按钮就摆在被点的那一行下面。
+ * 为什么不用原生对话框：注释见下面「行内二次确认」那一段——被浏览器"阻止更多对话框"
+ * 勾上之后 confirm 会静默返回 false，用户看到的就是"点了没反应"。
+ * 拿不到锚点就直接执行：宁可少一步确认，也不要点了什么都不发生。 */
+function inlineConfirm(afterEl, text, okLabel, run) {
+  if (!afterEl || !afterEl.parentNode) { run(); return null; }
+  const prev = afterEl.parentNode.querySelector(".inline-confirm");
+  if (prev) prev.remove();
+  const box = document.createElement("div");
+  box.className = "inline-confirm";
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-live", "polite");   /* 读屏用户也要听到"这一步会读很多文件" */
+  const p = document.createElement("span");
+  p.className = "ic-text";
+  p.textContent = text;
+  const okb = document.createElement("button");
+  okb.className = "primary-btn mini";
+  okb.textContent = okLabel;
+  const no = document.createElement("button");
+  no.className = "ghost-btn mini";
+  no.textContent = "取消";
+  const onKey = (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); close(); } };
+  const close = () => { box.remove(); document.removeEventListener("keydown", onKey, true); };
+  no.onclick = close;
+  okb.onclick = () => { close(); run(); };
+  box.append(p, okb, no);
+  afterEl.insertAdjacentElement("afterend", box);
+  document.addEventListener("keydown", onKey, true);
+  okb.focus();      /* 焦点落到"确认"上：键盘用户接着回车就行，Esc 取消 */
+  return box;
+}
+
+/* 全盘扫描要遍历所有固定硬盘，可能要几分钟：先就地确认一次，别一按就开始读全盘 */
+function confirmFullScan(anchor, go) {
+  inlineConfirm(anchor, "全盘扫描会把所有固定硬盘都看一遍，这一步会读很多文件、可能要等几分钟。"
+    + "不确定就先选「快速扫描」。", "开始全盘扫描", go);
+}
+
 document.querySelectorAll(".mode-btn").forEach((b) => {
   if (b.id === "mode-custom") return; /* 自定义有自己的展开逻辑 */
-  b.onclick = () => startScan(b.dataset.mode, null);
+  b.onclick = () => {
+    if (b.dataset.mode === "full") { confirmFullScan(b.parentElement, () => startScan("full", null)); return; }
+    startScan(b.dataset.mode, null);
+  };
 });
 $("mode-custom").onclick = () => {
   $("custom-box").classList.toggle("hidden");
@@ -234,6 +321,7 @@ const PANEL_ORDER = ["scan-entry", "progress-card", "overview", "snap", "tiers",
 /* 支持 View Transitions 就交给浏览器做交叉淡入（比手写 CSS 顺），不支持再退回关键帧 */
 const HAS_VT = typeof document.startViewTransition === "function" && !REDUCED;
 if (HAS_VT) document.documentElement.classList.add("ds-vt-ok");
+let vtPanelToken = 0;   /* 最近一次栏目切换的令牌：只有它还"最新"才允许清理 ds-vt-panel */
 
 function panelReady(id) { const el = $(id); return !!el && !el.classList.contains("hidden"); }
 
@@ -275,8 +363,17 @@ function showPanel(id, opt) {
     const dir = PANEL_ORDER.indexOf(to) >= PANEL_ORDER.indexOf(from) ? 1 : -1;
     document.documentElement.style.setProperty("--vt-shift", (dir * 10) + "px");
     document.documentElement.classList.add("ds-vt-panel");
+    /* 重入保护：连点两下目录项时，旧那次 VT 的 finally 会把 ds-vt-panel 从**新的**这次上摘掉
+     * （新动画被取消、内容瞬切）。用令牌记住"谁是最新的"，只有最新的那次才有资格清理。 */
+    const token = ++vtPanelToken;
     const vt = document.startViewTransition(swap);
-    vt.finished.catch(() => {}).finally(() => document.documentElement.classList.remove("ds-vt-panel"));
+    /* 被"跳过"的那次 VT，它自己的 ready 会以 AbortError 拒绝；不接住的话就成了一次
+     * unhandledrejection，而本文件顶上的全局处理器会把它写进 document.title（ERR:…）——
+     * 那条通道是留给"页面真出错了"的，不能被"两次切栏叠在一起"这种正常情况污染。 */
+    if (vt.ready) vt.ready.catch(() => {});
+    vt.finished.catch(() => {}).finally(() => {
+      if (token === vtPanelToken) document.documentElement.classList.remove("ds-vt-panel");
+    });
   } else {
     swap();
   }
@@ -304,7 +401,7 @@ on("side-newscan", "onclick", () => showPanel("scan-entry"));
 window.addEventListener("hashchange", () => { const h = location.hash.replace(/^#/, ""); if (h && h !== curPanel) goPanel(h); });
 
 async function startScan(mode, root) {
-  if (mode === "full" && !confirm("全盘扫描会遍历所有固定硬盘，可能要几分钟，继续吗？")) return;
+  /* 全盘扫描的"要等一会儿"确认由调用方就地弹（confirmFullScan）：见 .mode-btn 与 rescanNow */
   const skipDup = !$("opt-dedup").checked;
   const body = root ? { mode, root } : { mode };
   body.skipDup = skipDup;
@@ -313,16 +410,24 @@ async function startScan(mode, root) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (r.status === 409) { alert("已经有一个扫描在跑了，稍等它完成。"); return; }
+  if (r.status === 409) {
+    /* 已经有一个在跑：说清楚，并把人带到"扫描进行中"那一栏去看（别再原生 alert 一下了事） */
+    toast("warn", "已经有一个扫描在跑了", "稍等它扫完就行；想看它扫到哪了，去左边的「扫描进行中」。", 5200);
+    if (panelReady("progress-card")) showPanel("progress-card");
+    return;
+  }
   if (!r.ok) {
     const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "启动失败"; } })();
     if (mode === "custom" && !root) { /* 从按钮点进来 → 展开输入框 */ $("custom-box").classList.remove("hidden"); return; }
-    alert("扫描启动失败：" + msg);
+    toast("bad", "扫描启动失败", msg || "未知原因；可以重新双击 cmchen Sonar 再开一个页面试试。", 5600);
     return;
   }
   lastScan = { mode, root };
   progPrev = null; progSpeed = 0;      /* 新扫描的速度重新起算，别继承上一轮的 */
+  progAnnounced = -1;                  /* 读屏播报的台阶也重新起算 */
+  lastStreamKey = "";                  /* 文件流也当新的一轮：内容相同也要重画 */
   $("prog-eta").textContent = "";
+  $("prog-live").textContent = "";
   /* 报告栏目先撤下来（新扫描的数字没出来之前不能看旧的），只留"扫描进行中" */
   ["overview", "snap", "tiers", "treemap", "dups", "recycle"].forEach((id) => $(id).classList.add("hidden"));
   $("progress-card").classList.remove("hidden");
@@ -332,6 +437,8 @@ async function startScan(mode, root) {
 
 let lastReport = null;   /* 最近一次报告 JSON（导出与自检用；数字来源仍是内核） */
 let progPrev = null, progSpeed = 0;   /* 上一次采样点与平滑后的速率（每轮扫描开始时清空） */
+let progAnnounced = -1;               /* 上一次播报过的 10% 台阶：同一台阶内不再改 live 区域 */
+let lastStreamKey = "";               /* 上一次写进文件流的文本：内容没变就不重建 DOM */
 
 function pollStatus() {
   if (pollTimer) clearTimeout(pollTimer);
@@ -368,24 +475,40 @@ function pollStatus() {
     $("prog-pct").textContent = pct;                       /* 舞台大百分比 */
     setBadge("progress-card", pct + "%");                  /* 目录栏上也能看到扫到哪了 */
     $("prog-files").textContent = (st.files || 0).toLocaleString();
+    /* 读屏播报：每 600ms 播一次会把用户淹掉，所以只在百分比跨过 10% 台阶时更新一次，
+     * 平时那个 live 区域一个字都不动。 */
+    const step = Math.floor(pct / 10) * 10;
+    if (step > progAnnounced) {
+      progAnnounced = step;
+      const live = $("prog-live");
+      if (live) live.textContent = `扫描进度 ${pct}%，已看 ${(st.files || 0).toLocaleString()} 个文件`;
+    }
     /* 速度与剩余时间：拿两次采样的字节差算速率，指数平滑一下（不然数字会乱跳） */
     const nowMs = performance.now();
     const inst = speedSample(progPrev ? progPrev.bytes : null, progPrev ? progPrev.ms : null, st.bytes || 0, nowMs);
     if (inst >= 0) progSpeed = progSpeed > 0 ? progSpeed * 0.6 + inst * 0.4 : inst;
     progPrev = { bytes: st.bytes || 0, ms: nowMs };
     $("prog-eta").textContent = etaText(st.bytes || 0, st.bytes_total || 0, progSpeed);
-    /* 实时文件流：最近发现的条目名，旧的淡出新的一进来 */
+    /* 实时文件流：最近发现的条目名，旧的淡出新的一进来。
+     * 只在文本真的变了才重建 DOM——原来每 600ms 无条件重建一次，入场动画跟着重放，
+     * 整块一直在抖；而且内联的"越旧越淡"被动画结束态压掉（.fs-line 已改成 backwards）。 */
     const stream = $("file-stream");
     if (st.recent && st.recent.length) {
-      stream.innerHTML = st.recent.slice(-9).map((n, i, arr) => {
-        const ic = /\.(dll|exe|sys|lnk|url|msi|bat|cmd)$/i.test(n) ? "📄" : "🗂";
-        return `<div class="fs-line" style="opacity:${(0.25 + 0.75 * (i + 1) / arr.length).toFixed(2)}">${ic} ${esc(n)}</div>`;
-      }).join("");
+      const names = st.recent.slice(-9);
+      const key = names.join("\n");
+      if (key !== lastStreamKey) {
+        lastStreamKey = key;
+        stream.innerHTML = names.map((n, i, arr) => {
+          const ic = /\.(dll|exe|sys|lnk|url|msi|bat|cmd)$/i.test(n) ? "📄" : "🗂";
+          return `<div class="fs-line" style="opacity:${(0.25 + 0.75 * (i + 1) / arr.length).toFixed(2)}">${ic} ${esc(n)}</div>`;
+        }).join("");
+      }
       stream.classList.add("on");
     } else if (st.phase !== "scanning") {
       stream.classList.remove("on");
+      lastStreamKey = "";
     }
-    if (st.phase === "ready") { $("progress-card").classList.add("hidden"); loadReport(); return; }
+    if (st.phase === "ready") { loadReport(); return; }
     if (st.phase === "error") {
       $("prog-text").textContent = "扫描出错：" + st.error + "（可以换个范围再试）";
       return;
@@ -395,11 +518,41 @@ function pollStatus() {
 }
 
 /* ---------- 报告渲染 ---------- */
-async function loadReport() {
-  const [, dt] = await api("/api/disks");
-  const disks = JSON.parse(dt).disks;
+async function loadReport(tryNo) {
+  /* 报告这一份 JSON 要等内核算完（大盘要几秒）：先摆出"正在整理"，别让用户对着空白屏猜。
+   * 拉失败也必须给出可读的原因（原来只在控制台静默 return，用户就停在空白页上）。
+   * 成功之后才把进度卡收掉。 */
+  const pcard = $("progress-card");
+  if (pcard) {
+    pcard.classList.remove("hidden");
+    showPanel("progress-card");
+    $("prog-text").textContent = "扫描完成，正在整理报告…（数字还在算，别关这个页面）";
+    $("prog-fill").style.opacity = "";           /* 失联时被调淡过，这里恢复 */
+    $("prog-fill").style.width = "100%";
+    $("prog-pct").parentElement.style.opacity = "";
+    $("prog-pct").textContent = "100";
+    $("prog-eta").textContent = "";              /* 上一轮遗留的"还剩几秒"不能留着 */
+  }
+  /* 盘信息只影响总览里的容量三宫格，拿不到也不该挡报告：退化成 0，别整个流程挂掉 */
+  let disks = [];
+  try {
+    const [, dt] = await api("/api/disks");
+    disks = JSON.parse(dt).disks || [];
+  } catch (e) { disks = []; }
   const [r, t] = await api("/api/report");
-  if (!r.ok) { pollStatus(); return; }
+  if (!r.ok) {
+    let reason = "程序没能给出报告";
+    try { const d = JSON.parse(t); if (d && d.error) reason = d.error; } catch (e) { /* 不是 JSON 就用默认说法 */ }
+    if (!tryNo || tryNo < 2) {                   /* 这类失败常常是瞬时的：自己再试一轮，别劳驾用户 */
+      setTimeout(() => loadReport((tryNo || 0) + 1), 1500);
+      return;
+    }
+    showTopAlert("报告没能取出来：" + reason + "。可以点侧栏的「↻ 重新扫描」再扫一次；"
+      + "要是反复这样，回到黑色小窗重新打开页面就好。");
+    toast("bad", "报告没能取出来", reason, 6000);
+    $("prog-text").textContent = "报告没能取出来：" + reason + "（重新扫描一次通常就好了）";
+    return;
+  }
   const rep = JSON.parse(t);
   lastReport = rep;
   renderOverview(rep, disks);
@@ -412,6 +565,7 @@ async function loadReport() {
   /* 阅读流顺序：总览 → 清理建议 → 执行建议 → 空间地图 → (下钻/清单) → 重复文件 → 回收站 → 长期 */
   ["overview", "snap", "tiers", "treemap", "dups", "recycle"].forEach((id) => $(id).classList.remove("hidden"));
   $("dups").classList.toggle("hidden", !!rep.skip_dup);   /* 用户选了不找重复 → 本栏不出现 */
+  $("progress-card").classList.add("hidden");             /* 报告出来了，才把"正在整理"那张卡收掉 */
   if (lastScan) show("rescan", true);
   /* 目录栏的计数徽标：数字全部来自接口（可清理量 = 三盏灯三档之和） */
   const tsum = (rep.tiers.green.total || 0) + (rep.tiers.yellow.total || 0) + (rep.tiers.red.total || 0);
@@ -567,6 +721,7 @@ async function renderSnap() {
   body.innerHTML = html;
   body.querySelectorAll("tr.rowlink").forEach((tr) => {
     tr.onclick = () => browse(tr.dataset.path);
+    keyable(tr, () => browse(tr.dataset.path));   /* 行本来只是"鼠标能点"：补上 Tab + 回车 */
   });
 }
 
@@ -590,7 +745,7 @@ async function renderRecycle(rep) {
   btn.textContent = "🗑 打开系统回收站";
   btn.onclick = async () => {
     const [r] = await api("/api/recycle/open", { method: "POST" });
-    if (!r.ok) alert("没能打开回收站窗口");
+    if (!r.ok) toast("warn", "没能打开回收站窗口", "可以自己打开文件资源管理器，左边点「回收站」看。", 5200);
   };
   body.appendChild(btn);
 }
@@ -654,10 +809,15 @@ function tmZoom(g, it, done) {
 }
 
 async function tmDraw(path) {
+  /* 焦点交代：下钻会整体换掉 svg 与面包屑的 DOM，被聚焦的那一格/那段面包屑随之销毁。
+   * 先记下"焦点本来在不在这一块里"，画完再交还给容器（tabindex="-1"），
+   * 否则焦点掉回 body，Tab 只能从文档头重来。 */
+  const hadFocus = hadFocusIn($("tm-svg")) || hadFocusIn($("tm-crumbs"));
   const [r, t] = await api("/api/treemap?path=" + encodeURIComponent(path));
   if (!r.ok) {
     const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "打不开"; } })();
     $("tm-svg").innerHTML = `<text x="500" y="300" class="tm-empty">这里画不出来：${esc(msg)}</text>`;
+    restoreFocus($("tm-svg"), hadFocus);
     return;
   }
   const d = JSON.parse(t);
@@ -692,7 +852,10 @@ async function tmDraw(path) {
   });
   crumbs += ` <button class="ghost-btn mini" id="tm-list">看这一层的清单</button>`;
   $("tm-crumbs").innerHTML = crumbs;
-  $("tm-crumbs").querySelectorAll(".crumb:not(.cur)").forEach((el) => { el.onclick = () => tmDraw(el.dataset.p); });
+  $("tm-crumbs").querySelectorAll(".crumb:not(.cur)").forEach((el) => {
+    el.onclick = () => tmDraw(el.dataset.p);
+    keyable(el, () => tmDraw(el.dataset.p));   /* 面包屑要能 Tab 到、回车进（.crumb:focus-visible 早就写好了） */
+  });
   $("tm-list").onclick = () => browse(d.path);
 
   /* 画方块：退化矩形（宽或高为 0，0 字节项）不画也不报错 */
@@ -759,21 +922,25 @@ async function tmDraw(path) {
     `<span class="lg lg-r">谨慎清理</span><span class="lg lg-n">其他文件</span>` +
     `<span class="lg lg-dir">没什么可清的文件夹</span>` +
     `<span class="lg-more">这一层共 ${human(d.total || 0)} · 文件夹的颜色＝里面最主要的档</span>`;
+  restoreFocus($("tm-svg"), hadFocus);   /* 画完了：把焦点交还给画布，Tab 接着往下走 */
 }
 
 /* ---------- 文件夹浏览（下钻） ---------- */
 async function browse(path) {
+  /* 与 tmDraw 同理：这一趟会换掉面包屑和清单两块 DOM，先记下焦点在不在里面 */
+  const hadFocus = hadFocusIn($("brow-crumbs")) || hadFocusIn($("brow-body"));
   const [r, t] = await api("/api/list?path=" + encodeURIComponent(path));
   if (!r.ok) {
     const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "打不开"; } })();
-    alert("钻不进去：" + msg);
+    /* 不用原生 alert：它被浏览器"阻止更多对话框"勾掉后会静默失效，点了等于没反应 */
+    toast("bad", "钻不进这个文件夹", msg || "可能是权限不够，或它已经被移走了。", 5600);
     return;
   }
   const data = JSON.parse(t);
   $("browser").classList.remove("hidden");
   showPanel("browser", { keepScroll: true });   /* 下钻就切到"文件夹浏览"这一栏 */
   setBadge("browser", data.items.length + (data.total_children > data.items.length ? "/" + data.total_children : "") + " 项");
-  /* 面包屑：按段拆分，每段可点 */
+  /* 面包屑：按段拆分，每段可点（也能 Tab 到、回车进） */
   const segs = data.path.split("/").filter(Boolean);
   let crumbs = `<span class="crumb" data-p="">⌂ 扫描根</span>`;
   let acc = "";
@@ -784,6 +951,7 @@ async function browse(path) {
   $("brow-crumbs").innerHTML = crumbs;
   $("brow-crumbs").querySelectorAll(".crumb:not(.cur)").forEach((el) => {
     el.onclick = () => browse(el.dataset.p);
+    keyable(el, () => browse(el.dataset.p));
   });
   const up = data.parent;
   let html = data.items.length ? `<table class="top-table">` : `<p class="muted" style="font-size:13px">这个文件夹是空的（或内容都被上面的规则归了灯）。</p>`;
@@ -799,7 +967,8 @@ async function browse(path) {
           + (it.tier === "green" ? ` <button class="danger-btn mini" data-danger="1" data-p="${esc(it.path)}">永久删除</button>` : "");
     html += `<tr class="rowlink" data-p="${esc(it.dir ? it.path : "")}">` +
       `<td class="sz">${human(it.size)}</td>` +
-      `<td class="pt"><span class="ic">${icon}</span> ${esc(it.name)}${it.denied ? ` <span class="sys-tag">无权限</span>` : ""}${it.trunc && !it.dir ? ` <span class="sys-tag">联接</span>` : ""}</td>` +
+      /* .pt 会被截断（省略号），所以补 title：悬停能读到完整路径，不然长文件名就没处看了 */
+      `<td class="pt" title="${esc(it.path)}"><span class="ic">${icon}</span> ${esc(it.name)}${it.denied ? ` <span class="sys-tag">无权限</span>` : ""}${it.trunc && !it.dir ? ` <span class="sys-tag">联接</span>` : ""}</td>` +
       `<td class="act">${dn}</td></tr>`;
   });
   if (data.items.length) html += `</table>`;
@@ -811,6 +980,7 @@ async function browse(path) {
     if (!tr.dataset.p) return;
     tr.querySelector(".pt").onclick = (e) => { e.stopPropagation(); browse(tr.dataset.p); };
     tr.querySelector(".ic").onclick = (e) => { e.stopPropagation(); browse(tr.dataset.p); };
+    keyable(tr, () => browse(tr.dataset.p));   /* 行本身也能 Tab 到、回车进（只有文件夹行有 data-p） */
   });
   $("brow-body").querySelectorAll("button[data-p]").forEach((b) => {
     b.onclick = (e) => {
@@ -837,6 +1007,7 @@ async function browse(path) {
     $("brow-crumbs").appendChild(upBtn);
   }
   $("browser").scrollIntoView({ behavior: "smooth", block: "start" });
+  restoreFocus($("brow-body"), hadFocus);   /* 焦点交还给清单容器（preventScroll：别跟上面的滚动抢） */
 }
 on("brow-close", "onclick", () => {
   $("browser").classList.add("hidden");
@@ -885,6 +1056,7 @@ function rowNote(row, kind, text) {
       n = document.createElement("tr");
       n.className = "row-note-row";
       n.innerHTML = '<td colspan="3"></td>';
+      n.firstElementChild.setAttribute("role", "status");   /* 读屏：这条回执要念出来（不只弹一下 toast） */
       row.parentNode.insertBefore(n, row.nextSibling);
     }
     n.firstElementChild.className = "row-note " + kind;
@@ -895,6 +1067,7 @@ function rowNote(row, kind, text) {
   if (!n) {
     n = document.createElement("div");
     n.className = "row-note";
+    n.setAttribute("role", "status");
     row.appendChild(n);
   }
   n.className = "row-note " + kind;
@@ -1274,6 +1447,7 @@ function renderDup(rep) {
       info.style.cursor = "pointer";
       info.title = "点开看它所在的文件夹";
       info.onclick = () => browse(parentDir);
+      keyable(info, () => browse(parentDir));   /* 行内路径也能 Tab 到、回车进 */
       row.appendChild(info);
       const act = document.createElement("span");
       act.className = "t-actions";
@@ -1395,6 +1569,7 @@ function tierCard(tier, item, autoOpen) {
     info.style.cursor = "pointer";
     info.title = "点开看这个文件夹里面";
     info.onclick = () => browse(sub.path);
+    keyable(info, () => browse(sub.path));   /* 行内路径也能 Tab 到、回车进 */
     row.appendChild(info);
     const act = document.createElement("span");
     act.className = "t-actions";
@@ -1499,30 +1674,22 @@ window.addEventListener("beforeunload", () => { navigator.sendBeacon(BYE); });
 
 /* 重新扫描：用与上次相同的模式/范围再跑一遍（删完东西刷新数字用）
  * 这个按钮现在有两处（侧栏底部 + 执行建议栏里），走同一个函数，别只修一处 */
-const rescanNow = () => {
+const rescanNow = (ev) => {
   if (!lastScan) { show("rescan", false); return; }
-  startScan(lastScan.mode, lastScan.root);
+  const go = () => startScan(lastScan.mode, lastScan.root);
+  if (lastScan.mode !== "full") { go(); return; }
+  /* 全盘再扫一遍同样要等很久：就在被点的那个按钮旁边就地确认（不切栏目、不用原生 confirm） */
+  const btn = (ev && ev.currentTarget) || $("side-rescan");
+  confirmFullScan((btn && btn.parentElement) || btn || document.querySelector("#scan-entry .modes"), go);
 };
 on("rescan", "onclick", rescanNow);
 on("side-rescan", "onclick", rescanNow);
 
-/* ---------- 沉浸编排：滚动逐卡进场 + 模式卡 3D 微倾 ---------- */
+/* ---------- 沉浸编排：模式卡 3D 微倾 ----------
+ * （原来这里还有一套 IntersectionObserver 逐卡进场 + --d 交错：改单栏之后
+ *   卡片永远带 .panel.active，panel-in 动画在层叠里始终压过 .reveal 的过渡，
+ *   那套进场作用不到任何可见元素，已整段删掉；--d 变量本身还在给空间地图的方块用。） */
 (() => {
-  try {
-    const cards = [...document.querySelectorAll("main .card")];
-    cards.forEach((c) => c.classList.add("reveal")); /* JS 注入才隐藏：脚本失效内容照常显示 */
-    const io = new IntersectionObserver((es) => {
-      es.forEach((e) => {
-        if (!e.isIntersecting) return;
-        e.target.style.setProperty("--d", (cards.indexOf(e.target) % 3) * 0.09 + "s"); /* 同屏相邻卡交错 */
-        e.target.classList.add("in");
-        io.unobserve(e.target);
-      });
-    }, { threshold: 0.1 });
-    cards.forEach((c) => io.observe(c));
-  } catch (e) {
-    document.querySelectorAll("main .card").forEach((c) => c.classList.remove("reveal")); /* 兜底直出 */
-  }
   if (!REDUCED && matchMedia("(hover: hover)").matches) {
     document.querySelectorAll(".mode-btn").forEach((b) => {
       b.addEventListener("mousemove", (ev) => {

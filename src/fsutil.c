@@ -1,4 +1,8 @@
+/* Windows 专用底层工具（UTF-16 转换 / \\?\ 长路径前缀）。见 fsutil.h 的说明。 */
 #include "fsutil.h"
+
+#if DS_OS_WINDOWS
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -26,21 +30,6 @@ char *fs_utf16_to_utf8(const wchar_t *w)
     return out;
 }
 
-char *fs_path_join(const char *a, const char *b)
-{
-    size_t la = strlen(a), lb = strlen(b);
-    int need = (la > 0 && a[la - 1] != '/') ? 1 : 0;
-    while (*b == '/') { b++; lb--; }
-    char *out = (char *)malloc(la + lb + 2);
-    if (!out) return NULL;
-    memcpy(out, a, la);
-    size_t p = la;
-    if (need && la > 0) { out[p++] = '/'; }
-    memcpy(out + p, b, lb);
-    out[p + lb] = 0;
-    return out;
-}
-
 wchar_t *fs_to_extended(const char *utf8_abs)
 {
     /* 统一分隔符为 '\'，再转宽串，再加 \\?\ */
@@ -60,3 +49,5 @@ wchar_t *fs_to_extended(const char *utf8_abs)
     free(w);
     return out;
 }
+
+#endif /* DS_OS_WINDOWS */

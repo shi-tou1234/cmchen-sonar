@@ -12,6 +12,12 @@
  *    %LOCALAPPDATA%\cmchen-sonar\，仍然单文件分发。
  *  ③ WebView2 不可用时返回失败，由 main 回退到原来的"起服务 + 开浏览器"。
  *  ④ 顺手关掉右键菜单与 F12 开发者工具（和"防扒界面代码"是一路的）；调试时设 DS_DEVTOOLS=1。 */
+/* 只在 Windows 上编译：POSIX 侧的同名实现在 appwin_posix.c
+ * （那边的「应用窗口」用系统默认浏览器打开，见该文件的说明）。 */
+#include "plat.h"
+
+#if DS_OS_WINDOWS
+
 #define WIN32_LEAN_AND_MEAN 1
 #include "appwin.h"
 #include "fsutil.h"
@@ -169,6 +175,16 @@ static HRESULT STDMETHODCALLTYPE ctl_invoke(ICoreWebView2CreateCoreWebView2Contr
         st->lpVtbl->put_AreDevToolsEnabled(st, keep_tools ? TRUE : FALSE);
         st->lpVtbl->put_IsStatusBarEnabled(st, FALSE);
         st->lpVtbl->put_AreDefaultScriptDialogsEnabled(st, TRUE);  /* 页面里有 alert/confirm 兜底 */
+        /* 关掉浏览器快捷键（Ctrl+R / F5 刷新、Ctrl+P、Ctrl+加号…）。
+         * 为什么必须关：页面靠 /api/bye 告诉服务端"我关了"，而**刷新也会触发 pagehide**，
+         * 服务端本来分不清"关闭"和"刷新"——按一下 F5 就以为页面关了、清理退出，
+         * 于是窗口还开着但页面永久失联（用户只能关窗重开）。这里从源头堵住刷新键，
+         * 服务端那头另有"告别宽限期"兜底（见 webserver.c 的 BYE_GRACE_MS）。 */
+        ICoreWebView2Settings3 *st3 = NULL;
+        if (SUCCEEDED(st->lpVtbl->QueryInterface(st, &IID_ICoreWebView2Settings3, (void **)&st3)) && st3) {
+            st3->lpVtbl->put_AreBrowserAcceleratorKeysEnabled(st3, FALSE);
+            st3->lpVtbl->Release(st3);
+        }
         st->lpVtbl->Release(st);
     }
     static ICoreWebView2DocumentTitleChangedEventHandlerVtbl tvt = {
@@ -384,3 +400,5 @@ int app_run(void)
     (void)g_ready;
     return 0;
 }
+
+#endif /* DS_OS_WINDOWS */

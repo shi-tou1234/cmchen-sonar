@@ -7,6 +7,22 @@
 <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="apple-touch-icon" href="/brand.png">
+<script>
+/* 在首帧之前就把主题落定：app.js 是页面最后才加载的，等它来 setTheme 的话，
+   暗色系统下会先闪一帧白纸（白闪）。这里只读 localStorage + 系统偏好，
+   口径与 app.js 的 THEME_KEY / resolvedTheme 一致（system 另挂 system-theme 类）。 */
+(function () {
+  try {
+    var t = localStorage.getItem("ds-theme") || "system";
+    if (t !== "dark" && t !== "light" && t !== "system") t = "system";
+    var dark = t === "dark" ||
+      (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+    var h = document.documentElement;
+    if (t === "system") h.classList.add("system-theme");
+    h.setAttribute("data-theme", dark ? "dark" : "light");
+  } catch (e) { /* 隐私模式下 storage 读不了：退回交给 app.js 兜底 */ }
+})();
+</script>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -18,7 +34,9 @@
       <span class="tagline">看看磁盘被什么吃掉了，哪些能放心删</span>
     </div>
   </div>
-  <button id="theme-btn" class="ghost-btn" title="切换明暗（Shift+点击＝跟随系统）"><span class="ico sun">☀️</span><span class="ico moon">🌙</span><span class="ico system">🌓</span></button>
+  <!-- 主题按钮：三个图标按 data-theme/system-theme 显隐；aria-label 与 aria-pressed 由 app.js
+       的 setTheme()/syncThemeBtn() 随当前主题刷新（Shift+点击＝跟随系统，只写在 title 里读屏听不到） -->
+  <button id="theme-btn" class="ghost-btn" aria-label="明暗主题：跟随系统" aria-pressed="false" title="切换明暗（Shift+点击＝跟随系统）"><span class="ico sun">☀️</span><span class="ico moon">🌙</span><span class="ico system">🌓</span></button>
 </header>
 
 <div class="shell">
@@ -78,6 +96,8 @@
       </div>
     </div>
     <div class="bar prog"><div id="prog-fill" class="prog-fill"></div></div>
+    <!-- 读屏播报：只在百分比跨过 10% 台阶时由 app.js 写一次（每 600ms 播报会把用户淹掉） -->
+    <p id="prog-live" class="sr-only" role="status" aria-live="polite"></p>
     <div id="file-stream" class="file-stream" aria-hidden="true"></div>
   </section>
   <section class="card panel hidden" id="overview">

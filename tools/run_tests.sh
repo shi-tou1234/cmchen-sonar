@@ -44,18 +44,58 @@ if ./build/cmchen-sonar.exe --trash "build/ds_rt_probe.txt" >/dev/null 2>&1; the
 if [ ! -f build/ds_rt_probe.txt ]; then ok trash_gone; else bad trash_gone; fi
 ./build/cmchen-sonar.exe --trash "build/definitely_missing_xyz.bin" >/dev/null 2>&1
 [ $? -ne 0 ] && ok trash_missing_nonzero || bad trash_missing_nonzero
-# 红线从"全工程不存在物理删除"改成"物理删除只许出现在 purge.c 一个文件里，且只对绿灯开放"：
-# 用户明确要求给绿灯项加永久删除按钮，但闸门必须收在一处，不许散落到别的删除路径上。
+# 红线（v2.0.0 起盯"平台原语"而不是 Win32 API，这样三平台共用同一条判据）：
+# 物理删除只许经由 plat_unlink / plat_rmdir 两个原语，且调用点只能出现在 purge.c 里；
+# 唯一的例外是 webserver 收尾时删自己建的空临时目录（不碰用户数据）。
+# trash.c 是三平台共用的回收站流水线，里面出现任何物理删除原语都算越界。
 if python - <<'PYEOF'
-import pathlib
-# 只认"删文件"的 API。webserver 里那处 RemoveDirectoryW 是收尾时删自己建的空临时目录，
-# 不碰用户数据，所以不算越界。
-hits = sorted(p.name for p in pathlib.Path("src").glob("*.c")
-              if "DeleteFileW" in p.read_text(encoding="utf-8", errors="replace"))
-assert hits == ["purge.c"], hits
+import pathlib, re
+def text(name):
+    return pathlib.Path("src", name).read_text(encoding="utf-8", errors="replace")
+impls = {"plat_win.c", "plat_posix.c"}          # 这两个文件是原语的**实现**，不算调用
+bad = []
+for p in sorted(pathlib.Path("src").glob("*.c")):
+    if p.name in impls:
+        continue
+    lines = text(p.name).splitlines()
+    for i, l in enumerate(lines, 1):
+        if "plat_unlink(" not in l and "plat_rmdir(" not in l:
+            continue
+        if p.name == "purge.c":
+            continue
+        # webserver 的例外：只允许删 plat_temp_dir() 下那个固定名字的空目录
+        near = "\n".join(lines[max(0, i - 4):i + 3])
+        if p.name == "webserver.c" and "plat_temp_dir" in near and "cmchen-sonar" in near:
+            continue
+        bad.append((p.name, i, l.strip()[:70]))
+assert not bad, bad
+# trash.c 是共用流水线：里面绝不许出现任何物理删除
+t = text("trash.c")
+assert not re.search(r"plat_unlink|plat_rmdir|DeleteFileW|RemoveDirectoryW", t)
 PYEOF
 then ok purge_confined; else bad purge_confined; fi
-if grep -qE "DeleteFileW|RemoveDirectoryW" src/trash.c; then bad trash_only_recycles; else ok trash_only_recycles; fi
+if grep -qE "plat_unlink|plat_rmdir|DeleteFileW|RemoveDirectoryW" src/trash.c; then bad trash_only_recycles; else ok trash_only_recycles; fi
+
+# 平台层不变量：与平台无关的那些文件**一个都不许** include Windows 头。
+# 这条才是"能编到 macOS/Linux 上"的真正保证——哪天有人在 scan.c 里图省事 include 了
+# <windows.h>，Windows 上照样编得过，但 POSIX 构建会整体崩掉，而这里会立刻变红。
+if python - <<'PYEOF'
+import pathlib, re
+PORTABLE = ["crypto.c", "pathutil.c", "scan.c", "plan.c", "dedup.c", "snap.c", "rules.c",
+            "topk.c", "treemap.c", "trash.c", "purge.c", "webserver.c", "dsight.c",
+            "webcrypt.c", "xxh_impl.c"]
+winre = re.compile(r"#\s*include\s*[<\"]"
+                   r"(windows\.h|winsock2\.h|ws2tcpip\.h|bcrypt\.h|shellapi\.h|shlobj\.h"
+                   r"|shobjidl\.h|objbase\.h|restartmanager\.h|tlhelp32\.h)[>\"]")
+bad = [n for n in PORTABLE
+       if winre.search(pathlib.Path("src", n).read_text(encoding="utf-8", errors="replace"))]
+assert not bad, bad
+# 每个平台文件都必须自带平台守卫（POSIX 构建时整份编成空）
+for n in ["plat_win.c", "plat_posix.c", "trash_win.c", "trash_posix.c",
+          "pickdir_win.c", "pickdir_posix.c", "appwin_win.c", "appwin_posix.c"]:
+    assert "DS_OS_WINDOWS" in pathlib.Path("src", n).read_text(encoding="utf-8", errors="replace"), n
+PYEOF
+then ok platform_layer_clean; else bad platform_layer_clean; fi
 
 say "T7 snapshot diff"
 ./build/cmchen-sonar.exe --snap-save "tests/fixture_data/fixture" build/rtA.dsnk >/dev/null || bad snapA
@@ -76,6 +116,11 @@ rm -f tests/fixture_data/fixture/g/00/extra10m.bin
 say "T9 web accept"
 if bash tools/accept_web.sh >/dev/null 2>&1; then ok web_accept 57; else bad web_accept; fi
 
+# 这四条要真开窗口 / 真开 headless Edge 点页面，需要桌面会话。
+# CI 上如果没有桌面会话，用 DS_NO_UI_TESTS=1 显式排除（排除会打一行说明，不静默）。
+if [ "${DS_NO_UI_TESTS:-0}" = "1" ]; then
+  echo "NOTE 跳过 4 条 UI 真点击验收（DS_NO_UI_TESTS=1）：本机跑 bash tools/run_tests.sh 才有这部分"
+else
 say "T9c app mode (无参数启动 = 应用窗口，不再开浏览器)"
 if bash tools/accept_app.sh >/dev/null 2>&1; then ok app_accept 5; else bad app_accept; fi
 
@@ -94,6 +139,7 @@ if python tools/test_treemap_api.py --selftest > build/rt_treemap_selftest.txt 2
 
 say "T9f 重复文件整组处理 (真点一遍：拉栓 → 只留一份 → 磁盘复核)"
 if bash tools/accept_dup.sh >/dev/null 2>&1; then ok dup_bulk_ui 4; else bad dup_bulk_ui; fi
+fi
 
 say "T9g 前端冒烟 (Node：语法 + id 对账 + 纯函数)"
 if node tools/smoke_js.js > build/rt_smoke_js.txt 2>&1; then

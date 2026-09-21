@@ -8,11 +8,16 @@
   /* 纸与墨 */
   --bg-0: #f4ebd4; --bg-1: #eadfc0;
   --paper: #fbf6e9; --paper-2: #f4ecda;
-  --ink: #2a2015; --ink-2: #61513a; --ink-3: #8d7c5e;
+  /* --ink-3 / --gold 在 --paper (#fbf6e9) 上都必须过 WCAG AA（≥4.5:1）：
+     这两个色承载了几乎全部解释性小字（.muted/.kicker/.tagline/.stat .lab/.prog-note）
+     和关键可点元素（.t-hint/.crumb/.count-badge/.sub-size）。
+     加深后实测：#6f6046 ≈ 5.66:1、#8a6614 ≈ 4.88:1。
+     （暗色主题的值另在下面两套块里给，那边本来就达标，别跟着改。） */
+  --ink: #2a2015; --ink-2: #61513a; --ink-3: #6f6046;
   --line: #e3d6b6; --line-2: #d3c298;
   /* 点缀 */
   --accent: #9c4a1a; --accent-deep: #7c3912;
-  --gold: #a97e24; --gold-soft: #d8b866;
+  --gold: #8a6614; --gold-soft: #d8b866;
   /* 三灯 */
   --green: #2f6e44;  --green-bg: #e6efe2;
   --yellow: #96690b; --yellow-bg: #f4e8c9;
@@ -56,6 +61,26 @@ body::after {
 ::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 6px; border: 2px solid var(--bg-0); }
 ::-webkit-scrollbar-thumb:hover { background: var(--ink-3); }
 
+/* color-scheme：告诉浏览器"这套页面现在是亮还是暗"，否则滚动条、输入框、自动填充
+   这些原生控件按系统配色画，跟页面主题对不上（暗色系统下还会先闪一帧白）。
+   data-theme 由 <head> 里的内联脚本在首帧之前落定（见 index.html）。 */
+html { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
+@media (prefers-color-scheme: dark) { html:not([data-theme="light"]) { color-scheme: dark; } }
+
+/* 占位文字（输入框里那行"点浏览…挑一个文件夹"是自定义扫描唯一的操作指引，必须看得清）。
+   亮色侧用加深后的 --ink-3（在 var(--paper) 上约 5.7:1）；暗色侧输入框底色是 var(--paper)，
+   默认灰字只有 2:1 上下，换成 --ink-2（约 7.7:1）才读得出来。 */
+::placeholder { color: var(--ink-3); opacity: 1; }
+@media (prefers-color-scheme: dark) { html:not([data-theme="light"]) ::placeholder { color: var(--ink-2); opacity: 1; } }
+html[data-theme="dark"] ::placeholder { color: var(--ink-2); opacity: 1; }
+
+/* 只给读屏用的文字：视觉上不占位，但能被播报（扫描进度等节流播报用） */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+
 .page { position: relative; z-index: 1; width: min(1080px, calc(100% - 44px)); margin: 0 auto; padding-bottom: 90px; }
 
 /* ---------- 页眉 ---------- */
@@ -94,7 +119,11 @@ button { font: inherit; cursor: pointer; }
   user-select: none;
 }
 button:active { transform: scale(.955); }
-button:focus-visible, .crumb:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 8px; }
+button:focus-visible, .crumb:focus-visible, .sub-info:focus-visible {
+  outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 8px;
+}
+/* 可点（可回车）的表格行：焦点环画在行内侧，免得撑开表格列宽 */
+tr.rowlink:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; border-radius: 4px; }
 
 .primary-btn {
   background: linear-gradient(160deg, #342815, #221809); color: #f3e6c4;
@@ -110,11 +139,13 @@ button:focus-visible, .crumb:focus-visible { outline: 2px solid var(--gold); out
 .primary-btn.armed, .ghost-btn.armed {
   background: linear-gradient(160deg, #a93226, #7c1f16);
   border-color: rgba(169,50,38,.55); color: #fbe9e4;
-  animation: arm-pulse 1.1s var(--eq) infinite;
+  animation: arm-pulse 1.16s var(--eq) infinite;
 }
+/* "拉栓"状态的呼吸圈：保留（这是"再点一次"的关键提示），但把强度和扩散都压低——
+   原来 .4 透明度、5px 扩散在满屏小按钮上很吵，也一直是无限循环。 */
 @keyframes arm-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(169,50,38,.4); }
-  55% { box-shadow: 0 0 0 5px rgba(169,50,38,0); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(169,50,38,.24); }
+  55% { box-shadow: 0 0 0 3px rgba(169,50,38,0); }
 }
 
 /* 章节编号 + 小标（编辑排版） */
@@ -149,12 +180,15 @@ button:focus-visible, .crumb:focus-visible { outline: 2px solid var(--gold); out
   font: 600 12px/1.6 system-ui, sans-serif; color: var(--gold);
   background: rgba(169,126,36,.1); border: 1px solid rgba(169,126,36,.25);
   padding: 2px 10px; border-radius: 999px; vertical-align: 3px; margin-left: 6px; letter-spacing: .03em;
+  font-variant-numeric: tabular-nums;   /* 扫描期间会变成 37% 这类数字：等宽数字免得徽标宽度微抖 */
 }
 
 /* ---------- 入口：三张模式卡 ---------- */
+/* （这里原来有 `animation: rise .8s both`，但 .panel.active:not(.hidden) 的 panel-in
+   特异性更高，进场动画一直用的是 panel-in，rise 从来没生效过——已删，
+   @keyframes rise 也一并删掉，全文件再无引用。） */
 .entry {
   position: relative; margin-top: 22px; padding: 30px 4px 6px;
-  animation: rise .8s var(--eq5) both;
 }
 .entry-title { font: 700 30px/1.3 var(--serif); margin: 6px 0 6px; }
 .entry-sub { color: var(--ink-2); font-size: 14px; margin-bottom: 20px; }
@@ -202,7 +236,8 @@ button:focus-visible, .crumb:focus-visible { outline: 2px solid var(--gold); out
 .stage-glow {
   position: absolute; inset: -40%;
   background: radial-gradient(ellipse at 30% 0%, rgba(169,126,36,.12), transparent 60%);
-  animation: breathe 3.2s var(--eq) infinite; pointer-events: none;
+  /* 只跑 5 轮就停：无限呼吸既一直占着合成器，也在旁边一直动、分散注意力 */
+  animation: breathe 3.2s var(--eq) 5; pointer-events: none;
 }
 .prog-hero { display: flex; align-items: center; gap: 26px; margin: 8px 0 4px; }
 .prog-pct {
@@ -243,7 +278,11 @@ button:focus-visible, .crumb:focus-visible { outline: 2px solid var(--gold); out
   mask-image: linear-gradient(180deg, transparent, #000 26%);
 }
 .file-stream.on { opacity: 1; }
-.fs-line { animation: stream-in .32s var(--eq) both; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 填充模式用 backwards 而不是 both：每行"越旧越淡"是靠内联 opacity 写的，
+   而 both 会让动画结束态的 opacity:1 在层叠里压过内联样式——那样"越旧越淡"永远看不见。
+   （DOM 也只在内容真变化时才重建，见 app.js 的 lastStreamKey：每 600ms 重建一次
+     会让整块一直在重放入场动画，也就是持续抖动） */
+.fs-line { animation: stream-in .32s var(--eq) backwards; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- 总览 ---------- */
 .stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 12px 0 14px; }
@@ -346,14 +385,19 @@ td.act { text-align: right; white-space: nowrap; }
   transition: background-color .2s, border-color .2s, transform .3s var(--eq5);
 }
 .t-chev::before {
-  content: ""; width: 0; height: 0; margin-left: 2px;
+  content: ""; width: 0; height: 0;
   border-left: 5px solid var(--gold);
   border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent;
-  transition: transform .3s var(--eq5), margin .3s var(--eq5);
+  /* 原来用 margin-left/margin-top 做那 2px 的偏移，每帧都触发布局；换成 transform 里的
+     平移（transform 只走合成，不重排）。 */
+  transform: translate(2px, 0);
+  transition: transform .3s var(--eq5);
 }
 .tier-item summary:hover .t-chev { background: rgba(169,126,36,.22); transform: scale(1.08); }
 .tier-item[open] .t-chev { background: rgba(169,126,36,.24); border-color: rgba(169,126,36,.5); }
-.tier-item[open] .t-chev::before { transform: rotate(90deg); margin-left: 0; margin-top: 2px; }
+/* 展开态：先转 90°（箭头朝下），再按旋转后的坐标系平移——rotate(90deg) 把本地 (2px,0)
+   映射成屏幕上的 (0,2px)，正好等于原来的 margin-left:0 + margin-top:2px */
+.tier-item[open] .t-chev::before { transform: rotate(90deg) translate(2px, 0); }
 .t-label { font-weight: 600; flex: 1; min-width: 0; }
 .t-size { font: 700 13px var(--serif); color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .t-hint {
@@ -399,7 +443,26 @@ td.act { text-align: right; white-space: nowrap; }
 /* 失败后摆在行里的"下一步"按钮 */
 .row-tools { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 7px; }
 tr.row-note-row td { padding: 0 8px 10px; }
-/* 陈旧页面 / 令牌失效的横幅：这种情况必须一眼看见，不能藏在页脚 */
+
+/* 行内确认（替代原生 confirm）：第一次点弹出这条，点「确认」才真的往下走。
+   原生对话框被浏览器"阻止更多对话框"勾掉之后会静默返回 false——那就成了"点了没反应"。 */
+.inline-confirm {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  margin-top: 12px; padding: 11px 14px; border-radius: 10px;
+  font-size: 13px; line-height: 1.6;
+  color: var(--gold); background: rgba(169,126,36,.1);
+  border: 1px dashed rgba(169,126,36,.5);
+}
+.inline-confirm .ic-text { flex: 1; min-width: 0; }
+/* 陈旧页面 / 令牌失效的横幅：这种情况必须一眼看见，不能藏在页脚。
+   注：这条横幅是 showTopAlert() 插进 .shell 的（main.page 之前），而 .shell 是
+   `grid-template-columns: 188px minmax(0,1fr)`、直接子元素本来是 .side + main.page。
+   多出来的第三项会把 main.page 挤到"第二行第一列"＝188px 宽，整页就塌了。
+   下面两件事都得做，缺一不可（用 Edge headless 实测过三种写法）：
+     · grid-column: 1 / -1  —— 横幅自己占满一整行；
+     · order: -1            —— 让它在自动排布里**先**被安放（grid 的稀疏排布不回填：
+       不写 order 时 .side 先占 (1,1)，横幅只能落到第 2 行，main.page 仍被排到
+       (3,1)＝188px 宽。实测：只加 grid-column 时 main.page 依旧 188px 宽）。 */
 .top-alert {
   position: sticky; top: 0; z-index: 50;
   display: flex; align-items: center; gap: 10px;
@@ -408,6 +471,7 @@ tr.row-note-row td { padding: 0 8px 10px; }
   background: var(--red-bg); color: var(--red);
   border: 1px solid rgba(169,50,38,.45); font-size: 13.5px; line-height: 1.65;
   box-shadow: var(--shadow-2);
+  grid-column: 1 / -1; order: -1;
 }
 .sub-row:last-child { border-bottom: none; }
 .sub-row:hover { background: rgba(169,126,36,.06); }
@@ -463,6 +527,8 @@ tr.row-note-row td { padding: 0 8px 10px; }
   background: currentColor; opacity: .3; transform-origin: left;
   animation: toast-life var(--life, 3.6s) linear both;
 }
+/* 少了它，toast-life 就是一条引用不到的动画名——倒计时条会一直满格不动 */
+@keyframes toast-life { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 .toast.ok { color: var(--green); border-color: rgba(47,110,68,.35); }
 .toast.warn { color: var(--yellow); border-color: rgba(150,105,11,.35); }
 .toast.bad { color: var(--red); border-color: rgba(169,50,38,.35); }
@@ -499,7 +565,8 @@ tr.row-note-row td { padding: 0 8px 10px; }
   border-radius: 10px; padding: 9px 14px;
 }
 .expand-tip b { color: var(--accent); }
-.tip-chev { display: inline-block; color: var(--gold); font-size: 13px; animation: tip-nudge 2.4s var(--eq) infinite; }
+/* 只跑 3 轮就停：用户读完这段提示（或已经展开过卡片）之后它还在转，纯属分心 */
+.tip-chev { display: inline-block; color: var(--gold); font-size: 13px; animation: tip-nudge 2.4s var(--eq) 3; }
 @keyframes tip-nudge { 0%, 68%, 100% { transform: rotate(0); } 28%, 48% { transform: rotate(90deg); } }
 .tier-head { font: 700 15.5px/1.5 var(--serif); margin: 14px 0 2px; }
 .tier-block.green-block .tier-head { color: var(--green); }
@@ -543,15 +610,11 @@ tr.row-note-row td { padding: 0 8px 10px; }
 .foot .rule { display: block; width: 120px; height: 1px; margin: 0 auto 14px; background: linear-gradient(90deg, transparent, var(--line-2), transparent); }
 .foot .build-id { display: block; margin-top: 7px; font-size: 11.5px; letter-spacing: .08em; opacity: .7; }
 
-/* ---------- 滚动编排进场（JS 注入 .reveal 才隐藏；脚本失效内容照常显示） ---------- */
-.reveal { opacity: 0; transform: translateY(26px) scale(.985); }
-.reveal.in {
-  opacity: 1; transform: none;
-  transition: opacity .72s var(--eq) var(--d, 0s), transform .72s var(--eq5) var(--d, 0s);
-}
-
 /* ---------- 关键帧 ---------- */
-@keyframes rise { from { opacity: 0; transform: translateY(30px) scale(.985); } to { opacity: 1; transform: none; } }
+/* （@keyframes rise 与 .reveal / .reveal.in 已删：改单栏之后卡片永远带 .panel.active，
+   panel-in 动画在层叠里始终压过它，那套逐卡进场作用不到任何可见元素；
+   对应的 IntersectionObserver + --d 交错也在 app.js 里删了。
+   --d 这个变量仍然有用：空间地图的方块入场交错还在用它，别一起删。） */
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes shimmer { from { background-position: 0 0; } to { background-position: 46px 0; } }
 @keyframes breathe { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
@@ -617,7 +680,6 @@ html[data-theme="dark"] body ::selection { background: rgba(169,126,36,.45); }
 /* ---------- 减动效：全部静止，内容直出 ---------- */
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
-  .reveal { opacity: 1 !important; transform: none !important; }
   html { scroll-behavior: auto; }
 }
 
@@ -673,7 +735,7 @@ html.ds-anim body { animation: ds-settle 0.36s ease-out both; }
 .danger-btn.mini { padding: 3px 12px; font-size: 12.5px; border-radius: 8px; }
 .danger-btn.armed {
   background: linear-gradient(160deg, #a93226, #7c1f16); color: #fbe9e4;
-  border-color: rgba(169,50,38,.6); animation: arm-pulse 1.1s var(--eq) infinite;
+  border-color: rgba(169,50,38,.6); animation: arm-pulse 1.16s var(--eq) infinite;
 }
 
 /* ============================================================
@@ -738,9 +800,16 @@ html.ds-anim body { animation: ds-settle 0.36s ease-out both; }
 /* 下钻：被点的那一格先长大铺满画布（JS 按它的位置算 transform），其余淡出 */
 #tm-svg.tm-zoom .tm-cell:not(.hot) { opacity: 0; }
 
-.tm-cell:focus-visible { outline: none; }
+/* 焦点环无条件绘制：原来只是把默认 outline 关掉、靠 rect.tm-l 画环，
+   而 tm-l 只给"够大"的格子画（app.js 的 big 条件），小格子 Tab 得到却毫无指示。
+   现在改画在每格都有的 rect.tm-f 上（描边加粗改色），外加一圈 drop-shadow 光晕，
+   两者都与格子大小无关。 */
+.tm-cell:focus-visible { outline: none; filter: drop-shadow(0 0 3px var(--gold)); }
+.tm-cell:focus-visible rect.tm-f { stroke: var(--ink); stroke-width: 3; }
 .tm-cell:focus-visible rect.tm-l { stroke: var(--ink); stroke-width: 2; }
 .tm-empty { fill: var(--ink-3); font-size: 15px; text-anchor: middle; }
+/* 下钻后焦点交还给容器（tabindex="-1"）：容器自己不该画焦点环，画的是里面被选中的格子 */
+#tm-svg:focus, #brow-body:focus { outline: none; }
 
 .tm-tip {
   position: absolute; z-index: 5; pointer-events: none; display: flex; flex-direction: column;
@@ -790,11 +859,15 @@ html.ds-anim body { animation: ds-settle 0.36s ease-out both; }
   transition: background-color .2s ease, border-color .2s ease;
 }
 .nav-item .no { font: 600 10px/1.8 var(--num); color: var(--ink-3); letter-spacing: .02em; text-align: right; }
-.nav-item .tx { min-width: 0; display: grid; grid-template-rows: auto 0fr; transition: grid-template-rows .3s cubic-bezier(.23,1,.32,1); }
+/* 悬停展开那一行小字：折叠/展开本身靠 grid-template-rows，但它**不做过渡**——
+   过渡 grid-template-rows 等于每帧重排整条目录栏（鼠标扫过每一项都在重排）。
+   现在只保留"瞬间折叠/展开"，动的东西只有下面 .sub 的 opacity/transform 和 .ttl 的 transform。 */
+.nav-item .tx { min-width: 0; display: grid; grid-template-rows: auto 0fr; }
 .nav-item .ttl {
   font-size: 13.5px; font-weight: 500; letter-spacing: .01em; color: var(--ink-2);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  transition: color .2s ease, padding-left .2s ease;
+  /* 原来是过渡 padding-left：那也是布局。换成 translateX：只走合成，宽度不变（省略号照旧） */
+  transition: color .2s ease, transform .2s ease;
 }
 .nav-item .sub {
   min-height: 0; overflow: hidden; opacity: 0; transform: translateY(-3px);
@@ -803,7 +876,7 @@ html.ds-anim body { animation: ds-settle 0.36s ease-out both; }
 }
 .nav-item:hover { background: color-mix(in srgb, var(--gold) 9%, transparent); }
 .nav-item:hover .tx { grid-template-rows: auto 1fr; }
-.nav-item:hover .ttl { color: var(--accent-deep); padding-left: .5rem; font-weight: 700; }
+.nav-item:hover .ttl { color: var(--accent-deep); font-weight: 700; transform: translateX(.5rem); }
 .nav-item:hover .sub { opacity: 1; transform: none; }
 .nav-item.cur { background: color-mix(in srgb, var(--gold) 13%, transparent); border-left-color: var(--gold); }
 .nav-item.cur .ttl { color: var(--accent-deep); font-weight: 700; }
@@ -812,6 +885,7 @@ html.ds-anim body { animation: ds-settle 0.36s ease-out both; }
   align-self: start; margin-top: 1px; border-radius: 999px; border: 1px solid var(--line-2);
   background: color-mix(in srgb, var(--bg-0) 55%, transparent); color: var(--ink-3);
   padding: 0 6px; font: 600 10.5px/1.7 var(--num); white-space: nowrap;
+  font-variant-numeric: tabular-nums;   /* 扫描时这里是 37%：等宽数字免得整条目录栏跟着抖 */
   transition: transform .2s ease, color .2s ease, border-color .2s ease;
 }
 .nav-item:hover .badge { transform: translateX(-2px); border-color: var(--gold-soft); color: var(--ink-2); }

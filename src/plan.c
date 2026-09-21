@@ -1,12 +1,18 @@
+/* 扫描计划：三模式生成"扫哪里、跳哪里"。
+ *   full   = 全部本地固定盘（Windows 枚举 DRIVE_FIXED 盘符；POSIX 就是 "/"）
+ *   quick  = 平台定义的"主要位置"但跳过系统目录
+ *            （Windows: C:\ 但整棵跳过 C:\Windows\；POSIX: / 但跳过 /proc /usr /var/lib…）
+ *   custom = 用户指定的 1 个目录（原样回显，不归一化）
+ * 计划 JSON（--plan 验收格式 v1）：
+ *   {"roots":["C:\\"],"excluded":["C:\\Windows\\"]}
+ *
+ * 平台差异（枚举盘符、快速模式的跳过清单、回收站路径）都在 plat_* 里，
+ * 这个文件只负责"组织成一张计划表"这件与平台无关的事。 */
 #include "plan.h"
-#include "fsutil.h"
-#include <windows.h>
+#include "plat.h"
+#include "pathutil.h"
 #include <stdlib.h>
 #include <string.h>
-
-/* quick 模式跳过的系统目录：整棵 C:\Windows 不进（拍板 3）。
- * 前缀匹配在扫描层做，规则=目录全路径等于前缀或前缀+\"，大小写不敏感。 */
-static const char *const QUICK_EXCLUDED[] = { "C:\\Windows\\" };
 
 static char *dup_str(const char *s)
 {
@@ -14,22 +20,6 @@ static char *dup_str(const char *s)
     char *d = (char *)malloc(n);
     if (d) memcpy(d, s, n);
     return d;
-}
-
-/* UTF-8 路径绝对化（失败返回 NULL）。
- * 排除前缀必须绝对化：扫描层是拿"根绝对路径 + 相对段"去比对的，
- * 自定义扫描的根常常是 "build/xxx" 这种相对写法，不绝对化就永远比不中。 */
-static char *abs_utf8(const char *utf8)
-{
-    wchar_t *w = fs_utf8_to_utf16(utf8, -1);
-    if (!w) return NULL;
-    size_t need = GetFullPathNameW(w, 0, NULL, NULL);
-    wchar_t *wa = need ? (wchar_t *)malloc((need + 2) * sizeof(wchar_t)) : NULL;
-    char *out = NULL;
-    if (wa && GetFullPathNameW(w, (DWORD)need + 2, wa, NULL)) out = fs_utf16_to_utf8(wa);
-    free(wa);
-    free(w);
-    return out;
 }
 
 static int plan_push(char ***arr, int *n, const char *s)
@@ -49,20 +39,28 @@ ScanPlan *plan_build(const char *mode, const char *custom_root)
     ScanPlan *p = (ScanPlan *)calloc(1, sizeof(ScanPlan));
     if (!p) return NULL;
     if (strcmp(mode, "full") == 0) {
-        wchar_t buf[1024];
-        DWORD n = GetLogicalDriveStringsW(1024, buf);
-        if (n == 0 || n > 1024) { free(p); return NULL; }
-        for (DWORD i = 0; buf[i]; i += wcslen(buf + i) + 1) {
-            if (GetDriveTypeW(buf + i) != DRIVE_FIXED) continue;
-            char *u = fs_utf16_to_utf8(buf + i); /* "C:\"（含尾反斜杠） */
-            if (!u || plan_push(&p->roots, &p->nroots, u) != 0) { free(u); plan_free(p); return NULL; }
-            free(u);
+        char **roots = NULL;
+        int nroots = 0;
+        if (plat_fixed_roots(&roots, &nroots) != 0) { free(p); return NULL; }
+        for (int i = 0; i < nroots; i++) {
+            if (plan_push(&p->roots, &p->nroots, roots[i]) != 0) {
+                plat_free_roots(roots, nroots);
+                plan_free(p);
+                return NULL;
+            }
         }
+        plat_free_roots(roots, nroots);
         if (p->nroots < 1) { plan_free(p); return NULL; }
     } else if (strcmp(mode, "quick") == 0) {
-        if (plan_push(&p->roots, &p->nroots, "C:\\") != 0) { plan_free(p); return NULL; }
-        for (int i = 0; i < (int)(sizeof(QUICK_EXCLUDED) / sizeof(QUICK_EXCLUDED[0])); i++)
-            if (plan_push(&p->excluded, &p->nexcluded, QUICK_EXCLUDED[i]) != 0) { plan_free(p); return NULL; }
+        char *root = NULL;
+        char **ex = NULL;
+        int nex = 0;
+        if (plat_quick_plan(&root, &ex, &nex) != 0) { plan_free(p); return NULL; }
+        int rc = plan_push(&p->roots, &p->nroots, root);
+        free(root);
+        for (int i = 0; i < nex && rc == 0; i++) rc = plan_push(&p->excluded, &p->nexcluded, ex[i]);
+        plat_free_roots(ex, nex);
+        if (rc != 0) { plan_free(p); return NULL; }
     } else if (strcmp(mode, "custom") == 0) {
         if (!custom_root || !custom_root[0]) { plan_free(p); return NULL; }
         if (plan_push(&p->roots, &p->nroots, custom_root) != 0) { plan_free(p); return NULL; }
@@ -74,22 +72,22 @@ ScanPlan *plan_build(const char *mode, const char *custom_root)
      * 为什么是"跳过"而不是"事后过滤"：用户把东西移进回收站，就是认为它"已经删了"。
      * 扫描再把回收站里的内容算进总大小、占用排行、三盏灯，用户就会看到
      * "我明明删了它还在"——最伤信任的一种表现。回收站自己的占用由「回收站」卡片
-     * 走系统接口（SHQueryRecycleBin）单独报，跟扫描结果不混在一起。
-     * 顺带还快一点：回收站里经常躺着好几个 GB。 */
+     * 走系统接口单独报，跟扫描结果不混在一起。
+     * 顺带还快一点：回收站里经常躺着好几个 GB。
+     * 回收站的具体路径各平台不同（Windows 每个盘一个 $Recycle.Bin；
+     * POSIX 是 home 回收站 + macOS 废纸篓），由 plat_trash_exclude_dirs 给出。 */
     for (int i = 0; i < p->nroots; i++) {
-        char *rootabs = abs_utf8(p->roots[i]);      /* 见 abs_utf8 的注释：必须绝对化 */
+        /* 排除前缀必须绝对化：扫描层是拿"根绝对路径 + 相对段"去比对的，
+         * 自定义扫描的根常常是 "build/xxx" 这种相对写法，不绝对化就永远比不中。 */
+        char *rootabs = plat_abs_path(p->roots[i]);
         const char *base = rootabs ? rootabs : p->roots[i];
-        size_t rl = strlen(base);
-        const char *tail = "$Recycle.Bin\\";
-        int need_sep = (rl > 0 && base[rl - 1] != '\\' && base[rl - 1] != '/');
-        char *ex = (char *)malloc(rl + 2 + strlen(tail));
-        if (!ex) { free(rootabs); plan_free(p); return NULL; }
-        memcpy(ex, base, rl);
-        size_t at = rl;
-        if (need_sep) ex[at++] = '\\';
-        strcpy(ex + at, tail);
-        int rc = plan_push(&p->excluded, &p->nexcluded, ex);
-        free(ex);
+        char **ex = NULL;
+        int nex = 0;
+        int rc = 0;
+        if (plat_trash_exclude_dirs(base, &ex, &nex) == 0) {
+            for (int k = 0; k < nex && rc == 0; k++) rc = plan_push(&p->excluded, &p->nexcluded, ex[k]);
+            plat_free_roots(ex, nex);
+        }
         free(rootabs);
         if (rc != 0) { plan_free(p); return NULL; }
     }

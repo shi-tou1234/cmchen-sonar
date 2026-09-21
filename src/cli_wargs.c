@@ -1,10 +1,14 @@
 #include "cli_wargs.h"
-#include <windows.h>
+#include "plat.h"
 #include <stdlib.h>
 #include <string.h>
 
-int args_parse(Args *a)
+#if DS_OS_WINDOWS
+#include <windows.h>
+
+int args_parse(Args *a, int argc, char **argv)
 {
+    (void)argc; (void)argv;
     int wn = 0;
     LPWSTR *wv = CommandLineToArgvW(GetCommandLineW(), &wn);
     if (!wv || wn <= 0) return 0;
@@ -21,6 +25,25 @@ int args_parse(Args *a)
     LocalFree(wv);
     return 1;
 }
+
+#else
+
+int args_parse(Args *a, int argc, char **argv)
+{
+    if (argc <= 0 || !argv) return 0;
+    a->argc = argc;
+    a->argv = (char **)calloc((size_t)argc, sizeof(char *));
+    if (!a->argv) return 0;
+    for (int i = 0; i < argc; i++) {
+        size_t l = strlen(argv[i]);
+        a->argv[i] = (char *)malloc(l + 1);
+        if (!a->argv[i]) { args_free(a); return 0; }
+        memcpy(a->argv[i], argv[i], l + 1);
+    }
+    return 1;
+}
+
+#endif
 
 void args_free(Args *a)
 {

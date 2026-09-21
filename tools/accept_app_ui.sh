@@ -46,6 +46,6 @@ cat build/_appui_result.json | tail -20
 [ ! -d "$PROBE" ] && ok app_delete_worked || bad app_delete_worked
 
 taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
-rm -rf "$ROOT"
+rm -rf "$ROOT" build/_appui.log build/_appui_result.json
 echo
 if [ "$FAIL" = "0" ]; then echo "APP UI ACCEPT PASS ($PASS)"; else echo "APP UI ACCEPT FAILED: $FAIL (pass=$PASS)"; exit 1; fi

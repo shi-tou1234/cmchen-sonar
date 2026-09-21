@@ -1,6 +1,5 @@
 #include "snap.h"
-#include "fsutil.h"
-#include <windows.h>
+#include "plat.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -69,9 +68,7 @@ int snap_save(const Scanner *s, const char *path_utf8)
     }
     uint32_t crc = crc32_upd(0xFFFFFFFF, blob, total - 4) ^ 0xFFFFFFFF;
     memcpy(blob + total - 4, &crc, 4);
-    wchar_t *wp = fs_utf8_to_utf16(path_utf8, -1);
-    FILE *f = wp ? _wfopen(wp, L"wb") : NULL;
-    free(wp);
+    FILE *f = plat_fopen(path_utf8, "wb");
     int rc = SNAP_IO;
     if (f) {
         rc = (fwrite(blob, 1, total, f) == total) ? SNAP_OK : SNAP_IO;
@@ -86,9 +83,7 @@ int snap_save(const Scanner *s, const char *path_utf8)
 Scanner *snap_load(const char *path_utf8, int *err)
 {
     if (err) *err = SNAP_OK;
-    wchar_t *wp = fs_utf8_to_utf16(path_utf8, -1);
-    FILE *f = wp ? _wfopen(wp, L"rb") : NULL;
-    free(wp);
+    FILE *f = plat_fopen(path_utf8, "rb");
     if (!f) { if (err) *err = SNAP_IO; return NULL; }
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
@@ -267,9 +262,7 @@ int snap_diff_json(const Scanner *a, const Scanner *b, const char *path_utf8)
         else o->used = 1;
     }
     for (int i = 0; i < A.n; i++) if (!A.v[i].used) removed[nr++] = A.v[i];
-    wchar_t *wp = fs_utf8_to_utf16(path_utf8, -1);
-    FILE *f = wp ? _wfopen(wp, L"wb") : NULL;
-    free(wp);
+    FILE *f = plat_fopen(path_utf8, "wb");
     if (!f) { free(added); free(removed); free(changed); free_map(&A); free_map(&B); return SNAP_IO; }
     fputs("{\"v\":1,", f);
     json_arr(f, "added", added, na, 0, NULL); fputc(',', f);

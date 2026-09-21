@@ -26,7 +26,8 @@ echo "probe" > "$ROOT/proj/cache/temp/note.txt"
 
 DS_NO_OPEN=1 ./build/cmchen-sonar.exe --serve --port 0 --root "$ROOT" > build/_ui.log 2>&1 &
 SRV=$!
-trap 'kill $SRV 2>/dev/null' EXIT
+# 收尾一定清：Edge 的用户数据目录有几十 MB，只清开头的话每跑一次就留一份
+trap 'kill $SRV 2>/dev/null; rm -rf "$PROFILE"' EXIT
 PORT=""
 for i in $(seq 1 50); do
   PORT=$(grep -o "127.0.0.1:[0-9]*" build/_ui.log 2>/dev/null | head -1 | cut -d: -f2)
