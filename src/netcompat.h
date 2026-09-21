@@ -22,6 +22,7 @@ typedef SOCKET plat_socket;
 #else
 #  include <sys/types.h>
 #  include <sys/time.h>   /* struct timeval：SO_RCVTIMEO 要用 */
+#  include <sys/select.h> /* select / fd_set / FD_ZERO / FD_SET：sys/socket.h 不保证带进来 */
 #  include <sys/socket.h>
 #  include <netinet/in.h>
 #  include <netinet/tcp.h>

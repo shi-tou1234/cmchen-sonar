@@ -230,6 +230,22 @@ static char *lower_slash(const char *path)
  * 云端 GCC 直接当错误；而且返回值是从 int 截断出来的指针，实打实的 UB）。 */
 /* 大小写不敏感的比较（原来用的是 Windows 的 _stricmp / _strnicmp，POSIX 上不存在）。
  * 路径比较必须大小写不敏感：Windows 上 "C:/Windows" 与 "c:/windows" 是同一个位置。 */
+/* 逐行切分（就地写 ' '，跳过空行），从 buf 的 *pos 处继续。
+ * 为什么自己写：原来用的是 strtok_s —— 那是微软的 secure-CRT / C11 Annex K 函数，
+ * glibc 与 macOS 上根本不存在（那边叫 strtok_r）。为一个换行切分去认两套名字不值，
+ * 而且这套代码是三平台共用的。 */
+static char *next_line(char *buf, size_t *pos)
+{
+    while (buf[*pos]) {
+        char *line = buf + *pos;
+        char *nl = strchr(line, '\n');
+        if (nl) { *nl = 0; *pos = (size_t)(nl - buf) + 1; }
+        else *pos = strlen(buf);
+        if (line[0]) return line;
+    }
+    return NULL;
+}
+
 static int ci_eq(const char *a, const char *b)
 {
     for (; *a && *b; a++, b++)
@@ -467,17 +483,16 @@ static void emit_trash_status(SB *out)
     else sb_json_str(out, ds_trash_code_name(code));
     sb_add(out, ",\"error\":");
     sb_json_str(out, msg);
-    /* 是谁占着它：删不掉时才有，最多 3 个进程名（Restart Manager，只查不杀） */
+    /* 是谁占着它：删不掉时才有，最多 3 个进程名（Restart Manager / lsof，只查不杀） */
     if (hold[0]) {
         sb_add(out, ",\"holders\":[");
-        char *ctx = NULL;
-        char *line = strtok_s(hold, "\n", &ctx);
+        size_t pos = 0;
+        char *line;
         int firsth = 1;
-        while (line) {
+        while ((line = next_line(hold, &pos)) != NULL) {
             if (!firsth) sb_add(out, ",");
             sb_json_str(out, line);
             firsth = 0;
-            line = strtok_s(NULL, "\n", &ctx);
         }
         sb_add(out, "]");
     }
@@ -2395,14 +2410,13 @@ int web_serve(int port, const char *autostart_root_utf8)
                     sb_add(&out, num);
                     sb_add(&out, ",\"recent\":[");
                     if (g_srv.scanning && g_srv.recent[0]) {
-                        char *ctx = NULL;
-                        char *line = strtok_s(g_srv.recent, "\n", &ctx);
+                        size_t pos = 0;
+                        char *line;
                         int firstn = 1;
-                        while (line) {
+                        while ((line = next_line(g_srv.recent, &pos)) != NULL) {
                             if (!firstn) sb_add(&out, ",");
                             firstn = 0;
                             sb_json_str(&out, line);
-                            line = strtok_s(NULL, "\n", &ctx);
                         }
                     }
                     sb_add(&out, "]");

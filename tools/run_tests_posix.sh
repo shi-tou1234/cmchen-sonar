@@ -18,9 +18,20 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL $1"; }
 say() { echo "--- $1"; }
 
 EXE=./build/cmchen-sonar
+mkdir -p build   # 后面要把构建/测试日志写进去，先确保目录在
 
 say "build"
-if make -s >/dev/null 2>&1 && [ -x "$EXE" ]; then ok build_posix; else bad build_posix; fi
+# 构建失败必须把编译器原话打出来（原来这里是 make -s >/dev/null 2>&1，把报错全吞了，
+# CI 日志里只剩一句 FAIL build_posix —— 排查一次要重跑一整轮 CI）。
+make > build/rt_make.log 2>&1
+if [ -x "$EXE" ]; then
+  ok build_posix
+else
+  bad build_posix
+  echo "--- 构建失败，make 输出（末尾 60 行）---"
+  tail -60 build/rt_make.log
+  echo "--- 完整日志见 build/rt_make.log ---"
+fi
 
 say "P1 fixture 扫描口径（与 Windows 同一份 manifest）"
 python3 tools/make_fixture.py >/dev/null 2>&1 || bad fixture_gen

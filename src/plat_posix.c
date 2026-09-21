@@ -403,12 +403,7 @@ static const char *home_dir(void)
     return NULL;
 }
 
-/* $XDG_DATA_HOME/Trash，默认 ~/.local/share/Trash */
-static char *trash_dir_for(const char *base_data_home)
-{
-    return path_join(base_data_home, "Trash");
-}
-
+/* $XDG_DATA_HOME（默认 ~/.local/share）——回收站就建在它下面的 Trash/ */
 static char *xdg_data_home(void)
 {
     const char *x = getenv("XDG_DATA_HOME");
@@ -546,19 +541,25 @@ int plat_random_bytes(void *buf, size_t n)
 
 int plat_open_recycle_bin(void)
 {
-    /* POSIX 没有"回收站"这个系统虚拟文件夹，能打开的就是回收站目录本身 */
-    char *home = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
-    if (!home) return 0;
+    /* POSIX 没有"回收站"这个系统虚拟文件夹，能打开的就是回收站目录本身。
+     * 注意这里用 plat_stat 而不是某个叫 is_dir 的本地助手——那个助手是 trash_posix.c
+     * 里的 static，在这个文件里根本看不见（这就是 v2.0.1 让 ubuntu/macOS 构建全红的原因：
+     * 隐式声明，本地编不到所以没人发现）。 */
+    const char *h = getenv("HOME");
+    if (!h || !h[0]) return 0;
     char *cands[2];
     size_t n = 0;
-    char *a = path_join(home, ".local/share/Trash");
-    char *b = path_join(home, ".Trash");
-    free(home);
+    char *a = path_join(h, ".local/share/Trash");
+    char *b = path_join(h, ".Trash");
     if (a) cands[n++] = a;
     if (b) cands[n++] = b;
     int ok = 0;
     for (size_t i = 0; i < n; i++) {
-        if (is_dir(cands[i])) { ok = plat_open_path(cands[i]); break; }
+        int isdir = 0;
+        if (plat_stat(cands[i], NULL, &isdir, NULL) && isdir) {
+            ok = plat_open_path(cands[i]);
+            break;
+        }
     }
     for (size_t i = 0; i < n; i++) free(cands[i]);
     return ok;

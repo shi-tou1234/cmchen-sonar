@@ -9,7 +9,18 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL $1"; }
 say() { echo "--- $1"; }
 
 say "build"
-if cmd //c forge.bat cli 2>&1 | grep -q BUILD_OK; then ok build_cli; else bad build_cli; fi
+# 构建失败时必须把编译器原话打出来：原来这里是 `| grep -q BUILD_OK`，一旦编不过，
+# 日志里只剩一句 FAIL build_cli，后面的测试还会因为"exe 不存在"全线报错，
+# 看上去像"所有东西都坏了"，而真正的原因（哪一行、什么错）一个字都看不到。
+cmd //c forge.bat cli > build/rt_build.log 2>&1
+if grep -q BUILD_OK build/rt_build.log; then
+  ok build_cli
+else
+  bad build_cli
+  echo "--- 构建失败，编译器输出（末尾 60 行）---"
+  tail -60 build/rt_build.log
+  echo "--- 完整日志见 build/rt_build.log ---"
+fi
 
 say "T1 fixture scan"
 python tools/make_fixture.py >/dev/null || bad fixture_gen
@@ -113,7 +124,13 @@ CreateDirectoryW|GetLogicalDriveStringsW|GetDriveTypeW|GetDiskFreeSpaceExW|SHFil
 SHQueryRecycleBinW|ShellExecute|GetModuleFileNameW|GetTempPathA|WaitForSingleObject|CreateThread|
 CloseHandle|Interlocked\w*|CRITICAL_SECTION|InitializeCriticalSection|GetTickCount64|WSAStartup|
 WSACleanup|closesocket|WideCharToMultiByte|MultiByteToWideChar|CommandLineToArgvW|LocalFree|
-BCrypt\w*|SecureZeroMemory|CreateEventW|_wfopen|_strdup|_stricmp|_strnicmp|_fseeki64|_ftelli64)\b"""
+BCrypt\w*|SecureZeroMemory|CreateEventW|_wfopen|_fseeki64|_ftelli64|
+# 微软专属的"安全版" libc 与下划线前缀函数：glibc / macOS 上一个都没有。
+# strtok_s 就是这么漏过去的——它连 include 都不需要，只在 Windows 上恰好被声明。
+strtok_s|_snprintf|_snwprintf|sprintf_s|strcpy_s|strncpy_s|strcat_s|memcpy_s|fopen_s|freopen_s|
+sscanf_s|gets_s|localtime_s|gmtime_s|strerror_s|strnlen_s|_strdup|_stricmp|_strnicmp|_putenv|_putenv_s|
+_getcwd|_access|_mkdir|_unlink|_rmdir|_popen|_pclose|_beginthreadex|_endthreadex|_fullpath|_splitpath|
+_findfirst|_findnext|_findclose)\b"""
 rx = re.compile(SYMS, re.X)
 bad = []
 for name in PORTABLE:
