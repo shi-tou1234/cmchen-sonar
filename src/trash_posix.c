@@ -108,14 +108,21 @@ static char *resolve_trash_dir(const char *abs)
     struct stat sh, sf;
     int ok = stat(ht, &sh) == 0;
     if (!ok) {
-        /* home 回收站还不存在：用它的父目录（~/.local/share）判断设备 */
+        /* home 回收站还不存在：逐级往上找最近存在的祖先来判设备。
+         * 原来只回退一级（~/.local/share），但像 CI 里 XDG_DATA_HOME 指向的
+         * 目录已存在而 Trash/ 还没建时，一级回退 stat 仍然失败 → 直接判
+         * "无回收站"拒绝删除。可回收站本来就该在首次使用时创建——
+         * 祖先在、设备同，就该往下走（后面 mkdir_p 会把它建出来）。 */
         char *parent = strdup(ht);
-        if (parent) {
+        while (parent && !ok) {
             char *slash = strrchr(parent, '/');
-            if (slash) *slash = 0;
+            if (!slash) break;
+            if (slash == parent) parent[1] = 0;   /* 剩 "/"：根一定在 */
+            else *slash = 0;
             ok = stat(parent, &sh) == 0;
-            free(parent);
+            if (slash == parent) break;
         }
+        free(parent);
     }
     free(ht);
     if (!ok || stat(abs, &sf) != 0) return NULL;

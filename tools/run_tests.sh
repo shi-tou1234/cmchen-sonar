@@ -28,7 +28,7 @@ fi
 say "T1 fixture scan"
 python tools/make_fixture.py >/dev/null || bad fixture_gen
 ./build/cmchen-sonar.exe --dump-json "tests/fixture_data/fixture" build/rt_dump.json >/dev/null || bad dump_run
-if python tools/fixture_check.py build/rt_dump.json >/dev/null 2>&1; then ok fixture_check 15; else bad fixture_check; fi
+if python tools/fixture_check.py build/rt_dump.json > build/rt_fxchk.log 2>&1; then ok fixture_check 15; else bad fixture_check; echo "--- fixture_check 差异（前 40 行）---"; head -40 build/rt_fxchk.log; fi
 
 say "T1.5 plan modes"
 if python tests/test_plan_check.py build/cmchen-sonar.exe >/dev/null 2>&1; then ok plan_check 5; else bad plan_check; fi

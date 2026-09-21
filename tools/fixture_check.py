@@ -92,8 +92,11 @@ def main():
     bad = 0
     checked = 0
     for rel, n in nodes.items():
-        if not rel or n.get("dir"):
-            continue  # 只比文件；目录/junction 的 stat 大小无口径意义
+        if not rel or n.get("dir") or n.get("trunc"):
+            continue  # 只比真实文件；目录/junction/符号链接的 stat 大小无口径意义
+            # （trunc 必须排除：p.stat() 会跟随符号链接——Windows junction 跟随后
+            #  目录 st_size=0 恰好与 dump 的 0 对上，POSIX symlink 跟随后是目录的
+            #  inode 大小，与链接自身的 1 字节对不上。这不是扫描器的错，是判卷口径错。）
         p = fdir / rel
         try:
             real = p.stat().st_size

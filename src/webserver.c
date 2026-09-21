@@ -729,8 +729,9 @@ static int cleanup_run_state(void)
 {
     plat_atomic_set(&g_srv.scan_stop, 1);
     if (g_srv.scan_th_valid) {
-        if (plat_thread_join(&g_srv.scan_th, 5000) != 1) return 0;   /* 没停就别释放 */
-        g_srv.scan_th_valid = 0;
+        int jr = plat_thread_join(&g_srv.scan_th, 5000);
+        if (jr == 0) return 0;   /* 真超时没停：下一圈再试 */
+        g_srv.scan_th_valid = 0; /* 1=已回收；-1=上一圈超时后已放弃句柄，不能再当阻塞理由 */
     }
     plat_mutex_lock(&g_srv.lock);
     free_results_locked();

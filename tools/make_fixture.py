@@ -200,6 +200,20 @@ def main():
     if "locked" not in [d for d in denied]:
         how = "icacls" if IS_WIN else "chmod 000"
         print(f"FATAL: locked 未被拒绝访问，{how} 未生效（POSIX 下别用 root 跑验收）", file=sys.stderr)
+        # 诊断段：CI 的 Windows runner 上出现过 icacls 返回 0 但 scandir 仍能列出 locked
+        # 的情况（本机正常）。失败原因隔着 capture_output 看不见——把原始输出打全，
+        # 下一轮 CI 日志才有得分析，别再猜。
+        if IS_WIN:
+            lk = ROOT / "locked"
+            for cmd in (["icacls", str(lk)], ["whoami", "/user"], ["whoami", "/groups"]):
+                r = subprocess.run(cmd, capture_output=True)
+                print(f"[diag] {' '.join(cmd)} -> rc={r.returncode}", file=sys.stderr)
+                print(r.stdout.decode(errors="replace"), file=sys.stderr)
+            try:
+                n = len(list(os.scandir(lk)))
+                print(f"[diag] scandir(locked) 成功列出 {n} 项（拒绝未生效）", file=sys.stderr)
+            except OSError as e:
+                print(f"[diag] scandir(locked) -> {e!r}", file=sys.stderr)
         return 1
     import hashlib
     node_size, subtree = expected_nodes(files, dirs, denied, trunc)

@@ -37,48 +37,91 @@
 #  include <sys/proc.h>   /* struct kinfo_proc 与 P_TRACED：sysctl.h 不保证带进来 */
 #endif
 
-/* ==================== 线程 ==================== */
+/* ==================== 线程 ====================
+ * POSIX 没有"带超时的 join"（pthread_timedjoin_np 是 glibc 扩展，macOS 没有）。
+ * 原实现"睡满 timeout 再 detach"有个致命缺陷：线程明明已经结束也返回 0（超时），
+ * 而 webserver 的退出清理要见到 1 才肯清理——于是告别信/心跳超时后主循环
+ * 无限重试 cleanup，服务永远退不出去（CI 的 bye_exits 红就是这么来的）。
+ * 现在用 trampoline + 完成标志把契约（1=已结束 0=超时 -1=出错）做真。 */
+typedef struct {
+    pthread_t   th;
+    PlatThreadFn fn;
+    void       *arg;
+    volatile int done;    /* trampoline 跑完业务函数后置 1 */
+    volatile int owner;   /* 1=句柄方负责回收；0=已放弃，trampoline 自行 free */
+} PosixThread;
+
+static void *thread_trampoline(void *p)
+{
+    PosixThread *pt = (PosixThread *)p;
+    pt->fn(pt->arg);
+    __atomic_store_n(&pt->done, 1, __ATOMIC_RELEASE);
+    if (__atomic_load_n(&pt->owner, __ATOMIC_ACQUIRE) == 0) free(pt);
+    return NULL;
+}
+
 int plat_thread_start(PlatThread *t, PlatThreadFn fn, void *arg)
 {
     if (!t) return 0;
-    pthread_t th;
-    if (pthread_create(&th, NULL, fn, arg) != 0) return 0;
-    memcpy(&t->h, &th, sizeof th);   /* pthread_t 可能比 intptr_t 小，用 memcpy 避免类型双关告警 */
+    PosixThread *pt = (PosixThread *)malloc(sizeof *pt);
+    if (!pt) return 0;
+    pt->fn = fn;
+    pt->arg = arg;
+    pt->done = 0;
+    pt->owner = 1;
+    if (pthread_create(&pt->th, NULL, thread_trampoline, pt) != 0) {
+        free(pt);
+        return 0;
+    }
+    t->h = (intptr_t)pt;
     return 1;
 }
 
-void plat_thread_dispose(PlatThread *t) { if (t) t->h = 0; }
+/* 共同的"放弃"路径：置 owner=0 后线程结束时 trampoline 自己 free。
+ * 之后绝不再碰 pt（竞态窗口里 trampoline 可能已经 free 了它）。 */
+static void thread_abandon(PlatThread *t)
+{
+    PosixThread *pt = (PosixThread *)t->h;
+    __atomic_store_n(&pt->owner, 0, __ATOMIC_RELEASE);
+    pthread_detach(pt->th);
+    t->h = 0;
+}
+
+void plat_thread_dispose(PlatThread *t)
+{
+    if (!t || !t->h) return;
+    thread_abandon(t);
+}
 
 int plat_thread_join(PlatThread *t, int timeout_ms)
 {
     if (!t || !t->h) return -1;
-    pthread_t th;
-    memcpy(&th, &t->h, sizeof th);
+    PosixThread *pt = (PosixThread *)t->h;
     if (timeout_ms < 0) {
-        int r = pthread_join(th, NULL);
+        int r = pthread_join(pt->th, NULL);
         t->h = 0;
+        free(pt);
         return r == 0 ? 1 : -1;
     }
-    /* POSIX 没有"带超时的 join"。这里用轮询 + 原子标志做不到（线程已结束但未 join 无法探知），
-     * 所以带超时的等待退化成"最多等 timeout_ms，到了就放弃 join 并 detach"。
-     * 调用方（webserver 的退出清理）要的正是这个语义：等一小会儿，等不到就不阻塞退出。 */
     int waited = 0;
     while (waited < timeout_ms) {
+        if (__atomic_load_n(&pt->done, __ATOMIC_ACQUIRE)) {
+            pthread_join(pt->th, NULL);   /* 已结束：立即返回 */
+            t->h = 0;
+            free(pt);
+            return 1;
+        }
         plat_sleep_ms(10);
         waited += 10;
     }
-    pthread_detach(th);   /* 放弃等待：交给系统回收，不再 join（避免僵尸） */
-    t->h = 0;
+    thread_abandon(t);   /* 真超时：detach，资源由 trampoline 收尾 */
     return 0;
 }
 
 void plat_thread_detach(PlatThread *t)
 {
     if (!t || !t->h) return;
-    pthread_t th;
-    memcpy(&th, &t->h, sizeof th);
-    pthread_detach(th);
-    t->h = 0;
+    thread_abandon(t);
 }
 
 /* ==================== 互斥量 ==================== */

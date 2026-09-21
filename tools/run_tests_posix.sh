@@ -36,7 +36,7 @@ fi
 say "P1 fixture 扫描口径（与 Windows 同一份 manifest）"
 python3 tools/make_fixture.py >/dev/null 2>&1 || bad fixture_gen
 "$EXE" --dump-json "tests/fixture_data/fixture" build/rt_dump.json >/dev/null 2>&1 || bad dump_run
-if python3 tools/fixture_check.py build/rt_dump.json >/dev/null 2>&1; then ok fixture_check 15; else bad fixture_check; fi
+if python3 tools/fixture_check.py build/rt_dump.json > build/rt_fxchk.log 2>&1; then ok fixture_check 15; else bad fixture_check; echo "--- fixture_check 差异（前 40 行）---"; head -40 build/rt_fxchk.log; fi
 
 say "P2 扫描计划（POSIX：固定盘 = /，quick 跳过系统目录）"
 if python3 - "$EXE" <<'PYEOF'
@@ -56,8 +56,15 @@ for must in ("/proc/", "/sys/", "/usr/"):
     assert must in quick["excluded"], (must, quick["excluded"])
 rc, custom = run_plan("custom", "tests/fixture_data/fixture")
 assert rc == 0 and custom["roots"] == ["tests/fixture_data/fixture"], (rc, custom)
-# 自定义扫描的排除表里必须带上回收站（否则"删了重扫还在"会复发）
-assert any("Trash" in e or ".Trash" in e for e in custom["excluded"]), custom["excluded"]
+# 排除表只收"扫描范围内的回收站"（POSIX 回收站在 HOME 下）。
+# root 在仓库子目录、回收站不在其中 → excluded 必须为空——塞进 root 外的
+# 排除项毫无意义（扫描层拿"根+相对段"比对，永远比不中）。
+assert custom["excluded"] == [], custom["excluded"]
+# 而 root 覆盖 HOME 时，home 回收站必须进排除表（否则"删了重扫还在"会复发）
+import os
+rc, homeplan = run_plan("custom", os.path.expanduser("~"))
+assert rc == 0, (rc, homeplan)
+assert any("Trash" in e or ".Trash" in e for e in homeplan["excluded"]), homeplan["excluded"]
 assert run_plan("custom")[0] != 0, "custom 缺 --root 应报错"
 assert run_plan("bogus")[0] != 0, "坏 mode 应报错"
 PYEOF
