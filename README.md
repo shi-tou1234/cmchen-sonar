@@ -88,7 +88,7 @@
 | winsock 手写 HTTP 服务 | 请求解析/路由/静态资源/JSON 全手写（17 个接口） | 一个 exe 自带界面；只绑 127.0.0.1；随机令牌 + Host 白名单 + CSP 三件套 |
 | 内嵌资源双层加密 | 界面四件套先 gzip，再按**资源名派生**的掩码流逐字节打乱，最后 AES-256-CBC；密钥 32 字节**按公式打散**进一张 256 字节的池子（其余是干扰字节），滑窗扫不出来 | 防「十六进制工具直接扒前端源码」：解开 AES 还有一层掩码，且每份资源的种子各不相同；每次请求现解、**发完立刻擦**（明文在内存里只活那一瞬间） |
 | 应用窗口宿主 | 三平台各一份实现：Windows=WebView2（loader 编进 exe、首跑释放到 %LOCALAPPDATA%，单文件分发）、macOS=NSWindow+WKWebView、Linux=GtkWindow+WebKitGTK；内核/显示环境缺失自动回退到浏览器 | 双击就是一个应用窗口，没有浏览器标签页也没有黑窗；右键菜单与 F12 一并关掉（和防扒界面代码是一路的） |
-| **跨平台平台层（xplat）** | 目录枚举/文件/卷/时钟/随机/哈希/互斥/线程/原子/socket/Shell/控制台全部收口到 `xplat.h` + 每平台一个实现 TU（`xplat_win.c`/`xplat_posix.c`）；AES-256-CBC 与 SHA-256 换成纯 C 实现（FIPS-197 官方向量与生成端 Python 双向对拍）；目录对话框同样三平台一份（IFileDialog/NSOpenPanel/GTK） | 业务代码零系统调用差异，编译期按平台选源文件；物理删除原语仍只在平台层与 `purge.c`/`trash_posix.c`（红线断言三平台共用一份判据） |
+| **跨平台平台层（xplat）** | 把"跟操作系统打交道"的活儿（列目录/读文件/查磁盘/计时/加密/线程/上网/调系统功能）集中到 `xplat.h` 一张接口表，每个平台一个实现文件（`xplat_win.c`/`xplat_posix.c`），编译时按平台挑；AES 与 SHA-256 换成纯 C 实现（官方测试向量 + 生成端 Python 互相对拍）；"选文件夹"对话框同样三平台各一份（IFileDialog/NSOpenPanel/GTK） | 业务代码三平台共用同一份，源码里不再散落系统调用；物理删除函数仍只许出现在平台层与 `purge.c`/`trash_posix.c`（自动检查三个平台跑同一份） |
 | 服务端弹原生文件夹选择窗口 | 浏览器拿不到本机绝对路径，改由本机进程弹 `IFileDialog`（资源管理器风格），弹窗放后台线程、页面轮询结果 | 网页界面也能用上"点一下挑文件夹"，不用手打路径 |
 | 回收站删除流水线 | 路径规整 → 长路径安全的存在性查询 → 回收站可用性预检 → 只读清理重试 → shell 错误码翻译成人话 | "删不掉"从一句内部话变成可对症的六类诊断 |
 | 前端单栏路由 + SVG 树图 | 栏目切换用 View Transitions：**只让内容区淡入淡出（带方向感），目录栏钉住不动**；树图布局在 C 侧算、前端只画（退化块不画不报错、悬停聚焦、放大镜下钻）；**目录的灯由 C 侧走一遍它的子树算出**（按大小取占比最大的那一档，超预算标 approx） | 页面不长、不用滚到底；数字来源单一（前端从不算面积） |
@@ -109,11 +109,11 @@ make clean
 ```
 
 ```bash
-bash tools/run_tests.sh     :: 全量验收（按平台自动分流）：ALL PASS assertions=182 skipped=0
-                               （mac/linux 不含 T9c/T9d 应用窗口真点——那是 Windows 专属探针，
-                                 两边的窗口冒烟在 ci.yml 三平台矩阵里另测）
-bash tools/accept_web.sh    :: 接口与页面 57 项断言（token/Host/安全头/删除作业/永久删除白名单/回收站整棵跳过/
-                              加密资源往返/快照对比；独占锁 holders 探针与真点文件夹对话框仅 Windows）
+bash tools/run_tests.sh     :: 全量验收（脚本会自己认平台挑检查项）：ALL PASS assertions=182 skipped=0
+                               （mac/linux 少两项"应用窗口真开真点"——那套探针只有 Windows 环境跑得了，
+                                 两边的窗口冒烟在 ci.yml 里另外测）
+bash tools/accept_web.sh    :: 接口与页面 57 项断言（令牌/Host/安全头/删除作业/永久删除白名单/回收站整棵跳过/
+                              加密资源往返/快照对比；查占用进程与真弹系统对话框两项只在 Windows 跑）
 bash tools/accept_ui.sh     :: 真实点击验收：headless Edge/Chrome + CDP 真的点两下「移到回收站」，断言按钮拉栓、
                               行标掉、回执弹出、父子行联动、磁盘上真的没了（收尾用 Browser.close，不动你的浏览器）
 bash tools/accept_dup.sh    :: 重复文件「整组只留一份」真点一遍：拉栓 → 组里只剩 1 份 → 磁盘复核
@@ -125,7 +125,7 @@ python tools/test_treemap_api.py :: 空间地图接口的数值性质（Σ面积
                               --selftest 用六种坏响应证明判据自己会红
 ```
 
-需要：**Windows**=MinGW-w64（gcc/windres/mingw32-make）+ Python 3 + Git Bash；**macOS**=Xcode 命令行工具 + Python 3；**Linux**=gcc + make + pkg-config + libgtk-3-dev + libwebkit2gtk-4.1-dev + Python 3。CI 三平台矩阵（`.github/workflows/ci.yml`）push 即跑同一套 run_tests。接口一览：`/api/disks`、`/api/list?path=`、`/api/treemap?path=&n=`、`/api/snap-diff`、`/api/plan`、`/api/report`、`POST /api/scan`（支持 `skipDup`）、`POST /api/scan/stop`（停止扫描）、`/api/status`（含 `recent` 文件流）、`POST /api/trash`（后台作业，回 202）、`GET /api/trash-status`（作业状态，含"是谁占着它"——仅 Windows 查得到具体进程）、`POST /api/trash-idle`（只清没被占用的文件）、`POST /api/purge`（永久删除，仅绿灯）、`POST /api/pick-folder` + `GET /api/pick-folder-status`（弹系统原生文件夹选择窗口）、`/api/recycle(/open)`、`/api/open`；全部要求随机令牌（Cookie / `X-Ds-Token` 头 / query `t=` 任一），无令牌 403。另有两个自检入口：`--plan <mode>` 打印扫描计划、`--assets-info` 把内嵌资源当场解密并报长度与指纹（本地验收与 CI 都用它对账）。
+需要：**Windows**=MinGW-w64（gcc/windres/mingw32-make）+ Python 3 + Git Bash；**macOS**=Xcode 命令行工具 + Python 3；**Linux**=gcc + make + pkg-config + libgtk-3-dev + libwebkit2gtk-4.1-dev + Python 3。推到 GitHub 后，`.github/workflows/ci.yml` 会在 Windows、macOS、Linux 三台机器上各跑一遍同一套验收。接口一览：`/api/disks`、`/api/list?path=`、`/api/treemap?path=&n=`、`/api/snap-diff`、`/api/plan`、`/api/report`、`POST /api/scan`（支持 `skipDup`）、`POST /api/scan/stop`（停止扫描）、`/api/status`（含 `recent` 文件流）、`POST /api/trash`（后台作业，回 202）、`GET /api/trash-status`（作业状态，含"是谁占着它"——仅 Windows 查得到具体进程）、`POST /api/trash-idle`（只清没被占用的文件）、`POST /api/purge`（永久删除，仅绿灯）、`POST /api/pick-folder` + `GET /api/pick-folder-status`（弹系统原生文件夹选择窗口）、`/api/recycle(/open)`、`/api/open`；全部要求随机令牌（Cookie / `X-Ds-Token` 头 / query `t=` 任一），无令牌 403。另有两个自检入口：`--plan <mode>` 打印扫描计划、`--assets-info` 把内嵌资源当场解密并报长度与指纹（本地验收与 CI 都用它对账）。
 
 ## 目录
 
@@ -156,7 +156,7 @@ forge.bat   cli | clean
 - **删除默认只进回收站**；绿灯项额外提供「永久删除」（用户要求），它不经过回收站、不可恢复，服务端按扫描结果二次把关（非绿灯一律 403），全工程的物理删除 API 只允许出现在 `src/purge.c` 一个文件里（有断言盯着）。
 - 双击**不会再闪黑窗**（GUI 子系统构建；命令行模式 `--serve` 的输出照样能重定向，验收脚本依赖它）。
 - **界面窗口三平台三套实现**：Windows=WebView2（Win11 与绝大多数 Win10 自带）、macOS=WKWebView、Linux=WebKitGTK（需 `libwebkit2gtk-4.1-dev`，发行版一般自带运行时）；内核/显示环境缺失时自动回退成「起本机服务 + 用浏览器打开」，功能一样不缺（日志里会打印 `APP_FALLBACK` 说明原因）。
-- **平台间的功能差异（如实说明）**：①「是谁占着它」只查得到 Windows（Restart Manager）——POSIX 的 `unlink` 本来就不怕文件被打开着，busy 场景天然罕见，接口恒回空、前端沿用通用话术；② 隔离目录往返等 Windows 专属断言（独占锁探针、真点系统对话框、PE 明文扫描）只在 Windows 套件里跑；macOS/Linux 的应用窗口冒烟由 ci.yml 三平台矩阵承担（mac 无窗口服务器时按设计回退浏览器模式，同样算活）。
+- **三个平台的两点差别（不藏着）**：① 删除失败时「是谁占着它」只有 Windows 答得上来（用的是系统自带的进程查询）；mac/Linux 上文件开着也照样能删（系统机制本来就不同），基本碰不到"被占用"，所以接口留空、页面说通用的提示。② 查占用进程、真弹系统对话框、扫 exe 内部字节这三项检查只有 Windows 环境做得了，只在 Windows 的验收里跑；mac/Linux 的应用窗口由 ci.yml 里单独的冒烟检查看着（mac 没有图形环境时会自动退回浏览器模式，同样算通过）。
 - 清空回收站请到系统回收站操作。
 - 检测到调试器时程序拒绝启动——界面代码在内存里是明文，不能一边被调试一边解密（这是刻意的，不是故障）。
 
