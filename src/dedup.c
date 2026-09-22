@@ -2,8 +2,8 @@
  * 哈希桶按"精确键"分组（槽内哈希冲突不算同组）。 */
 #include "dedup.h"
 #include "fsutil.h"
+#include "xplat.h"
 #include "xxhash.h"
-#include <windows.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -11,11 +11,11 @@
 #define SAMPLE_BYTES 4096
 
 /* ---------- 停止钩子（见 dedup.h）：stop 标志置位后尽快整批放弃 ---------- */
-static volatile LONG *g_cancel;
-void dup_set_cancel(volatile long *flag) { g_cancel = (volatile LONG *)flag; }
+static volatile int32_t *g_cancel;
+void dup_set_cancel(volatile int32_t *flag) { g_cancel = flag; }
 static int dup_cancelled(void)
 {
-    return g_cancel && InterlockedCompareExchange(g_cancel, 0, 0) != 0;
+    return g_cancel && xatomic_load32(g_cancel) != 0;
 }
 
 typedef struct HK { uint64_t key; int node; struct HK *next; } HK;
@@ -69,77 +69,60 @@ static void slot_members(HK *chain, uint64_t key, IArr *out)
     for (HK *q = chain; q; q = q->next) if (q->key == key) ia_push(out, q->node);
 }
 
-static HANDLE open_ro(const Scanner *s, int node)
+/* 节点 → 只读句柄：rel 路径拼到根上，走平台层打开（占用/不存在返回 NULL） */
+static XFile *open_node(const Scanner *s, int node)
 {
     char *rel = scan_rel_path(s, node);
-    if (!rel) return INVALID_HANDLE_VALUE;
+    if (!rel) return NULL;
     char *full = fs_path_join(scan_abspath(s), rel);
     free(rel);
-    if (!full) return INVALID_HANDLE_VALUE;
-    wchar_t *ext = fs_to_extended(full);
+    if (!full) return NULL;
+    XFile *f = xfile_open_ro(full);
     free(full);
-    if (!ext) return INVALID_HANDLE_VALUE;
-    HANDLE h = CreateFileW(ext, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    free(ext);
-    return h;
-}
-
-static int file_ident(HANDLE h, uint64_t *key)
-{
-    BY_HANDLE_FILE_INFORMATION fi;
-    *key = 0;
-    if (!GetFileInformationByHandle(h, &fi)) return 0;
-    *key = ((uint64_t)fi.dwVolumeSerialNumber << 32) ^
-           ((uint64_t)fi.nFileIndexHigh * 0x9E3779B97F4A7C15ULL) ^ (uint64_t)fi.nFileIndexLow;
-    return 1;
+    return f;
 }
 
 static int sample_hash(const Scanner *s, int node, uint64_t *out)
 {
     uint64_t size = scan_node(s, node)->self;
     if (size == 0) return 0;
-    HANDLE h = open_ro(s, node);
-    if (h == INVALID_HANDLE_VALUE) return 0;
+    XFile *f = open_node(s, node);
+    if (!f) return 0;
     unsigned char buf[SAMPLE_BYTES * 2];
-    size_t got = 0;
-    LARGE_INTEGER zero = { 0 }, off;
-    DWORD rd = 0;
-    SetFilePointerEx(h, zero, NULL, FILE_BEGIN);
-    int ok = ReadFile(h, buf, (DWORD)(size < SAMPLE_BYTES ? size : SAMPLE_BYTES), &rd, NULL) && rd > 0;
+    size_t got = 0, rd = 0;
+    size_t head = size < SAMPLE_BYTES ? (size_t)size : SAMPLE_BYTES;
+    int ok = xfile_pread(f, 0, buf, head, &rd) && rd > 0;
     got = rd;
     if (ok && size > SAMPLE_BYTES) {
-        off.QuadPart = (LONGLONG)(size - SAMPLE_BYTES);
-        ok = SetFilePointerEx(h, off, NULL, FILE_BEGIN) &&
-             ReadFile(h, buf + got, SAMPLE_BYTES, &rd, NULL) && rd > 0;
+        ok = xfile_pread(f, size - SAMPLE_BYTES, buf + got, SAMPLE_BYTES, &rd) && rd > 0;
         got += rd;
     }
     if (ok) *out = XXH64(buf, got, 0x5ED6ULL);
-    CloseHandle(h);
+    xfile_close(f);
     return ok;
 }
 
 static int full_hash(const Scanner *s, int node, uint64_t *out, uint64_t *idkey)
 {
-    HANDLE h = open_ro(s, node);
-    if (h == INVALID_HANDLE_VALUE) return 0;
-    if (idkey && !file_ident(h, idkey)) *idkey = 0;
+    XFile *f = open_node(s, node);
+    if (!f) return 0;
+    if (idkey && !xfile_ident(f, idkey)) *idkey = 0;
     unsigned char *buf = (unsigned char *)malloc(65536);
-    if (!buf) { CloseHandle(h); return 0; }
+    if (!buf) { xfile_close(f); return 0; }
     XXH64_state_t *st = XXH64_createState();
     XXH64_reset(st, 0);
-    LARGE_INTEGER zero = { 0 };
-    SetFilePointerEx(h, zero, NULL, FILE_BEGIN);
+    uint64_t off = 0;
     for (;;) {
-        DWORD rd = 0;
+        size_t rd = 0;
         if (dup_cancelled()) break;   /* 停止要求：大文件读到一半也放下（结果整批作废，见 dup_set_cancel） */
-        if (!ReadFile(h, buf, 65536, &rd, NULL) || rd == 0) break;
+        if (!xfile_pread(f, off, buf, 65536, &rd) || rd == 0) break;
         XXH64_update(st, buf, rd);
+        off += rd;
     }
     *out = XXH64_digest(st);
     XXH64_freeState(st);
     free(buf);
-    CloseHandle(h);
+    xfile_close(f);
     return 1;
 }
 
@@ -271,10 +254,7 @@ int dup_report_json(const Scanner *s, const DupGroup *groups, int n, const char 
         }
         order[j + 1] = key;
     }
-    wchar_t *wp = fs_utf8_to_utf16(path_utf8, -1);
-    if (!wp) { for (int i = 0; i < n; i++) free(first[i]); free(first); free(order); return -1; }
-    FILE *f = _wfopen(wp, L"wb");
-    free(wp);
+    FILE *f = xfile_fopen(path_utf8, "wb");
     if (!f) { for (int i = 0; i < n; i++) free(first[i]); free(first); free(order); return -1; }
     fputs("{\"v\":1,\"groups\":[", f);
     for (int oi = 0; oi < n; oi++) {

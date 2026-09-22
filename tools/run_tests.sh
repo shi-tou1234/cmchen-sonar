@@ -44,15 +44,26 @@ if ./build/cmchen-sonar.exe --trash "build/ds_rt_probe.txt" >/dev/null 2>&1; the
 if [ ! -f build/ds_rt_probe.txt ]; then ok trash_gone; else bad trash_gone; fi
 ./build/cmchen-sonar.exe --trash "build/definitely_missing_xyz.bin" >/dev/null 2>&1
 [ $? -ne 0 ] && ok trash_missing_nonzero || bad trash_missing_nonzero
-# 红线从"全工程不存在物理删除"改成"物理删除只许出现在 purge.c 一个文件里，且只对绿灯开放"：
-# 用户明确要求给绿灯项加永久删除按钮，但闸门必须收在一处，不许散落到别的删除路径上。
+# 红线（跨平台版）：
+#   ① 原始物理删除 API（DeleteFileW / unlink( / rmdir(）只许出现在平台层 xplat_*.c；
+#   ② 业务侧删除原语（xunlink / xrmdir）的调用点只许在 purge.c（清自家快照/空目录）
+#      与 trash_posix.c（挪进回收站的跨设备原件移除）——永久删除的闸门仍然收在一处。
 if python - <<'PYEOF'
-import pathlib
-# 只认"删文件"的 API。webserver 里那处 RemoveDirectoryW 是收尾时删自己建的空临时目录，
-# 不碰用户数据，所以不算越界。
-hits = sorted(p.name for p in pathlib.Path("src").glob("*.c")
-              if "DeleteFileW" in p.read_text(encoding="utf-8", errors="replace"))
-assert hits == ["purge.c"], hits
+import pathlib, re
+PLATFORM = {"xplat_win.c", "xplat_posix.c"}      # 原始原语的唯一实现处（xunlink 定义也在这）
+BIZ_OK = {"purge.c", "trash_posix.c"}            # 业务侧唯一允许碰删除原语的文件
+bad = []
+for p in sorted(pathlib.Path("src").glob("*.c")):
+    if p.name in PLATFORM:
+        continue
+    t = p.read_text(encoding="utf-8", errors="replace")
+    if ("DeleteFileW" in t or re.search(r"(?<![A-Za-z_])unlink\s*\(", t)
+            or re.search(r"(?<![A-Za-z_])rmdir\s*\(", t)):
+        bad.append((p.name, "raw-delete"))
+    if p.name not in BIZ_OK and (
+            re.search(r"(?<![A-Za-z_])xunlink\s*\(", t) or re.search(r"(?<![A-Za-z_])xrmdir\s*\(", t)):
+        bad.append((p.name, "xdelete-call"))
+assert not bad, bad
 PYEOF
 then ok purge_confined; else bad purge_confined; fi
 if grep -qE "DeleteFileW|RemoveDirectoryW" src/trash.c; then bad trash_only_recycles; else ok trash_only_recycles; fi

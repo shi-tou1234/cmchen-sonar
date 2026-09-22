@@ -9,13 +9,20 @@
  * 得正好卡在某个请求的那几百微秒里。 */
 #define WIN32_LEAN_AND_MEAN 1
 #include "webcrypt.h"
-#include <windows.h>
-#include <tlhelp32.h>
-#include <bcrypt.h>
+#include "xplat.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <tlhelp32.h>
+#endif
+#ifdef __APPLE__
+#include <sys/types.h>
+#include <sys/sysctl.h>
+#include <unistd.h>
+#endif
 
 /* ---------- 与 tools/embed_assets.py 逐字节一致的两把原语 ---------- */
 static uint64_t sm64(uint64_t x)
@@ -46,10 +53,11 @@ static void key_bytes(unsigned char out[32])
         unsigned sl = ((unsigned)i * KEY_SLOT_A + KEY_SLOT_B) % 256u;
         out[i] = (unsigned char)(pool[sl] ^ (unsigned char)(sm64(0x1000u + (uint64_t)i) & 0xFF));
     }
-    SecureZeroMemory(pool, sizeof pool);   /* 拼完就擦，别在栈上再留一份 */
+    xsecure_zero(pool, sizeof pool);   /* 拼完就擦，别在栈上再留一份 */
 }
 
-/* ---------- 调试器闸门 ---------- */
+#ifdef _WIN32
+/* ---------- 调试器闸门（Windows：四道检测） ---------- */
 /* 常见逆向工具进程名（小写子串）。命中就拒绝解密——正常用户不会开着这些。
  * 万一误判（自己也开着一个），设 DS_NO_TOOL_SCAN=1 可以跳过这项。 */
 static const char *const RE_TOOLS[] = {
@@ -146,6 +154,37 @@ void ds_hide_thread_from_debugger(void)
     if (sit) sit(GetCurrentThread(), 0x11 /*ThreadHideFromDebugger*/, NULL, 0);
 }
 
+#else /* POSIX：轻量两道，够用就好（macOS/Linux 没有"隐藏线程"这回事） */
+
+int ds_debugger_present(void)
+{
+#if defined(__linux__)
+    /* /proc/self/status 的 TracerPid：正被 ptrace 着就是有调试器 */
+    FILE *f = fopen("/proc/self/status", "r");
+    if (!f) return 0;
+    char line[256];
+    int traced = 0;
+    while (fgets(line, sizeof line, f)) {
+        if (strncmp(line, "TracerPid:", 10) == 0) { traced = atoi(line + 10) != 0; break; }
+    }
+    fclose(f);
+    return traced;
+#elif defined(__APPLE__)
+    struct kinfo_proc info;
+    size_t sz = sizeof info;
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid() };
+    memset(&info, 0, sizeof info);
+    if (sysctl(mib, 4, &info, &sz, NULL, 0) != 0) return 0;
+    return (info.ki_proc.p_flag & P_TRACED) ? 1 : 0;
+#else
+    return 0;
+#endif
+}
+
+void ds_hide_thread_from_debugger(void) { /* 无对应物：留空桩，调用点不用分平台 */ }
+
+#endif /* _WIN32 */
+
 /* ---------- 解密（两层） ---------- */
 unsigned char *ds_web_asset_plain(const WebAsset *a, size_t *out_len)
 {
@@ -155,68 +194,44 @@ unsigned char *ds_web_asset_plain(const WebAsset *a, size_t *out_len)
 
     const unsigned char *iv = a->data;
     const unsigned char *ct = a->data + 16;
-    ULONG ctlen = (ULONG)(a->len - 16);
+    size_t ctlen = a->len - 16;
 
-    BCRYPT_ALG_HANDLE hAlg = NULL;
-    BCRYPT_KEY_HANDLE hKey = NULL;
     unsigned char key[32];
     key_bytes(key);
-
-    if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_AES_ALGORITHM, NULL, 0) < 0) return NULL;
-    if (BCryptSetProperty(hAlg, BCRYPT_CHAINING_MODE,
-                          (PUCHAR)BCRYPT_CHAIN_MODE_CBC, sizeof(BCRYPT_CHAIN_MODE_CBC), 0) < 0) {
-        BCryptCloseAlgorithmProvider(hAlg, 0);
-        return NULL;
-    }
-    if (BCryptGenerateSymmetricKey(hAlg, &hKey, NULL, 0, key, sizeof key, 0) < 0) {
-        BCryptCloseAlgorithmProvider(hAlg, 0);
-        return NULL;
-    }
-    unsigned char ivbuf[16];
-    memcpy(ivbuf, iv, 16);
-    ULONG got = 0;
-    if (BCryptDecrypt(hKey, (PUCHAR)ct, ctlen, NULL, ivbuf, sizeof ivbuf, NULL, 0, &got, 0) < 0 || got == 0)
-        goto fail;
-    unsigned char *out = (unsigned char *)malloc((size_t)got + 1);
-    if (!out) goto fail;
-    memcpy(ivbuf, iv, 16);   /* BCrypt 不保证不动 IV 缓冲，重拷一份 */
-    if (BCryptDecrypt(hKey, (PUCHAR)ct, ctlen, NULL, ivbuf, sizeof ivbuf, out, got, &got, 0) < 0) {
+    unsigned char *out = (unsigned char *)malloc(ctlen + 1);
+    size_t got = 0;
+    if (!out || !xaes256cbc_decrypt(key, iv, ct, ctlen, out, &got)) {
+        xsecure_zero(key, sizeof key);
         free(out);
-        goto fail;
+        return NULL;
     }
+    xsecure_zero(key, sizeof key);
     /* 第二层：按资源名的种子异或回来 */
-    for (ULONG i = 0; i < got; i++) {
+    for (size_t i = 0; i < got; i++) {
         out[i] = (unsigned char)(out[i] ^ (unsigned char)(sm64((uint64_t)a->seed + i) & 0xFF));
     }
     /* 两道自检：gzip 魔数 + 长度/指纹对得上（密钥或种子不对、或有人改了密文，都在这儿拦下） */
     size_t plain = a->plain_len && a->plain_len <= got ? a->plain_len : 0;
     if (got < 2 || out[0] != 0x1F || out[1] != 0x8B || plain == 0) {
-        memset(out, 0, got);
+        xsecure_zero(out, got);
         free(out);
-        goto fail;
+        return NULL;
     }
     /* 指纹只覆盖 gzip 本体，用来发现"密文被人改过" */
     if (a->fnv && fnv1a32(out, plain) != a->fnv) {
-        memset(out, 0, got);
+        xsecure_zero(out, got);
         free(out);
-        goto fail;
+        return NULL;
     }
     if (out_len) *out_len = plain;
-    BCryptDestroyKey(hKey);
-    BCryptCloseAlgorithmProvider(hAlg, 0);
     return out;
-
-fail:
-    if (hKey) BCryptDestroyKey(hKey);
-    if (hAlg) BCryptCloseAlgorithmProvider(hAlg, 0);
-    return NULL;
 }
 
 /* 用完就擦：明文在内存里只活"一个请求"那么久 */
 void ds_web_asset_wipe(unsigned char *buf, size_t len)
 {
     if (buf) {
-        SecureZeroMemory(buf, len);
+        xsecure_zero(buf, len);
         free(buf);
     }
 }

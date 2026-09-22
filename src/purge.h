@@ -12,8 +12,10 @@
 int ds_purge_ex(const char *path_utf8, uint64_t *files, uint64_t *bytes, char *msg, size_t msgsz);
 
 /* 程序自有状态文件的内部清理（半截/陈旧的快照文件）——不碰用户数据，但物理删除
- * 的调用点仍然只许在这一个文件里（run_tests 的 purge_confined 断言盯着 DeleteFileW）。
+ * 的调用点仍然只许在这一个文件里（run_tests 的 purge_confined 断言盯着原始删除原语）。
  * 返回 1=删掉了（或本来就不在），0=没删掉（被占用等，无害）。 */
 int purge_housekeeping_delete(const char *path_utf8);
+/* 同上：移除自家空目录（不存在或非空都返回 1/0 如注释——不存在算成功）。 */
+int purge_housekeeping_rmdir(const char *path_utf8);
 
 #endif

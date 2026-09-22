@@ -2,6 +2,23 @@
 #include <stdlib.h>
 #include <string.h>
 
+char *fs_path_join(const char *a, const char *b)
+{
+    size_t la = strlen(a), lb = strlen(b);
+    int need = (la > 0 && a[la - 1] != '/') ? 1 : 0;
+    while (*b == '/') { b++; lb--; }
+    char *out = (char *)malloc(la + lb + 2);
+    if (!out) return NULL;
+    memcpy(out, a, la);
+    size_t p = la;
+    if (need && la > 0) { out[p++] = '/'; }
+    memcpy(out + p, b, lb);
+    out[p + lb] = 0;
+    return out;
+}
+
+#ifdef _WIN32
+
 wchar_t *fs_utf8_to_utf16(const char *s, int n)
 {
     if (n < 0) n = (int)strlen(s);
@@ -26,21 +43,6 @@ char *fs_utf16_to_utf8(const wchar_t *w)
     return out;
 }
 
-char *fs_path_join(const char *a, const char *b)
-{
-    size_t la = strlen(a), lb = strlen(b);
-    int need = (la > 0 && a[la - 1] != '/') ? 1 : 0;
-    while (*b == '/') { b++; lb--; }
-    char *out = (char *)malloc(la + lb + 2);
-    if (!out) return NULL;
-    memcpy(out, a, la);
-    size_t p = la;
-    if (need && la > 0) { out[p++] = '/'; }
-    memcpy(out + p, b, lb);
-    out[p + lb] = 0;
-    return out;
-}
-
 wchar_t *fs_to_extended(const char *utf8_abs)
 {
     /* 统一分隔符为 '\'，再转宽串，再加 \\?\ */
@@ -60,3 +62,5 @@ wchar_t *fs_to_extended(const char *utf8_abs)
     free(w);
     return out;
 }
+
+#endif /* _WIN32 */

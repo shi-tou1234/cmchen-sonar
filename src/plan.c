@@ -1,6 +1,6 @@
 #include "plan.h"
 #include "fsutil.h"
-#include <windows.h>
+#include "xplat.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -21,15 +21,7 @@ static char *dup_str(const char *s)
  * 自定义扫描的根常常是 "build/xxx" 这种相对写法，不绝对化就永远比不中。 */
 static char *abs_utf8(const char *utf8)
 {
-    wchar_t *w = fs_utf8_to_utf16(utf8, -1);
-    if (!w) return NULL;
-    size_t need = GetFullPathNameW(w, 0, NULL, NULL);
-    wchar_t *wa = need ? (wchar_t *)malloc((need + 2) * sizeof(wchar_t)) : NULL;
-    char *out = NULL;
-    if (wa && GetFullPathNameW(w, (DWORD)need + 2, wa, NULL)) out = fs_utf16_to_utf8(wa);
-    free(wa);
-    free(w);
-    return out;
+    return xpath_abs(utf8);
 }
 
 static int plan_push(char ***arr, int *n, const char *s)
@@ -49,14 +41,12 @@ ScanPlan *plan_build(const char *mode, const char *custom_root)
     ScanPlan *p = (ScanPlan *)calloc(1, sizeof(ScanPlan));
     if (!p) return NULL;
     if (strcmp(mode, "full") == 0) {
-        wchar_t buf[1024];
-        DWORD n = GetLogicalDriveStringsW(1024, buf);
-        if (n == 0 || n > 1024) { free(p); return NULL; }
-        for (DWORD i = 0; buf[i]; i += wcslen(buf + i) + 1) {
-            if (GetDriveTypeW(buf + i) != DRIVE_FIXED) continue;
-            char *u = fs_utf16_to_utf8(buf + i); /* "C:\"（含尾反斜杠） */
-            if (!u || plan_push(&p->roots, &p->nroots, u) != 0) { free(u); plan_free(p); return NULL; }
-            free(u);
+        XVolume vs[XMAX_VOLUMES];
+        int nv = xvolumes(vs, XMAX_VOLUMES);
+        if (nv <= 0) { free(p); return NULL; }
+        for (int i = 0; i < nv; i++) {
+            if (vs[i].type != XVOL_FIXED) continue;   /* 只扫本地固定卷（与旧 GetDriveTypeW==DRIVE_FIXED 同口径） */
+            if (plan_push(&p->roots, &p->nroots, vs[i].path) != 0) { plan_free(p); return NULL; }
         }
         if (p->nroots < 1) { plan_free(p); return NULL; }
     } else if (strcmp(mode, "quick") == 0) {

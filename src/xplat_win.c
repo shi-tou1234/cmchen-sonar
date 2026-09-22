@@ -1,0 +1,567 @@
+/* xplat_win —— xplat 的 Windows 实现（MinGW-w64 / Win10+）。
+ * 这是全工程唯一碰 winsock、BCrypt、ShellExecute 的可移植层文件
+ * （appwin.c/pickdir.c/trash.c 是整个功能即 Windows 专属的另外三块，不走本层）。 */
+#define WIN32_LEAN_AND_MEAN 1
+#include "xplat.h"
+#include "fsutil.h"
+#include <windows.h>
+#include <shellapi.h>
+#include <bcrypt.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* 定长互斥量的容量断言：哪天平台头把结构撑大过 128 字节，这里直接编译红 */
+typedef char xmutex_size_check[(sizeof(XMutex) >= sizeof(CRITICAL_SECTION)) ? 1 : -1];
+
+/* ---------- 路径与文件 ---------- */
+
+char *xpath_abs(const char *u8)
+{
+    if (!u8) return NULL;
+    wchar_t *w = fs_utf8_to_utf16(u8, -1);
+    if (!w) return NULL;
+    size_t need = GetFullPathNameW(w, 0, NULL, NULL);
+    wchar_t *wa = (wchar_t *)malloc((need + 2) * sizeof(wchar_t));
+    char *out = NULL;
+    if (wa && GetFullPathNameW(w, (DWORD)need + 2, wa, NULL)) out = fs_utf16_to_utf8(wa);
+    free(wa); free(w);
+    return out;
+}
+
+FILE *xfile_fopen(const char *u8, const char *mode)
+{
+    wchar_t *w = fs_utf8_to_utf16(u8, -1);
+    wchar_t wm[16];
+    if (!w) return NULL;
+    int i = 0;
+    for (; mode && mode[i] && i < 15; i++) wm[i] = (wchar_t)mode[i];
+    wm[i] = 0;
+    FILE *f = _wfopen(w, wm);
+    free(w);
+    return f;
+}
+
+char *xpath_self_dir(void)
+{
+    wchar_t exe[MAX_PATH + 2];
+    DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return NULL;
+    wchar_t *bs = wcsrchr(exe, L'\\');
+    if (bs) *bs = 0;
+    return fs_utf16_to_utf8(exe);
+}
+
+/* ---------- 目录枚举 ---------- */
+
+struct XDir {
+    HANDLE h;
+    WIN32_FIND_DATAW fd;
+    int has_pending;      /* FindFirst 的首个结果还在 fd 里没取走 */
+    char name[1024];      /* 当前条目的 UTF-8 名（out->name 指向它） */
+};
+
+XDir *xdir_open(const char *u8path)
+{
+    wchar_t *pat = fs_to_extended(u8path);
+    if (!pat) return NULL;
+    size_t l = wcslen(pat);
+    wchar_t *with = (wchar_t *)realloc(pat, (l + 3) * sizeof(wchar_t));
+    if (!with) { free(pat); return NULL; }
+    wcscpy(with + l, L"\\*");
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileExW(with, FindExInfoBasic, &fd, FindExSearchNameMatch,
+                                 NULL, FIND_FIRST_EX_LARGE_FETCH);
+    free(with);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    XDir *d = (XDir *)calloc(1, sizeof(XDir));
+    if (!d) { FindClose(h); return NULL; }
+    d->h = h;
+    d->fd = fd;
+    d->has_pending = 1;
+    return d;
+}
+
+static int xdir_fill(XDir *d, XDirEnt *out)
+{
+    char *nm = fs_utf16_to_utf8(d->fd.cFileName);
+    if (!nm) return 0;
+    snprintf(d->name, sizeof d->name, "%s", nm);
+    free(nm);
+    out->name = d->name;
+    out->size = fs_find_data_size64(&d->fd);
+    out->is_dir = fs_fd_is_dir(&d->fd) ? 1u : 0u;
+    out->is_link = fs_fd_is_reparse(&d->fd) ? 1u : 0u;
+    return 1;
+}
+
+int xdir_next(XDir *d, XDirEnt *out)
+{
+    if (!d || !out) return 0;
+    if (d->has_pending) { d->has_pending = 0; return xdir_fill(d, out); }
+    if (FindNextFileW(d->h, &d->fd)) return xdir_fill(d, out);
+    DWORD e = GetLastError();
+    return (e == ERROR_NO_MORE_FILES) ? 0 : -1;
+}
+
+void xdir_close(XDir *d)
+{
+    if (!d) return;
+    if (d->h != INVALID_HANDLE_VALUE) FindClose(d->h);
+    free(d);
+}
+
+/* ---------- 单路径属性 ---------- */
+
+int xstat(const char *u8, uint64_t *size, int *is_dir, int *is_link)
+{
+    wchar_t *w = fs_to_extended(u8);
+    if (!w) return 0;
+    DWORD a = GetFileAttributesW(w);
+    if (a == INVALID_FILE_ATTRIBUTES) { free(w); return 0; }
+    if (is_dir) *is_dir = (a & FILE_ATTRIBUTE_DIRECTORY) ? 1 : 0;
+    if (is_link) *is_link = (a & FILE_ATTRIBUTE_REPARSE_POINT) ? 1 : 0;
+    if (size) {
+        *size = 0;
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW(w, &fd);   /* 属性结构不带大小，按精确名查一次拿它自己 */
+        if (h != INVALID_HANDLE_VALUE) { *size = fs_find_data_size64(&fd); FindClose(h); }
+    }
+    free(w);
+    return 1;
+}
+
+int xset_writable(const char *u8)
+{
+    wchar_t *w = fs_to_extended(u8);
+    if (!w) return 0;
+    DWORD a = GetFileAttributesW(w);
+    int ok = 0;
+    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_READONLY))
+        ok = SetFileAttributesW(w, a & ~(DWORD)FILE_ATTRIBUTE_READONLY) ? 1 : 0;
+    else
+        ok = (a != INVALID_FILE_ATTRIBUTES);
+    free(w);
+    return ok;
+}
+
+int xunlink(const char *u8)
+{
+    wchar_t *w = fs_to_extended(u8);
+    if (!w) return 0;
+    int ok = DeleteFileW(w) ? 1 : 0;
+    free(w);
+    return ok;
+}
+
+int xrmdir(const char *u8)
+{
+    wchar_t *w = fs_to_extended(u8);
+    if (!w) return 0;
+    int ok = RemoveDirectoryW(w) ? 1 : 0;
+    free(w);
+    return ok;
+}
+
+int xmkdir_p(const char *u8)
+{
+    wchar_t *w = fs_utf8_to_utf16(u8, -1);
+    if (!w) return 0;
+    wchar_t tmp[1200];
+    size_t n = wcslen(w);
+    if (n >= 1200) { free(w); return 0; }
+    wcscpy(tmp, w);
+    for (size_t i = 3; i <= n; i++) {
+        if (tmp[i] == L'\\' || tmp[i] == L'/' || tmp[i] == 0) {
+            wchar_t save = tmp[i];
+            tmp[i] = 0;
+            CreateDirectoryW(tmp, NULL);   /* 已存在也无所谓 */
+            tmp[i] = save;
+            if (save == 0) break;
+        }
+    }
+    free(w);
+    return GetFileAttributesW(tmp) != INVALID_FILE_ATTRIBUTES;
+}
+
+int xrename_replace(const char *from_u8, const char *to_u8)
+{
+    wchar_t *a = fs_utf8_to_utf16(from_u8, -1);
+    wchar_t *b = fs_utf8_to_utf16(to_u8, -1);
+    int ok = 0;
+    if (a && b) ok = MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING) ? 1 : 0;
+    free(a); free(b);
+    return ok;
+}
+
+/* ---------- 只读文件句柄（去重） ---------- */
+
+struct XFile { HANDLE h; };
+
+XFile *xfile_open_ro(const char *u8)
+{
+    wchar_t *w = fs_to_extended(u8);
+    if (!w) return NULL;
+    HANDLE h = CreateFileW(w, GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    XFile *f = (XFile *)malloc(sizeof(XFile));
+    if (!f) { CloseHandle(h); return NULL; }
+    f->h = h;
+    return f;
+}
+
+int xfile_pread(XFile *f, uint64_t off, void *buf, size_t n, size_t *got)
+{
+    if (!f) return 0;
+    LARGE_INTEGER li;
+    li.QuadPart = (LONGLONG)off;
+    if (!SetFilePointerEx(f->h, li, NULL, FILE_BEGIN)) return 0;
+    DWORD rd = 0;
+    if (!ReadFile(f->h, buf, (DWORD)n, &rd, NULL)) return 0;
+    if (got) *got = rd;
+    return 1;
+}
+
+int xfile_ident(XFile *f, uint64_t *id)
+{
+    BY_HANDLE_FILE_INFORMATION fi;
+    if (!f || !id) return 0;
+    if (!GetFileInformationByHandle(f->h, &fi)) return 0;
+    *id = ((uint64_t)fi.dwVolumeSerialNumber << 32) ^
+          ((uint64_t)fi.nFileIndexHigh * 0x9E3779B97F4A7C15ULL) ^ (uint64_t)fi.nFileIndexLow;
+    return 1;
+}
+
+void xfile_close(XFile *f)
+{
+    if (!f) return;
+    CloseHandle(f->h);
+    free(f);
+}
+
+/* ---------- 卷 ---------- */
+
+int xvolumes(XVolume *out, int cap)
+{
+    if (!out || cap <= 0) return 0;
+    wchar_t buf[1024];
+    DWORD n = GetLogicalDriveStringsW(1024, buf);
+    int cnt = 0;
+    if (n == 0 || n > 1024) return 0;
+    for (DWORD i = 0; buf[i] && cnt < cap; i += wcslen(buf + i) + 1) {
+        UINT t = GetDriveTypeW(buf + i);
+        XVolume *v = &out[cnt];
+        memset(v, 0, sizeof(*v));
+        char *lu = fs_utf16_to_utf8(buf + i);   /* "C:\"（含尾反斜杠，与旧 emit_disks 同口径） */
+        if (lu) { snprintf(v->path, sizeof v->path, "%s", lu); free(lu); }
+        if (!v->path[0]) continue;
+        v->type = t == DRIVE_FIXED ? XVOL_FIXED : t == DRIVE_REMOVABLE ? 2
+                : t == DRIVE_CDROM ? 3 : t == DRIVE_REMOTE ? 4 : 5;
+        if (t == DRIVE_FIXED || t == DRIVE_REMOVABLE) {
+            ULARGE_INTEGER a, b, c;
+            if (GetDiskFreeSpaceExW(buf + i, &a, &b, &c)) {
+                v->total = b.QuadPart;
+                v->free_b = c.QuadPart;
+                v->used = b.QuadPart > c.QuadPart ? b.QuadPart - c.QuadPart : 0;
+            }
+            wchar_t lab[MAX_PATH + 1] = L"";
+            DWORD sn, mcl, flags;
+            GetVolumeInformationW(buf + i, lab, MAX_PATH, &sn, &mcl, &flags, NULL, 0);
+            char *lu2 = fs_utf16_to_utf8(lab);
+            if (lu2) { snprintf(v->label, sizeof v->label, "%s", lu2); free(lu2); }
+        }
+        cnt++;
+    }
+    return cnt;
+}
+
+int xvolume_used(const char *u8, uint64_t *used)
+{
+    if (!u8 || !used) return 0;
+    wchar_t *w = fs_utf8_to_utf16(u8, -1);
+    ULARGE_INTEGER a, b, c;
+    int ok = w && GetDiskFreeSpaceExW(w, &a, &b, &c);
+    free(w);
+    if (!ok) return 0;
+    *used = b.QuadPart - c.QuadPart;
+    return 1;
+}
+
+/* ---------- 时间 ---------- */
+
+uint64_t xtick_ms(void) { return GetTickCount64(); }
+uint32_t xtick32_ms(void) { return (uint32_t)GetTickCount(); }
+void xsleep_ms(unsigned ms) { Sleep(ms); }
+
+int xfile_mtime(const char *u8, struct tm *out)
+{
+    wchar_t *w = fs_utf8_to_utf16(u8, -1);
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    if (!w || !GetFileAttributesExW(w, GetFileExInfoStandard, &fa)) { free(w); return 0; }
+    free(w);
+    FILETIME ft;
+    SYSTEMTIME st;
+    FileTimeToLocalFileTime(&fa.ftLastWriteTime, &ft);
+    FileTimeToSystemTime(&ft, &st);
+    memset(out, 0, sizeof *out);
+    out->tm_year = st.wYear - 1900;
+    out->tm_mon = st.wMonth - 1;
+    out->tm_mday = st.wDay;
+    out->tm_hour = st.wHour;
+    out->tm_min = st.wMinute;
+    out->tm_sec = st.wSecond;
+    return 1;
+}
+
+/* ---------- 随机 / 清零 ---------- */
+
+int xrandom(void *buf, size_t n)
+{
+    if (!buf || !n) return 0;
+    if (BCryptGenRandom(NULL, buf, (ULONG)n, BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0) return 1;
+    ULONGLONG t = GetTickCount64();   /* 随机源不可用时的本地兜底（与旧 token_generate 同） */
+    unsigned char *p = (unsigned char *)buf;
+    for (size_t i = 0; i < n; i++) { p[i] = (unsigned char)(t ^ (t >> (i % 8))); t *= 0x9E3779B97F4A7C15ULL; }
+    return 1;
+}
+
+void xsecure_zero(void *p, size_t n) { if (p && n) SecureZeroMemory(p, n); }
+
+/* ---------- 线程与同步 ---------- */
+
+void xmutex_init(XMutex *m) { InitializeCriticalSection((CRITICAL_SECTION *)(void *)m); }
+void xmutex_lock(XMutex *m) { EnterCriticalSection((CRITICAL_SECTION *)(void *)m); }
+void xmutex_unlock(XMutex *m) { LeaveCriticalSection((CRITICAL_SECTION *)(void *)m); }
+void xmutex_destroy(XMutex *m) { DeleteCriticalSection((CRITICAL_SECTION *)(void *)m); }
+
+struct XEvent { HANDLE h; };
+
+XEvent *xevent_create(void)
+{
+    HANDLE h = CreateEventW(NULL, TRUE, FALSE, NULL);   /* 手动复位 */
+    if (!h) return NULL;
+    XEvent *e = (XEvent *)malloc(sizeof(XEvent));
+    if (!e) { CloseHandle(h); return NULL; }
+    e->h = h;
+    return e;
+}
+int xevent_set(XEvent *e) { return e && SetEvent(e->h); }
+int xevent_wait(XEvent *e, unsigned timeout_ms)
+{
+    if (!e) return 0;
+    return WaitForSingleObject(e->h, timeout_ms) == WAIT_OBJECT_0;
+}
+void xevent_free(XEvent *e) { if (e) { CloseHandle(e->h); free(e); } }
+
+struct XThread { HANDLE h; };
+typedef struct { XThreadFn fn; void *arg; } TCtx;
+
+static DWORD WINAPI xthread_tramp(LPVOID p)
+{
+    TCtx *c = (TCtx *)p;
+    XThreadFn fn = c->fn;
+    void *arg = c->arg;
+    free(c);
+    fn(arg);
+    return 0;
+}
+
+XThread *xthread_create(XThreadFn fn, void *arg)
+{
+    TCtx *c = (TCtx *)malloc(sizeof(TCtx));
+    if (!c) return NULL;
+    c->fn = fn; c->arg = arg;
+    HANDLE h = CreateThread(NULL, 0, xthread_tramp, c, 0, NULL);
+    if (!h) { free(c); return NULL; }
+    XThread *t = (XThread *)malloc(sizeof(XThread));
+    if (!t) { CloseHandle(h); return NULL; }
+    t->h = h;
+    return t;
+}
+
+int xthread_wait(XThread **slot, unsigned timeout_ms)
+{
+    if (!slot || !*slot) return 1;
+    XThread *t = *slot;
+    *slot = NULL;
+    if (WaitForSingleObject(t->h, timeout_ms) == WAIT_OBJECT_0) {
+        CloseHandle(t->h);
+        free(t);
+        return 1;
+    }
+    /* 超时：句柄与结构留在这里不回收，调用方可以再 wait 或 abandon */
+    *slot = t;
+    return 0;
+}
+
+void xthread_abandon(XThread **slot)
+{
+    if (!slot || !*slot) return;
+    CloseHandle((*slot)->h);   /* 线程照跑，句柄与结构不再需要（进程通常正在退出） */
+    free(*slot);
+    *slot = NULL;
+}
+
+int32_t xatomic_load32(const volatile int32_t *p)
+{
+    return (int32_t)InterlockedCompareExchange((volatile LONG *)(uintptr_t)p, 0, 0);
+}
+void xatomic_store32(volatile int32_t *p, int32_t v)
+{
+    InterlockedExchange((volatile LONG *)(uintptr_t)p, (LONG)v);
+}
+int32_t xatomic_cas32(volatile int32_t *p, int32_t cmp, int32_t ex)
+{
+    return (int32_t)InterlockedCompareExchange((volatile LONG *)(uintptr_t)p, (LONG)ex, (LONG)cmp);
+}
+int32_t xatomic_xchg32(volatile int32_t *p, int32_t v)
+{
+    return (int32_t)InterlockedExchange((volatile LONG *)(uintptr_t)p, (LONG)v);
+}
+int32_t xatomic_inc32(volatile int32_t *p)
+{
+    return (int32_t)InterlockedIncrement((volatile LONG *)(uintptr_t)p);
+}
+int32_t xatomic_dec32(volatile int32_t *p)
+{
+    return (int32_t)InterlockedDecrement((volatile LONG *)(uintptr_t)p);
+}
+
+/* ---------- 网络 ---------- */
+
+int xnet_init(void)
+{
+    static volatile LONG once;
+    if (InterlockedCompareExchange(&once, 1, 0) != 0) return 0;
+    WSADATA wsa;
+    return WSAStartup(MAKEWORD(2, 2), &wsa) == 0 ? 0 : -1;
+}
+
+int xnet_pending(xsock ls, int ms)
+{
+    fd_set rf;
+    FD_ZERO(&rf);
+    FD_SET(ls, &rf);
+    struct timeval tv;
+    tv.tv_sec = ms / 1000;
+    tv.tv_usec = (ms % 1000) * 1000;
+    int sr = select(0, &rf, NULL, NULL, &tv);   /* Windows 忽略 nfds */
+    return sr > 0;
+}
+
+int xnet_set_io_timeout(xsock s, int ms)
+{
+    DWORD tv = (DWORD)ms;   /* winsock 收/发超时直接吃 DWORD 毫秒 */
+    if (setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof tv) != 0) return -1;
+    if (setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv, sizeof tv) != 0) return -1;
+    return 0;
+}
+
+int xnet_send(xsock s, const void *buf, size_t len)
+{
+    return send(s, (const char *)buf, (int)len, 0);
+}
+
+int xnet_recv(xsock s, void *buf, size_t len)
+{
+    return recv(s, (char *)buf, (int)len, 0);
+}
+
+/* ---------- Shell ---------- */
+
+int xlaunch_url(const char *url)
+{
+    if (!url) return 0;
+    return (INT_PTR)ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL) > 32;
+}
+
+int xlaunch_path(const char *u8)
+{
+    if (!u8 || !u8[0]) return 0;
+    wchar_t *w = fs_utf8_to_utf16(u8, -1);
+    if (!w) return 0;
+    int ok = 0;
+    wchar_t *wext = fs_to_extended(u8);
+    DWORD at = wext ? GetFileAttributesW(wext) : INVALID_FILE_ATTRIBUTES;
+    free(wext);
+    if (at != INVALID_FILE_ATTRIBUTES) {
+        if (at & FILE_ATTRIBUTE_DIRECTORY) {
+            ok = (INT_PTR)ShellExecuteW(NULL, L"open", w, NULL, NULL, SW_SHOWNORMAL) > 32;
+        } else {
+            /* 文件：用 explorer 的 /select 在管理器里定位选中（与旧 /api/open 同口径）。
+             * wcscpy/wcscat 拼，别用 swprintf：%s 在 MinGW 宽格式化里当窄串会截断路径。 */
+            wchar_t *args = (wchar_t *)malloc((wcslen(w) + 12) * sizeof(wchar_t));
+            if (args) {
+                wcscpy(args, L"/select,\"");
+                wcscat(args, w);
+                wcscat(args, L"\"");
+                ok = (INT_PTR)ShellExecuteW(NULL, L"open", L"explorer.exe", args, NULL, SW_SHOWNORMAL) > 32;
+                free(args);
+            }
+        }
+    }
+    free(w);
+    return ok;
+}
+
+int xtrash_items(XTrashItem *out, int cap)
+{
+    if (!out || cap <= 0) return 0;
+    wchar_t buf[1024];
+    DWORD n = GetLogicalDriveStringsW(1024, buf);
+    int cnt = 0;
+    if (n == 0 || n > 1024) return 0;
+    for (DWORD i = 0; buf[i] && cnt < cap; i += wcslen(buf + i) + 1) {
+        if (GetDriveTypeW(buf[i] ? buf + i : buf) != DRIVE_FIXED) continue;
+        SHQUERYRBINFO rb;
+        memset(&rb, 0, sizeof rb);
+        rb.cbSize = sizeof rb;
+        if (!SUCCEEDED(SHQueryRecycleBinW(buf + i, &rb))) continue;
+        char *lu = fs_utf16_to_utf8(buf + i);   /* "C:\"（与旧 /api/recycle 同口径） */
+        if (!lu) continue;
+        snprintf(out[cnt].letter, sizeof out[cnt].letter, "%s", lu);
+        free(lu);
+        out[cnt].bytes = (uint64_t)rb.i64Size;
+        out[cnt].count = (uint64_t)rb.i64NumItems;
+        cnt++;
+    }
+    return cnt;
+}
+
+int xtrash_query(uint64_t *bytes, uint64_t *count)
+{
+    XTrashItem it[XMAX_VOLUMES];
+    int n = xtrash_items(it, XMAX_VOLUMES);
+    uint64_t total = 0, totaln = 0;
+    for (int i = 0; i < n; i++) { total += it[i].bytes; totaln += it[i].count; }
+    if (bytes) *bytes = total;
+    if (count) *count = totaln;
+    return 0;
+}
+
+int xtrash_open_bin(void)
+{
+    return (INT_PTR)ShellExecuteW(NULL, L"open", L"shell:RecycleBinFolder", NULL, NULL, SW_SHOWNORMAL) > 32;
+}
+
+/* ---------- 控制台 ---------- */
+
+void xconsole_utf8(void) { SetConsoleOutputCP(65001); }
+void xconsole_title(const char *u8)
+{
+    wchar_t *w = fs_utf8_to_utf16(u8, -1);
+    if (w) { SetConsoleTitleW(w); free(w); }
+}
+
+const char *xtemp_dir(void)
+{
+    static char buf[MAX_PATH + 8] = "";
+    if (!buf[0]) {
+        DWORD n = GetTempPathA((DWORD)sizeof buf - 16, buf);
+        if (!n || n >= sizeof buf - 16) snprintf(buf, sizeof buf, ".\\");
+        /* GetTempPathA 自带尾反斜杠；兜底 ".\" 也算有分隔符 */
+    }
+    return buf;
+}

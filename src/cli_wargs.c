@@ -1,7 +1,9 @@
 #include "cli_wargs.h"
-#include <windows.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+#include <windows.h>
 
 int args_parse(Args *a)
 {
@@ -21,6 +23,32 @@ int args_parse(Args *a)
     LocalFree(wv);
     return 1;
 }
+
+#else /* POSIX：argv 本来就是本地编码（macOS/Linux 统一 UTF-8），直接转写 */
+
+int args_parse(Args *a)
+{
+    (void)a;
+    return 0;   /* main(argc, argv) 路径走 args_parse_from（见下），本入口保留给 Windows 调用习惯 */
+}
+
+/* POSIX 的 main 直接拿到 argv：由 dsight.c 调 args_set_from_argv 装填 */
+int args_set_from_argv(Args *a, int argc, char **argv)
+{
+    if (argc <= 0 || !argv) return 0;
+    a->argc = argc;
+    a->argv = (char **)calloc((size_t)argc, sizeof(char *));
+    if (!a->argv) return 0;
+    for (int i = 0; i < argc; i++) {
+        size_t n = strlen(argv[i]) + 1;
+        a->argv[i] = (char *)malloc(n);
+        if (!a->argv[i]) { args_free(a); return 0; }
+        memcpy(a->argv[i], argv[i], n);
+    }
+    return 1;
+}
+
+#endif
 
 void args_free(Args *a)
 {

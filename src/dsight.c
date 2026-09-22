@@ -4,6 +4,7 @@
 #include <string.h>
 #include "cli_wargs.h"
 #include "fsutil.h"
+#include "xplat.h"
 #include "scan.h"
 #include "topk.h"
 #include "dedup.h"
@@ -57,14 +58,20 @@ static int collect_top(const Scanner *s, int want_dir, int K, DSPair **out)
 
 static void free_top(DSPair *p, int n) { for (int i = 0; i < n; i++) free(p[i].path); free(p); }
 
-int main(void)
+int main(int argc, char **argv)
 {
     Args a;
+#ifdef _WIN32
+    (void)argc; (void)argv;
     if (!args_parse(&a)) { printf("args fail\n"); return 3; }
+#else
+    if (!args_set_from_argv(&a, argc, argv)) { printf("args fail\n"); return 3; }
+#endif
     int rc = 0;
     if (a.argc == 1) {
-        /* 双击/无参数 = 打开本程序自己的应用窗口（界面在内嵌的 WebView2 里跑）。
-         * WebView2 用不了（老系统没装 Edge 内核）才退回"起本机服务 + 开浏览器"。 */
+        /* 双击/无参数 = 打开本程序自己的应用窗口。
+         * Windows=WebView2；macOS=WKWebView；Linux=WebKitGTK（appwin_*.c 各平台一份）。
+         * 窗口这条路走不通时退回"起本机服务 + 开浏览器"。 */
         rc = app_run();
         if (rc) {
             printf("APP_FALLBACK -> 改用浏览器打开\n");
@@ -97,9 +104,7 @@ int main(void)
         else {
             while (!scan_done(s)) scan_step_ms(s, 5000);
             TierTotals t = rules_scan_totals(s);
-            wchar_t *wp = fs_utf8_to_utf16(a.argv[3], -1);
-            FILE *f = wp ? _wfopen(wp, L"wb") : NULL;
-            free(wp);
+            FILE *f = xfile_fopen(a.argv[3], "wb");
             if (!f) { rc = 1; printf("TIERS_WRITE_FAIL\n"); }
             else {
                 fprintf(f, "{\"v\":1,\"green\":%llu,\"yellow\":%llu,\"red\":%llu,\"other\":%llu,\"total\":%llu}\n",
