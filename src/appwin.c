@@ -394,6 +394,7 @@ int app_run(void)
         snprintf(envbuf, sizeof envbuf, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=%s", dbgport);
         _putenv(envbuf);
         printf("APP_WEBVIEW_DEBUG_PORT %s\n", dbgport);
+        printf("APP_WV2_ARGS %s\n", envbuf);   /* 我们到底给没给（CI 诊断证据链的一环） */
         fflush(stdout);
     }
     if (FAILED(create_env(NULL, udf, NULL, &eh))) {
