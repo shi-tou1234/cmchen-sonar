@@ -516,16 +516,4 @@ int ds_trash_holders(const char *path_utf8, char *out, size_t outsz)
     return n;
 }
 
-const char *ds_trash_code_name(int code)
-{
-    switch (code) {
-        case DS_TRASH_OK: return "ok";
-        case DS_TRASH_GONE: return "gone";
-        case DS_TRASH_BADPATH: return "badpath";
-        case DS_TRASH_TOOLONG: return "toolong";
-        case DS_TRASH_BUSY: return "busy";
-        case DS_TRASH_NORECYCLE: return "norecycle";
-        case DS_TRASH_PARTIAL: return "partial";
-        default: return "fail";
-    }
-}
+/* ds_trash_code_name 移到了 trash.h（static inline）：POSIX 版实现共享同一份映射。 */

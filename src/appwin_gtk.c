@@ -1,0 +1,81 @@
+/* appwin_gtk —— Linux 的应用窗口：GtkWindow + WebKitGTK（与 Windows 版 appwin.c 对等）。
+ * 界面还是同一套本机 HTTP 页面；变的只是"显示在哪"。窗口销毁 → web_shutdown_begin
+ * （扫描收手、删除线程继续跑完）→ gtk_main 返回 → web_shutdown_join 等服务彻底结束。
+ * 构建依赖：libwebkit2gtk-4.1-dev（或 4.0）+ libgtk-3-dev（pkg-config 探测，见 Makefile）。 */
+#include "appwin.h"
+#include "webserver.h"
+#include "pickdir.h"
+#include <gtk/gtk.h>
+#include <webkit2gtk/webkit2gtk.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static char g_url[512];
+static GtkWidget *g_win;
+
+static void on_destroy(GtkWidget *w, gpointer d)
+{
+    (void)w; (void)d;
+    web_shutdown_begin();    /* 停机第一步（不阻塞）：扫描/去重收手、服务循环退出 */
+    ds_ui_loop_set(0);
+    gtk_main_quit();         /* 返回后先 join 服务线程再退出 */
+}
+
+static void on_title(GObject *obj, GParamSpec *ps, gpointer d)
+{
+    (void)ps; (void)d;
+    const gchar *t = webkit_web_view_get_title(WEBKIT_WEB_VIEW(obj));
+    if (g_win)
+        gtk_window_set_title(GTK_WINDOW(g_win), (t && t[0]) ? t : "cmchen Sonar");
+}
+
+static void on_decide(WebKitWebView *view, WebKitPolicyDecision *dec,
+                      WebKitPolicyDecisionType type, gpointer d)
+{
+    (void)view; (void)d;
+    /* 新窗口请求（target=_blank 之类）一律掐掉：这程序没有"浏览网页"这回事（同 Windows 版） */
+    if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION)
+        webkit_policy_decision_ignore(dec);
+}
+
+int app_run(void)
+{
+    if (!gtk_init_check(NULL, NULL)) {
+        printf("APP_FALLBACK gtk init failed (no display?)\n");
+        return 1;
+    }
+    const char *approot = getenv("DS_APP_ROOT");
+    if (web_serve_background(0, (approot && approot[0]) ? approot : NULL,
+                             g_url, sizeof g_url, 8000) != 0) {
+        printf("APP_FALLBACK server not ready\n");
+        return 1;
+    }
+    printf("APP_SERVE %s\n", g_url);
+    fflush(stdout);
+
+    g_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    gtk_window_set_default_size(GTK_WINDOW(g_win), 1240, 860);
+    gtk_window_set_title(GTK_WINDOW(g_win), "cmchen Sonar");
+    g_signal_connect(g_win, "destroy", G_CALLBACK(on_destroy), NULL);
+
+    GtkWidget *view = webkit_web_view_new();
+    g_signal_connect(view, "notify::title", G_CALLBACK(on_title), NULL);
+    g_signal_connect(view, "decide-policy", G_CALLBACK(on_decide), NULL);
+    gtk_container_add(GTK_CONTAINER(g_win), view);
+    webkit_web_view_load_uri(WEBKIT_WEB_VIEW(view), g_url);
+
+    ds_ui_loop_set(1);
+    gtk_widget_show_all(g_win);
+    printf("APP_UI webkitgtk\n");
+    fflush(stdout);
+    gtk_main();
+
+    ds_ui_loop_set(0);
+    web_shutdown_join(90000);
+    printf("APP_EXIT\n");
+    fflush(stdout);
+    return 0;
+}
+
+void *app_main_hwnd(void) { return (void *)g_win; }

@@ -4,9 +4,22 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* quick 模式跳过的系统目录：整棵 C:\Windows 不进（拍板 3）。
- * 前缀匹配在扫描层做，规则=目录全路径等于前缀或前缀+\"，大小写不敏感。 */
+/* quick 模式的根与系统排除（按平台）。
+ * 前缀匹配在扫描层做，规则=目录全路径等于前缀或前缀+分隔符，大小写不敏感；
+ * scan_set_excludes 会剥尾分隔符并小写化，这里给绝对路径即可。 */
+#ifdef _WIN32
+/* 整棵 C:\Windows 不进（拍板 3）。 */
 static const char *const QUICK_EXCLUDED[] = { "C:\\Windows\\" };
+static const char *const QUICK_ROOT = "C:\\";
+#elif defined(__APPLE__)
+/* macOS quick：根=/，跳过只读系统区、外接卷与 /private（var/db、vm 交换区都在里面）。 */
+static const char *const QUICK_EXCLUDED[] = { "/System", "/Volumes", "/private" };
+static const char *const QUICK_ROOT = "/";
+#else
+/* Linux quick：根=/，跳过伪文件系统与运行时（proc/sys/dev/run 全是内存态，扫了也没意义）。 */
+static const char *const QUICK_EXCLUDED[] = { "/proc", "/sys", "/dev", "/run" };
+static const char *const QUICK_ROOT = "/";
+#endif
 
 static char *dup_str(const char *s)
 {
@@ -50,7 +63,7 @@ ScanPlan *plan_build(const char *mode, const char *custom_root)
         }
         if (p->nroots < 1) { plan_free(p); return NULL; }
     } else if (strcmp(mode, "quick") == 0) {
-        if (plan_push(&p->roots, &p->nroots, "C:\\") != 0) { plan_free(p); return NULL; }
+        if (plan_push(&p->roots, &p->nroots, QUICK_ROOT) != 0) { plan_free(p); return NULL; }
         for (int i = 0; i < (int)(sizeof(QUICK_EXCLUDED) / sizeof(QUICK_EXCLUDED[0])); i++)
             if (plan_push(&p->excluded, &p->nexcluded, QUICK_EXCLUDED[i]) != 0) { plan_free(p); return NULL; }
     } else if (strcmp(mode, "custom") == 0) {
@@ -64,11 +77,12 @@ ScanPlan *plan_build(const char *mode, const char *custom_root)
      * 为什么是"跳过"而不是"事后过滤"：用户把东西移进回收站，就是认为它"已经删了"。
      * 扫描再把回收站里的内容算进总大小、占用排行、三盏灯，用户就会看到
      * "我明明删了它还在"——最伤信任的一种表现。回收站自己的占用由「回收站」卡片
-     * 走系统接口（SHQueryRecycleBin）单独报，跟扫描结果不混在一起。
+     * 走系统接口（xtrash_query）单独报，跟扫描结果不混在一起。
      * 顺带还快一点：回收站里经常躺着好几个 GB。 */
     for (int i = 0; i < p->nroots; i++) {
         char *rootabs = abs_utf8(p->roots[i]);      /* 见 abs_utf8 的注释：必须绝对化 */
         const char *base = rootabs ? rootabs : p->roots[i];
+#ifdef _WIN32
         size_t rl = strlen(base);
         const char *tail = "$Recycle.Bin\\";
         int need_sep = (rl > 0 && base[rl - 1] != '\\' && base[rl - 1] != '/');
@@ -82,7 +96,50 @@ ScanPlan *plan_build(const char *mode, const char *custom_root)
         free(ex);
         free(rootabs);
         if (rc != 0) { plan_free(p); return NULL; }
+#else
+        /* POSIX：根下可能的站点回收站（扫 $HOME 或 / 时会撞见），逐根排除 */
+        static const char *const PTAILS[] = { "/.Trash", "/.local/share/Trash" };
+        for (int k = 0; k < 2; k++) {
+            size_t rl = strlen(base);
+            const char *tail = PTAILS[k];
+            int need_sep = (rl > 0 && base[rl - 1] != '/');
+            char *ex = (char *)malloc(rl + 1 + strlen(tail) + 1);
+            if (!ex) { free(rootabs); plan_free(p); return NULL; }
+            memcpy(ex, base, rl);
+            size_t at = rl;
+            if (need_sep) ex[at++] = '/';
+            strcpy(ex + at, tail);
+            int rc = plan_push(&p->excluded, &p->nexcluded, ex);
+            free(ex);
+            if (rc != 0) { free(rootabs); plan_free(p); return NULL; }
+        }
+        free(rootabs);
+#endif
     }
+#ifndef _WIN32
+    /* 全局第二道：家目录回收站与根无关（扫 / 或自定义目录时它都在），永远排除。
+     * 注意不能给空前缀（scan_set_excludes 拒绝"排除整个根"），HOME 缺失就跳过。 */
+    {
+        const char *home = getenv("HOME");
+        if (home && home[0] && home[0] == '/') {
+            static const char *const HOME_TAILS[] = { "/.Trash", "/.local/share/Trash" };
+            for (int k = 0; k < 2; k++) {
+                size_t hl = strlen(home);
+                const char *tail = HOME_TAILS[k];
+                int need_sep = (hl > 0 && home[hl - 1] != '/');
+                char *ex = (char *)malloc(hl + 1 + strlen(tail) + 1);
+                if (!ex) { plan_free(p); return NULL; }
+                memcpy(ex, home, hl);
+                size_t at = hl;
+                if (need_sep) ex[at++] = '/';
+                strcpy(ex + at, tail);
+                int rc = plan_push(&p->excluded, &p->nexcluded, ex);
+                free(ex);
+                if (rc != 0) { plan_free(p); return NULL; }
+            }
+        }
+    }
+#endif
     return p;
 }
 

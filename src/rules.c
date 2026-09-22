@@ -15,6 +15,11 @@ typedef struct {
     const char *what, *can_delete, *consequence, *how;
 } Rule;
 
+/* 回收站识别按平台：已在回收站里的东西不该再被"建议删除"（理由见下方注释）。 */
+static int rules_in_trash(const char *rel);
+
+#ifdef _WIN32
+
 /* 真实模式在前，fixture 样本目录模式（green/… 等目录名本身就是通用词）复用同一判据 */
 static const Rule RULES[] = {
     { "temp", TIER_GREEN, "临时文件，可再生", "临时文件",
@@ -95,40 +100,154 @@ static const Rule RULES[] = {
     { NULL, TIER_NONE, NULL, NULL, NULL, NULL, NULL, NULL }
 };
 
+#else /* ---------------------------------------------------------------- */
+/* POSIX 规则表：Windows 表的模式全部保留（它们只是普通子串词，POSIX 上无害，
+ * 也让 fixture/判卷在三平台命中同一套），再补 POSIX 特有的几条。
+ * 口径与 Windows 版一致：真实模式在前、同结尾取更深命中、只有"存在删除决策"的进灯。 */
+static const Rule RULES[] = {
+    { "temp", TIER_GREEN, "临时文件，可再生", "临时文件",
+      "软件和系统运行时留下的临时文件，用完就没用了，像做完手工剩下的碎纸屑。",
+      "可以放心删，是三级里最安全的一档。",
+      "删了不影响软件运行；个别正在用的临时文件删不掉会自动跳过，下次再清即可。",
+      "在下面「具体位置」里挑要清的一处，点「移到回收站」；后悔了可以去回收站还原。" },
+    { "npm-cache", TIER_GREEN, "npm 下载缓存，可再生", "npm 下载缓存",
+      "Node.js 安装依赖时下载的安装包备份，留着只是为了下次装得快一点。",
+      "可以放心删。",
+      "不丢任何项目代码；下次安装依赖会重新下载，只是慢一点。",
+      "点开卡片，在「具体位置」里点「移到回收站」即可。" },
+    { "npm/_cacache", TIER_GREEN, "npm 下载缓存，可再生", "npm 下载缓存",
+      "Node.js 安装依赖时下载的安装包备份（~/.npm/_cacache）。",
+      "可以放心删。",
+      "不丢任何项目代码；下次安装依赖会重新下载，只是慢一点。",
+      "点开卡片，在「具体位置」里点「移到回收站」即可。" },
+    { "pip/cache", TIER_GREEN, "pip 下载缓存，可再生", "pip 下载缓存",
+      "Python 的 pip 装库时下载的安装包备份，纯粹为了下次装得快。",
+      "可以放心删。",
+      "不丢任何项目代码；下次安装会重新下载，只是慢一点。",
+      "点开卡片，在「具体位置」里点「移到回收站」即可。" },
+    { "pip-cache", TIER_GREEN, "pip 下载缓存，可再生", "pip 下载缓存",
+      "Python 的 pip 装库时下载的安装包备份，纯粹为了下次装得快。",
+      "可以放心删。",
+      "不丢任何项目代码；下次安装会重新下载，只是慢一点。",
+      "点开卡片，在「具体位置」里点「移到回收站」即可。" },
+    { ".cache/", TIER_GREEN, "用户缓存目录，可再生", "用户缓存（.cache）",
+      "各种软件在你家目录里攒下的缓存（图片、网页副本、下载碎片），像鞋柜里的旧鞋盒。",
+      "可以放心删。",
+      "对应软件下次用到时会自己重建，头一回稍微慢点；配置和账号都不受影响。",
+      "点开卡片，在「具体位置」里点「移到回收站」即可。" },
+    { "var/cache/", TIER_GREEN, "系统包缓存，可再生", "系统包缓存（/var/cache）",
+      "系统包管理器（apt/dnf 等）攒下的软件包下载副本。",
+      "可以放心删。",
+      "已安装的软件不受影响；下次安装同类包要重新下载。",
+      "优先用包管理器自带的清理命令（如 apt clean）；也可以在这里点「移到回收站」。" },
+    { "nuget/packages/", TIER_GREEN, "NuGet 包缓存，可再生", "NuGet 包缓存",
+      ".NET 开发工具 NuGet 下载的组件包备份。",
+      "可以放心删。",
+      "不影响已写好的程序；下次编译需要时会重新联网下载。",
+      "点开卡片，在「具体位置」里点「移到回收站」即可。" },
+    { "google/chrome", TIER_GREEN, "浏览器缓存", "Chrome 浏览器缓存",
+      "Chrome 看网页时存的图片、脚本等临时副本，为了下次打开快一点。",
+      "可以放心删；建议先关掉浏览器，免得个别文件正被占用。",
+      "书签、密码、登录状态都不会丢；只是网页第一次打开会稍微慢一点。",
+      "点开卡片，在「具体位置」里点「移到回收站」即可。" },
+    { "mozilla", TIER_GREEN, "浏览器缓存", "Firefox 浏览器缓存",
+      "Firefox 看网页时存的图片、脚本等临时副本，为了下次打开快一点。",
+      "可以放心删；建议先关掉浏览器，免得个别文件正被占用。",
+      "书签、密码、登录状态都不会丢；只是网页第一次打开会稍微慢一点。",
+      "点开卡片，在「具体位置」里点「移到回收站」即可。" },
+    { "node_modules", TIER_YELLOW, "依赖目录，删了要重装才回来", "项目依赖包（node_modules）",
+      "编程项目的「零件库」，项目代码要靠它才能跑起来。",
+      "看情况删：先想想这个项目以后还用不用。",
+      "删了项目文件不会坏，但要再运行就得重新联网安装（npm install），第一次会慢。",
+      "确定不用了再点「移到回收站」；还在用的项目别删。" },
+    { "downloads", TIER_YELLOW, "下载内容，自行确认后再清", "下载文件夹",
+      "你从网上下载的东西：安装包、压缩包、文档，什么都可能有。",
+      "先自己看一眼再决定，机器替你判断不了。",
+      "删了的文件不会自己长回来；安装包删了能重新下载，自己的文件删了就真没了。",
+      "点「打开位置」去文件夹里翻一遍，想清楚再删。" },
+    { "documents", TIER_YELLOW, "个人文档", "个人文档",
+      "你自己写的文档、表格这类个人文件。",
+      "别让工具自动删，这是你的个人数据。",
+      "删了就是真没了，除非另有备份。",
+      "点「打开位置」自己整理；重要的先备份再动手。" },
+    { "pictures", TIER_YELLOW, "个人图片", "个人图片",
+      "你保存的照片、截图、图片素材。",
+      "别让工具自动删，这是你的个人数据。",
+      "删了就是真没了，除非另有备份。",
+      "点「打开位置」自己整理；重要的先备份再动手。" },
+    { "appdata_huge", TIER_RED, "疑似应用数据主体，不建议手动删", "应用数据主体",
+      "某个软件存放聊天记录、账号信息、配置的地方。",
+      "不建议手动删。",
+      "手动删可能丢聊天记录、要重新登录，甚至软件打不开。",
+      "想省空间，去软件自己的「设置→存储/清理」里清，或正规卸载重装该软件。" },
+    { "program files", TIER_RED, "应用本体，走自带卸载器", "安装的软件本体",
+      "正常安装的软件的程序文件。",
+      "别在文件夹里手动删。",
+      "直接删文件夹会留下卸载残留，软件还可能卸不干净。",
+      "要卸载用系统「卸载应用」入口里对应的「卸载」按钮。" },
+    { "programdata", TIER_RED, "应用公共数据，不建议手删", "应用公共数据",
+      "多个软件共用的数据目录，常存服务、更新缓存等。",
+      "不建议手动删。",
+      "可能导致软件或系统服务启动异常。",
+      "用软件自带的清理入口，或正规卸载不需要的软件。" },
+    { "etc/", TIER_RED, "系统配置目录，别手动删", "系统配置（/etc 等）",
+      "系统与软件的配置文件所在地（Linux 的 /etc 一类）。",
+      "别手动删。",
+      "删了系统或软件可能起不来、丢配置。",
+      "改配置用编辑器动单个文件，永远不要整目录删。" },
+    { ".ssh/", TIER_RED, "SSH 密钥目录，绝对别删", "SSH 密钥（.ssh）",
+      "你登录服务器的钥匙（私钥）和授权名单。",
+      "绝对别删。",
+      "删了就登不上对应的服务器；泄露了等于家门钥匙丢了。",
+      "要作废某个密钥就用 ssh-keygen 正规删除那一把，别动整个目录。" },
+    { NULL, TIER_NONE, NULL, NULL, NULL, NULL, NULL, NULL }
+};
+
+#endif /* _WIN32 ------------------------------------------------------------ */
+
 const char *rules_tier_name(Tier t)
 {
     switch (t) { case TIER_GREEN: return "green"; case TIER_YELLOW: return "yellow"; case TIER_RED: return "red"; default: return "none"; }
 }
 
-/* 路径是否在回收站里（大小写不敏感子串）。
+/* 路径是否在回收站里（大小写不敏感子串，模式按平台分）。
  * 为什么必须单独判一次：东西被移进回收站后，物理路径变成
- *   C:\$Recycle.Bin\<SID>\$RXXXXX\...\Temp\xxx\a.tmp
+ *   C:\$Recycle.Bin\<SID>\$RXXXXX\...\Temp\xxx\a.tmp（Windows）
+ *   ~/.local/share/Trash/files/xxx.tmp 或 ~/.Trash/xxx（POSIX）
  * 路径里**仍然带着原来的 Temp / cache 字样**，于是下一次扫描又把它归进"临时文件"绿灯——
  * 用户看到的就是"我明明删了，重扫它还在"（其实扫到的是回收站里的那一份）。
  * 已经在回收站里的东西不该再被"建议删除"，所以这里直接不归类。 */
-static int in_recycle_bin(const char *rel)
+static int ci_find(const char *hay, const char *needle_lower)
 {
-    static const char pat[] = "$recycle.bin";
-    const size_t pl = sizeof pat - 1;
-    size_t n = strlen(rel);
-    for (size_t i = 0; i + pl <= n; i++) {
+    size_t nl = strlen(needle_lower);
+    for (const char *p = hay; *p; p++) {
         size_t k = 0;
-        while (k < pl) {
-            char a = rel[i + k];
+        while (k < nl && p[k]) {
+            char a = p[k];
             if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
-            if (a != pat[k]) break;
+            if (a != needle_lower[k]) break;
             k++;
         }
-        if (k == pl) return 1;
+        if (k == nl) return 1;
     }
     return 0;
+}
+
+static int rules_in_trash(const char *rel)
+{
+#ifdef _WIN32
+    return ci_find(rel, "$recycle.bin");
+#else
+    /* XDG 与 macOS 的家目录回收站（plan 会整体排除它们，这里是第二道保险） */
+    return ci_find(rel, ".local/share/trash/") || ci_find(rel, ".trash/");
+#endif
 }
 
 /* 深度优先匹配：返回 tier；match_end_out = 命中模式在 rel 中结束的字节位置；
  * rule_out = 命中的 RULES 下标。无匹配 tier=TIER_NONE。 */
 Tier rules_match(const char *rel, int *match_end_out, int *rule_out)
 {
-    if (in_recycle_bin(rel)) {   /* 回收站里的内容一律不归类（理由见上） */
+    if (rules_in_trash(rel)) {   /* 回收站里的内容一律不归类（理由见上；实现在 #ifdef 两侧） */
         if (match_end_out) *match_end_out = 0;
         if (rule_out) *rule_out = -1;
         return TIER_NONE;

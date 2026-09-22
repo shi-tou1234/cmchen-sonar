@@ -178,3 +178,9 @@ int ds_pick_dir(const char *start_utf8, char **out_utf8, char *msg, size_t msgsz
     free(start);
     return rc;
 }
+
+/* UI 主循环旗标（见 pickdir.h）：Windows 对话框跑在工作线程上，不依赖主循环——
+ * 默认 1（浏览器回退模式没有窗口也照常能弹），appwin 不需要改动。 */
+static volatile int g_ui_loop = 1;
+void ds_ui_loop_set(int on) { g_ui_loop = on ? 1 : 0; }
+int ds_ui_loop_on(void) { return g_ui_loop; }
