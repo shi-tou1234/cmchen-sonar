@@ -97,8 +97,9 @@ ScanPlan *plan_build(const char *mode, const char *custom_root)
         free(rootabs);
         if (rc != 0) { plan_free(p); return NULL; }
 #else
-        /* POSIX：根下可能的站点回收站（扫 $HOME 或 / 时会撞见），逐根排除 */
-        static const char *const PTAILS[] = { "/.Trash", "/.local/share/Trash" };
+        /* POSIX：根下可能的站点回收站（扫 $HOME 或 / 时会撞见），逐根排除。
+         * 尾巴不带前导 '/'：分隔符由 need_sep 负责，根 "/" 也拼不出 "//"。 */
+        static const char *const PTAILS[] = { ".Trash", ".local/share/Trash" };
         for (int k = 0; k < 2; k++) {
             size_t rl = strlen(base);
             const char *tail = PTAILS[k];
@@ -122,7 +123,7 @@ ScanPlan *plan_build(const char *mode, const char *custom_root)
     {
         const char *home = getenv("HOME");
         if (home && home[0] && home[0] == '/') {
-            static const char *const HOME_TAILS[] = { "/.Trash", "/.local/share/Trash" };
+            static const char *const HOME_TAILS[] = { ".Trash", ".local/share/Trash" };
             for (int k = 0; k < 2; k++) {
                 size_t hl = strlen(home);
                 const char *tail = HOME_TAILS[k];

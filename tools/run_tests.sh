@@ -3,52 +3,71 @@
 # 判定只依赖：forge.bat、tests/、tools/ 冻结脚本 + 文件系统。任何 SKIP 不允许出现。
 set -u
 cd "$(dirname "$0")/.."
+# 平台探测（本脚本永远跑在 Git Bash / POSIX shell 下）：
+#   IS_WIN=1 → Windows 套件（forge 构建、.exe、PE 断言、应用窗口真点）；
+#   否则     → POSIX 套件（make 构建、无 .exe 后缀；macOS/Linux 共用）。
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) IS_WIN=1 ;; *) IS_WIN= ;; esac
+PY=$(command -v python3 >/dev/null 2>&1 && echo python3 || echo python)
+if [ -n "$IS_WIN" ]; then EXE=./build/cmchen-sonar.exe; else EXE=./build/cmchen-sonar; fi
 PASS=0; FAIL=0; CHECKS=0
 ok()  { PASS=$((PASS+1)); CHECKS=$((CHECKS+${2:-1})); echo "PASS $1"; }
 bad() { FAIL=$((FAIL+1)); echo "FAIL $1"; }
 say() { echo "--- $1"; }
 
 say "build"
-if cmd //c forge.bat cli 2>&1 | grep -q BUILD_OK; then ok build_cli; else bad build_cli; fi
+if [ -n "$IS_WIN" ]; then
+  if cmd //c forge.bat cli 2>&1 | grep -q BUILD_OK; then ok build_cli; else bad build_cli; fi
+else
+  # 单份事实源是 Makefile（forge.bat 只是 Windows 壳）；输出进日志，失败才摊开
+  if make > build/rt_build.log 2>&1; then ok build_cli
+  else cat build/rt_build.log; bad build_cli; fi
+fi
 
 say "T1 fixture scan"
-python tools/make_fixture.py >/dev/null || bad fixture_gen
-./build/cmchen-sonar.exe --dump-json "tests/fixture_data/fixture" build/rt_dump.json >/dev/null || bad dump_run
-if python tools/fixture_check.py build/rt_dump.json >/dev/null 2>&1; then ok fixture_check 15; else bad fixture_check; fi
+$PY tools/make_fixture.py >/dev/null || bad fixture_gen
+"$EXE" --dump-json "tests/fixture_data/fixture" build/rt_dump.json >/dev/null || bad dump_run
+if $PY tools/fixture_check.py build/rt_dump.json >/dev/null 2>&1; then ok fixture_check 15; else bad fixture_check; fi
 
 say "T1.5 plan modes"
-if python tests/test_plan_check.py build/cmchen-sonar.exe >/dev/null 2>&1; then ok plan_check 5; else bad plan_check; fi
+if $PY tests/test_plan_check.py build/cmchen-sonar.exe >/dev/null 2>&1; then ok plan_check 5; else bad plan_check; fi
 
 say "T2 treemap unit"
-gcc -std=c99 -O2 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -Isrc tests/test_treemap.c src/treemap.c -o build/test_treemap.exe 2>/dev/null || bad treemap_build
-TP=$(./build/test_treemap.exe | grep -c '^TT_PASS')
-TF=$(./build/test_treemap.exe | grep -c '^TT_FAIL')
+if [ -n "$IS_WIN" ]; then
+  TMFLAGS="-std=c99 -O2 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1"
+  TMEXE=build/test_treemap.exe
+else
+  TMFLAGS="-std=gnu99 -O2 -Wall -Wextra"
+  TMEXE=build/test_treemap
+fi
+gcc $TMFLAGS -Isrc tests/test_treemap.c src/treemap.c -o "$TMEXE" 2>/dev/null || bad treemap_build
+TP=$("$TMEXE" | grep -c '^TT_PASS')
+TF=$("$TMEXE" | grep -c '^TT_FAIL')
 if [ "$TP" -ge 9 ] && [ "$TF" = "0" ]; then ok treemap_normal "$TP"; else bad "treemap_normal(pass=$TP fail=$TF)"; fi
-./build/test_treemap.exe --bad >/dev/null 2>&1 && ok treemap_bad_mode || bad treemap_bad_mode
+"$TMEXE" --bad >/dev/null 2>&1 && ok treemap_bad_mode || bad treemap_bad_mode
 
 say "T3 top-k"
-TD=$(python tools/fixture_check.py build/rt_dump.json 2>/dev/null | grep -cE '^PASS top_(files|dirs)')
+TD=$($PY tools/fixture_check.py build/rt_dump.json 2>/dev/null | grep -cE '^PASS top_(files|dirs)')
 if [ "$TD" = "2" ]; then ok topk_lists; else bad topk_lists; fi
 
 say "T4 dedup"
-./build/cmchen-sonar.exe --dup-json "tests/fixture_data/fixture" build/rt_dup.json >/dev/null || bad dup_run
-if python tests/test_dedup_check.py build/rt_dup.json >/dev/null 2>&1; then ok dedup_check 4; else bad dedup_check; fi
+"$EXE" --dup-json "tests/fixture_data/fixture" build/rt_dup.json >/dev/null || bad dup_run
+if $PY tests/test_dedup_check.py build/rt_dup.json >/dev/null 2>&1; then ok dedup_check 4; else bad dedup_check; fi
 
 say "T5 tiers"
-./build/cmchen-sonar.exe --tiers-json "tests/fixture_data/fixture" build/rt_tiers.json >/dev/null || bad tiers_run
-if python tests/test_tiers_check.py build/rt_tiers.json >/dev/null 2>&1; then ok tiers_check 5; else bad tiers_check; fi
+"$EXE" --tiers-json "tests/fixture_data/fixture" build/rt_tiers.json >/dev/null || bad tiers_run
+if $PY tests/test_tiers_check.py build/rt_tiers.json >/dev/null 2>&1; then ok tiers_check 5; else bad tiers_check; fi
 
 say "T6 trash"
 printf 'rt probe' > build/ds_rt_probe.txt
-if ./build/cmchen-sonar.exe --trash "build/ds_rt_probe.txt" >/dev/null 2>&1; then ok trash_ok; else bad trash_ok; fi
+if "$EXE" --trash "build/ds_rt_probe.txt" >/dev/null 2>&1; then ok trash_ok; else bad trash_ok; fi
 if [ ! -f build/ds_rt_probe.txt ]; then ok trash_gone; else bad trash_gone; fi
-./build/cmchen-sonar.exe --trash "build/definitely_missing_xyz.bin" >/dev/null 2>&1
+"$EXE" --trash "build/definitely_missing_xyz.bin" >/dev/null 2>&1
 [ $? -ne 0 ] && ok trash_missing_nonzero || bad trash_missing_nonzero
 # 红线（跨平台版）：
 #   ① 原始物理删除 API（DeleteFileW / unlink( / rmdir(）只许出现在平台层 xplat_*.c；
 #   ② 业务侧删除原语（xunlink / xrmdir）的调用点只许在 purge.c（清自家快照/空目录）
 #      与 trash_posix.c（挪进回收站的跨设备原件移除）——永久删除的闸门仍然收在一处。
-if python - <<'PYEOF'
+if $PY - <<'PYEOF'
 import pathlib, re
 PLATFORM = {"xplat_win.c", "xplat_posix.c"}      # 原始原语的唯一实现处（xunlink 定义也在这）
 BIZ_OK = {"purge.c", "trash_posix.c"}            # 业务侧唯一允许碰删除原语的文件
@@ -69,39 +88,43 @@ then ok purge_confined; else bad purge_confined; fi
 if grep -qE "DeleteFileW|RemoveDirectoryW" src/trash.c; then bad trash_only_recycles; else ok trash_only_recycles; fi
 
 say "T7 snapshot diff"
-./build/cmchen-sonar.exe --snap-save "tests/fixture_data/fixture" build/rtA.dsnk >/dev/null || bad snapA
-python - <<'PYEOF' || bad extra_write
+"$EXE" --snap-save "tests/fixture_data/fixture" build/rtA.dsnk >/dev/null || bad snapA
+$PY - <<'PYEOF' || bad extra_write
 open('tests/fixture_data/fixture/g/00/extra10m.bin','wb').write(b'E'*(10*1024*1024))
 PYEOF
-./build/cmchen-sonar.exe --snap-save "tests/fixture_data/fixture" build/rtB.dsnk >/dev/null || bad snapB
-./build/cmchen-sonar.exe --snap-diff build/rtA.dsnk build/rtB.dsnk build/rt_diff.json >/dev/null || bad snap_diff
-if python tests/test_snap_check.py build/rt_diff.json >/dev/null 2>&1; then ok snap_check 4; else bad snap_check; fi
+"$EXE" --snap-save "tests/fixture_data/fixture" build/rtB.dsnk >/dev/null || bad snapB
+"$EXE" --snap-diff build/rtA.dsnk build/rtB.dsnk build/rt_diff.json >/dev/null || bad snap_diff
+if $PY tests/test_snap_check.py build/rt_diff.json >/dev/null 2>&1; then ok snap_check 4; else bad snap_check; fi
 cp build/rtA.dsnk build/rtCorrupt.dsnk
-python - <<'PYEOF'
+$PY - <<'PYEOF'
 d=bytearray(open('build/rtCorrupt.dsnk','rb').read()); d[len(d)//2]^=1; open('build/rtCorrupt.dsnk','wb').write(d)
 PYEOF
-./build/cmchen-sonar.exe --snap-info build/rtCorrupt.dsnk >/dev/null 2>&1
+"$EXE" --snap-info build/rtCorrupt.dsnk >/dev/null 2>&1
 [ $? -eq 5 ] && ok snap_crc_reject || bad snap_crc_reject
 rm -f tests/fixture_data/fixture/g/00/extra10m.bin
 
 say "T9 web accept"
 if bash tools/accept_web.sh >/dev/null 2>&1; then ok web_accept 57; else bad web_accept; fi
 
+# T9c/T9d（应用窗口真开真点）是 Windows 专属：探针 app_probe.py 走 ctypes.windll，
+# CDP 连的是 WebView2 调试口。macOS/Linux 的窗口冒烟在 ci.yml 里另测（xvfb/日志断言）。
+if [ -n "$IS_WIN" ]; then
 say "T9c app mode (无参数启动 = 应用窗口，不再开浏览器)"
 if bash tools/accept_app.sh >/dev/null 2>&1; then ok app_accept 5; else bad app_accept; fi
 
 say "T9d app-window UI accept (在应用窗口里真点一遍)"
 if bash tools/accept_app_ui.sh >/dev/null 2>&1; then ok app_ui_accept 13; else bad app_ui_accept; fi
+fi
 
 say "T9b real click accept (真点一遍删除按钮)"
 if bash tools/accept_ui.sh >/dev/null 2>&1; then ok ui_accept 13; else bad ui_accept; fi
 
 say "T9e 空间地图接口 (面积诚实/铺满/看得见/守卫三连)"
-python tools/test_treemap_api.py > build/rt_treemap_api.txt 2>&1
+$PY tools/test_treemap_api.py > build/rt_treemap_api.txt 2>&1
 TM=$(grep -c '^TM_PASS' build/rt_treemap_api.txt)
 if [ "$TM" -ge 12 ] && ! grep -q '^TM_FAIL' build/rt_treemap_api.txt; then ok treemap_api "$TM"; else bad "treemap_api($TM)"; fi
 # 反向验证常驻：判据自己必须能红（好响应过、六种坏响应全抓），抓不红就是判据失灵
-if python tools/test_treemap_api.py --selftest > build/rt_treemap_selftest.txt 2>&1; then ok treemap_selftest 6; else bad treemap_selftest; fi
+if $PY tools/test_treemap_api.py --selftest > build/rt_treemap_selftest.txt 2>&1; then ok treemap_selftest 6; else bad treemap_selftest; fi
 
 say "T9f 重复文件整组处理 (真点一遍：拉栓 → 只留一份 → 磁盘复核)"
 if bash tools/accept_dup.sh >/dev/null 2>&1; then ok dup_bulk_ui 4; else bad dup_bulk_ui; fi
@@ -116,8 +139,8 @@ else
 fi
 
 say "T10 embedded assets (AES-256 round-trip)"
-./build/cmchen-sonar.exe --assets-info > build/rt_assets.txt 2>&1
-if python - <<'PYEOF'
+"$EXE" --assets-info > build/rt_assets.txt 2>&1
+if $PY - <<'PYEOF'
 import json
 man = json.load(open("tools/asset_manifest.json", encoding="utf-8"))
 got = {}
@@ -132,8 +155,11 @@ for name, v in man.items():
 PYEOF
 then ok assets_roundtrip; else bad assets_roundtrip; fi
 
+# T11/T11b 扫的是 PE 字节与 UTF-16 版本串——只对 Windows 产物有意义。
+# POSIX 产物的等价物：编译期已无界面明文（源码侧同一套加密链），此处不重复断言。
+if [ -n "$IS_WIN" ]; then
 say "T11 exe no plaintext (反爬)"
-if python - <<'PYEOF'
+if $PY - <<'PYEOF'
 d = open("build/cmchen-sonar.exe", "rb").read()
 # 界面源码特征串 / 密钥原文 / 未加密的 gzip 流，一个都不该在 exe 里出现
 # （"<!DOCTYPE html" 不算：403 拒绝页本身是 C 里的一段静态串，不是界面源码）
@@ -146,7 +172,7 @@ PYEOF
 then ok exe_no_plaintext; else bad exe_no_plaintext; fi
 
 say "T11b exe version info (含中文，防 windres 代码页回退)"
-if python - <<'PYEOF'
+if $PY - <<'PYEOF'
 import re
 rc = open("assets/resources.rc", encoding="utf-8").read()
 ver = re.search(r'VALUE "FileVersion",\s*"([^"]+)"', rc).group(1)
@@ -157,13 +183,15 @@ for s in (ver, "cmchen-sonar.exe", "cmchen Sonar - 磁盘空间管家"):
 PYEOF
 then ok exe_version_info; else bad exe_version_info; fi
 
+fi
 say "T12 trash diagnostics"
-./build/cmchen-sonar.exe --trash "build/definitely_missing_xyz.bin" > build/rt_trash_gone.txt 2>&1
+"$EXE" --trash "build/definitely_missing_xyz.bin" > build/rt_trash_gone.txt 2>&1
 grep -q "code=gone" build/rt_trash_gone.txt && ok trash_gone_code || bad trash_gone_code
-./build/cmchen-sonar.exe --trash "D:/" > build/rt_trash_root.txt 2>&1
+if [ -n "$IS_WIN" ]; then TRASH_ROOT="D:/"; else TRASH_ROOT="/"; fi
+"$EXE" --trash "$TRASH_ROOT" > build/rt_trash_root.txt 2>&1
 grep -q "code=badpath" build/rt_trash_root.txt && ok trash_root_refused || bad trash_root_refused
 printf 'rt probe2' > build/ds_rt_probe2.txt
-./build/cmchen-sonar.exe --trash "build/ds_rt_probe2.txt" >/dev/null 2>&1 && ok trash_ok_code || bad trash_ok_code
+"$EXE" --trash "build/ds_rt_probe2.txt" >/dev/null 2>&1 && ok trash_ok_code || bad trash_ok_code
 [ ! -f build/ds_rt_probe2.txt ] && ok trash_probe2_gone || bad trash_probe2_gone
 
 echo

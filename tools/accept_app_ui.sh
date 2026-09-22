@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Windows-only：探针 app_probe.py 走 ctypes.windll，CDP 连 WebView2 调试口；
+# macOS/Linux 不跑本脚本（run_tests.sh 有 IS_WIN 守卫，窗口冒烟在 ci.yml 另测）。
 # 应用窗口里"真跑一遍流程"：给应用开远程调试口（DS_WEBVIEW_DEBUG_PORT），
 # 用同一套 CDP 脚本点进应用窗口里的界面：扫描 → 展开绿灯卡 → 真点两下删除 → 核对磁盘。
 # 这一步补上"应用模式的交互到底通不通"——只看窗口画出来了是不够的。

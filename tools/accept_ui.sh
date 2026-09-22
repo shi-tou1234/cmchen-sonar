@@ -8,14 +8,26 @@
 # 全过打印 UI ACCEPT PASS；收尾用 CDP 的 Browser.close，不去 taskkill 整片 msedge。
 set -u
 cd "$(dirname "$0")/.."
-EDGE="/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
-[ -x "$EDGE" ] || EDGE="/c/Program Files/Microsoft/Edge/Application/msedge.exe"
-if [ ! -x "$EDGE" ]; then echo "UI ACCEPT FAILED: 找不到 msedge"; exit 1; fi
+# 浏览器三平台探测：Windows=自带 Edge；macOS=Chrome.app；Linux=google-chrome/chromium
+case "$(uname -s 2>/dev/null)" in
+  MINGW*|MSYS*|CYGWIN*) IS_WIN=1
+    EDGE="/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+    [ -x "$EDGE" ] || EDGE="/c/Program Files/Microsoft/Edge/Application/msedge.exe"
+    BROWSER="$EDGE" ;;
+  Darwin) IS_WIN=
+    BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ;;
+  *) IS_WIN=
+    BROWSER=$(command -v google-chrome || command -v chromium || command -v chromium-browser || true) ;;
+esac
+if [ -z "$BROWSER" ] || [ ! -x "$BROWSER" ]; then echo "UI ACCEPT FAILED: 找不到可用浏览器（Edge/Chrome/Chromium）"; exit 1; fi
+if [ -n "$IS_WIN" ]; then EXE=./build/cmchen-sonar.exe; PY=python
+else EXE=./build/cmchen-sonar; PY=$(command -v python3 || echo python3); fi
 CDP=9333
 ROOT="build/uitest"
 PROFILE="build/_edgeprofile"
 
-taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
+if [ -n "$IS_WIN" ]; then taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
+else pkill -x cmchen-sonar >/dev/null 2>&1 || true; fi
 sleep 1
 rm -rf "$ROOT" "$PROFILE"
 mkdir -p "$ROOT/proj/cache/temp/sub/tempx"
@@ -24,7 +36,7 @@ head -c 120000 /dev/urandom > "$ROOT/proj/cache/temp/big2.bin"
 head -c  90000 /dev/urandom > "$ROOT/proj/cache/temp/sub/tempx/deep.bin"   # 嵌套：验证删父目录后子行联动
 echo "probe" > "$ROOT/proj/cache/temp/note.txt"
 
-DS_NO_OPEN=1 ./build/cmchen-sonar.exe --serve --port 0 --root "$ROOT" > build/_ui.log 2>&1 &
+DS_NO_OPEN=1 "$EXE" --serve --port 0 --root "$ROOT" > build/_ui.log 2>&1 &
 SRV=$!
 trap 'kill $SRV 2>/dev/null' EXIT
 PORT=""
@@ -37,24 +49,26 @@ done
 TOKEN=$(grep -o "t=[0-9a-f]*" build/_ui.log | head -1 | cut -d= -f2)
 for i in $(seq 1 90); do
   PH=$(curl -s -H "X-Ds-Token: $TOKEN" "http://127.0.0.1:$PORT/api/status" \
-       | python -c "import json,sys;print(json.load(sys.stdin)['phase'])" 2>/dev/null)
+       | $PY -c "import json,sys;print(json.load(sys.stdin)['phase'])" 2>/dev/null)
   [ "$PH" = "ready" ] && break
   sleep 0.5
 done
 [ "$PH" = "ready" ] || { echo "UI ACCEPT FAILED: 扫描没到 ready($PH)"; exit 1; }
 
-"$EDGE" --headless=new --disable-gpu --remote-debugging-port=$CDP \
-  --user-data-dir="$(cygpath -w "$PWD/$PROFILE")" about:blank >/dev/null 2>&1 &
+if [ -n "$IS_WIN" ]; then UDD="$(cygpath -w "$PWD/$PROFILE")"; else UDD="$PWD/$PROFILE"; fi
+"$BROWSER" --headless=new --disable-gpu --remote-debugging-port=$CDP \
+  --user-data-dir="$UDD" about:blank >/dev/null 2>&1 &
 sleep 3
 
-python tools/uitest_cdp.py "$PORT" "$TOKEN" "$CDP"
+$PY tools/uitest_cdp.py "$PORT" "$TOKEN" "$CDP"
 RC=$?
 
 echo "--- 磁盘复核 ---"
 GONE=1
 [ -d "$ROOT/proj/cache/temp" ] && GONE=0
 [ "$GONE" = "1" ] && echo "temp 目录已消失 ✓" || echo "temp 目录还在 ✗"
-taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
+if [ -n "$IS_WIN" ]; then taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
+else kill $SRV 2>/dev/null; pkill -x cmchen-sonar >/dev/null 2>&1 || true; fi
 if [ "$RC" = "0" ] && [ "$GONE" = "1" ]; then
   echo "UI ACCEPT PASS"
   exit 0

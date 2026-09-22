@@ -23,6 +23,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+IS_WIN = sys.platform.startswith("win")
+
 BASE = Path(__file__).resolve().parent.parent / "tests" / "fixture_data"
 ROOT = BASE / "fixture"
 MANIFEST = BASE / "manifest.json"
@@ -40,7 +42,8 @@ def content(seed: int, size: int) -> bytes:
 
 def chmod_retry(func, path, exc):
     try:
-        subprocess.run(["icacls", path, "/reset", "/Q"], capture_output=True)
+        if IS_WIN:
+            subprocess.run(["icacls", path, "/reset", "/Q"], capture_output=True)
         os.chmod(path, 0o777)
         func(path)
     except OSError:
@@ -51,7 +54,10 @@ def cleanup():
     if ROOT.exists():
         lk = ROOT / "locked"
         if lk.exists():
-            subprocess.run(["icacls", str(lk), "/reset", "/T", "/Q"], capture_output=True)
+            if IS_WIN:
+                subprocess.run(["icacls", str(lk), "/reset", "/T", "/Q"], capture_output=True)
+            else:
+                os.chmod(lk, 0o777)   # locked 目录是 chmod 000：先还权限再删
         shutil.rmtree(ROOT, onexc=chmod_retry)
 
 
@@ -89,12 +95,18 @@ def build():
     write(ROOT / "red" / "appdata_huge" / "blob.dat", 30720, 6)
     for li in range(1, 4):
         write(ROOT / "locked" / f"l{li}.dat", 4096, 40 + li)
-    # junction：s/loop -> s（自环）
-    subprocess.run(["cmd", "/c", "mklink", "/J", str(ROOT / "s" / "loop"), str(ROOT / "s")],
-                   check=True, capture_output=True)
-    # denied：locked 拒绝 Everyone 完全控制
-    subprocess.run(["icacls", str(ROOT / "locked"), "/deny", "*S-1-1-0:(OI)(CI)(F)"],
-                   check=True, capture_output=True)
+    if IS_WIN:
+        # junction：s/loop -> s（自环）
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(ROOT / "s" / "loop"), str(ROOT / "s")],
+                       check=True, capture_output=True)
+        # denied：locked 拒绝 Everyone 完全控制
+        subprocess.run(["icacls", str(ROOT / "locked"), "/deny", "*S-1-1-0:(OI)(CI)(F)"],
+                       check=True, capture_output=True)
+    else:
+        # POSIX 等价物：目录符号链接当 junction（扫描按 is_link 截断，口径同 trunc）
+        os.symlink(str(ROOT / "s"), str(ROOT / "s" / "loop"), target_is_directory=True)
+        # denied：mode 000（非 root 的 owner 自己也进不去 → scandir 报 PermissionError）
+        os.chmod(ROOT / "locked", 0o000)
 
 
 def walk_expected():
@@ -115,7 +127,7 @@ def walk_expected():
             isdir = e.is_dir(follow_symlinks=False)
             isrep = False
             try:
-                isrep = e.is_junction() or e.is_symlink()
+                isrep = (e.is_junction() or e.is_symlink()) if IS_WIN else e.is_symlink()
             except OSError:
                 isrep = True
             if isrep:
@@ -177,7 +189,8 @@ def main():
     files, dirs, denied, trunc = walk_expected()
     # 验证拒绝生效：locked 真的读不到
     if "locked" not in [d for d in denied]:
-        print("FATAL: locked 未被拒绝访问，icacls 未生效", file=sys.stderr)
+        print("FATAL: locked 未被拒绝访问（%s 未生效）" % ("icacls" if IS_WIN else "chmod 000"),
+              file=sys.stderr)
         return 1
     import hashlib
     node_size, subtree = expected_nodes(files, dirs, denied, trunc)

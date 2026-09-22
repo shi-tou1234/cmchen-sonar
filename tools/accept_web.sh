@@ -8,6 +8,11 @@ cd "$(dirname "$0")/.."
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "PASS $1"; }
 bad() { FAIL=$((FAIL+1)); echo "FAIL $1"; }
+# 平台探测：IS_WIN=1 → Windows 套件（含独占锁探针/真点对话框等 Windows 专属断言）
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) IS_WIN=1 ;; *) IS_WIN= ;; esac
+PY=$(command -v python3 >/dev/null 2>&1 && echo python3 || echo python)
+if [ -n "$IS_WIN" ]; then EXE=./build/cmchen-sonar.exe; ISOBIN=cmchen-sonar.exe
+else EXE=./build/cmchen-sonar; ISOBIN=cmchen-sonar; fi
 
 RBNAME='$Recycle.Bin'
 RFNAME='$RABCDEF'
@@ -33,11 +38,17 @@ rm -rf "$PROBE5"; mkdir -p "$PROBE5/template"
 printf 'phantom' > "$PROBE5/template/x.bin"
 PROBE4="tests/fixture_data/fixture/_rb_probe"
 rm -rf "$PROBE4"
-mkdir -p "$PROBE4/\$Recycle.Bin/S-1-5-21-1-1/\$RABCDEF/Temp"
-printf 'rb' > "$PROBE4/\$Recycle.Bin/S-1-5-21-1-1/\$RABCDEF/Temp/x.tmp"
+if [ -n "$IS_WIN" ]; then
+  mkdir -p "$PROBE4/\$Recycle.Bin/S-1-5-21-1-1/\$RABCDEF/Temp"
+  printf 'rb' > "$PROBE4/\$Recycle.Bin/S-1-5-21-1-1/\$RABCDEF/Temp/x.tmp"
+else
+  # POSIX 版"回收站里的东西"：家目录式 .Trash 树（plan 逐根排除 + 规则表第二道保险）
+  mkdir -p "$PROBE4/.Trash/Temp"
+  printf 'rb' > "$PROBE4/.Trash/Temp/x.tmp"
+fi
 
 # 1. 起服务（端口自动挑空闲；DS_NO_OPEN 防弹浏览器）
-DS_NO_OPEN=1 DS_SNAP_DIR=build/snap_test ./build/cmchen-sonar.exe --serve --port 0 > build/rt_serve.log 2>&1 &
+DS_NO_OPEN=1 DS_SNAP_DIR=build/snap_test "$EXE" --serve --port 0 > build/rt_serve.log 2>&1 &
 SRV=$!
 trap 'kill $SRV 2>/dev/null' EXIT
 PORT=""
@@ -58,11 +69,11 @@ wait_job() {
   J=""
   for i in $(seq 1 160); do
     J=$(curl -s -H "$AUTH" "$B/api/trash-status" 2>/dev/null)
-    B2=$(echo "$J" | python -c "import json,sys;print(json.load(sys.stdin)['busy'])" 2>/dev/null)
+    B2=$(echo "$J" | $PY -c "import json,sys;print(json.load(sys.stdin)['busy'])" 2>/dev/null)
     [ "$B2" = "0" ] && break
     sleep 0.25
   done
-  echo "$J" | python -c "import json,sys;print(json.load(sys.stdin).get('code',''))" 2>/dev/null
+  echo "$J" | $PY -c "import json,sys;print(json.load(sys.stdin).get('code',''))" 2>/dev/null
 }
 
 # 2. 静态页：三灯关键词 / 四段人话渲染标记 / 三模式入口 / 明暗模式 / JS
@@ -80,7 +91,7 @@ curl -sf --compressed -H "$AUTH" "$B/app.js" | grep -q "api/report" && ok html_a
 # 目录栏：每个导航项都必须有对应的栏目。指向空气的导航项 = "点了没反应"，静态就该抓到；
 # 顺手禁止重复项（两项指向同一栏 = 高亮会跳错）
 echo "$IDX" > build/rt_idx.html
-python - <<'PYX' && ok nav_panels || bad nav_panels
+$PY - <<'PYX' && ok nav_panels || bad nav_panels
 import re
 h = open("build/rt_idx.html", encoding="utf-8").read()
 navs = re.findall(r'data-panel="([^"]+)"', h)
@@ -107,7 +118,7 @@ PYX
 
 # 3. /api/disks：≥1 块盘且字段齐全
 curl -sf -H "$AUTH" "$B/api/disks" -o build/rt_disks.json
-python - <<'PYEOF' && ok disks_ok || bad disks_ok
+$PY - <<'PYEOF' && ok disks_ok || bad disks_ok
 import json
 d = json.load(open("build/rt_disks.json", encoding="utf-8"))["disks"]
 assert len(d) >= 1, d
@@ -115,21 +126,49 @@ for x in d:
     assert {"letter", "type", "total", "used", "free"} <= set(x), x
 PYEOF
 
-# 4. /api/plan：quick 排除 Windows（大小写不敏感）、full 全固定盘
+# 4. /api/plan：quick 根+系统排除、full 全固定卷——期望按平台给
 curl -sf -H "$AUTH" "$B/api/plan?mode=quick" -o build/rt_plan_q.json
-python - <<'PYEOF' && ok plan_api_quick || bad plan_api_quick
+if [ -n "$IS_WIN" ]; then
+$PY - <<'PYEOF' && ok plan_api_quick || bad plan_api_quick
 import json
 p = json.load(open("build/rt_plan_q.json", encoding="utf-8"))
 assert p["roots"] == ["C:\\"], p
 assert any(e.lower().replace("/", "\\") == "c:\\windows\\" for e in p["excluded"]), p
 PYEOF
+else
+$PY - <<'PYEOF' && ok plan_api_quick || bad plan_api_quick
+import json, sys
+p = json.load(open("build/rt_plan_q.json", encoding="utf-8"))
+assert p["roots"] == ["/"], p
+mark = "/System" if sys.platform == "darwin" else "/proc"
+ex = [e.lower().rstrip("/") for e in p["excluded"]]
+assert mark in ex, (mark, p["excluded"])
+# 家目录回收站必须全局排除（无论扫哪个根都不该把"删掉的"算回来）
+home = (sys.platform == "darwin")  # 占位防误删注释
+home = __import__("os").environ.get("HOME", "").lower().rstrip("/")
+if home and home != "/":
+    assert any(e.startswith(home + "/.trash") or e.startswith(home + "/.local/share/trash")
+               for e in ex), p["excluded"]
+PYEOF
+fi
 curl -sf -H "$AUTH" "$B/api/plan?mode=full" -o build/rt_plan_f.json
-python - <<'PYEOF' && ok plan_api_full || bad plan_api_full
+if [ -n "$IS_WIN" ]; then
+$PY - <<'PYEOF' && ok plan_api_full || bad plan_api_full
 import json
 p = json.load(open("build/rt_plan_f.json", encoding="utf-8"))
 assert len(p["roots"]) >= 1 and all(len(r) == 3 and r[1] == ":" for r in p["roots"]), p
 PYEOF
-python - <<'PYEOF' && ok plan_skips_recycle || bad plan_skips_recycle
+else
+$PY - <<'PYEOF' && ok plan_api_full || bad plan_api_full
+import json, os
+p = json.load(open("build/rt_plan_f.json", encoding="utf-8"))
+assert len(p["roots"]) >= 1, p
+for x in p["roots"]:
+    assert x.startswith("/") and os.path.isdir(x.rstrip("/") or "/"), x
+PYEOF
+fi
+if [ -n "$IS_WIN" ]; then
+$PY - <<'PYEOF' && ok plan_skips_recycle || bad plan_skips_recycle
 import json
 # 每个扫描根底下都必须跳过回收站：否则用户会把"已经删掉的东西"重新看一遍
 for f in ("build/rt_plan_q.json", "build/rt_plan_f.json"):
@@ -139,12 +178,25 @@ for f in ("build/rt_plan_q.json", "build/rt_plan_f.json"):
         root = r if r.endswith(chr(92)) else r + chr(92)
         assert (root + "$recycle.bin" + chr(92)).lower() in ex, (f, r, p["excluded"])
 PYEOF
+else
+$PY - <<'PYEOF' && ok plan_skips_recycle || bad plan_skips_recycle
+import json
+# POSIX：每个根下都排除 .Trash / .local/share/Trash（站点回收站）
+for f in ("build/rt_plan_q.json", "build/rt_plan_f.json"):
+    p = json.load(open(f, encoding="utf-8"))
+    ex = [e.lower().rstrip("/") for e in p["excluded"]]
+    for r in p["roots"]:
+        base = r.rstrip("/")
+        want = (base + "/.trash").rstrip("/")
+        assert want in ex, (f, r, want, p["excluded"])
+PYEOF
+fi
 
 # 5. 扫描 fixture → status 到 ready
 curl -sf -H "$AUTH" -X POST "$B/api/scan" -d '{"mode":"custom","root":"tests/fixture_data/fixture"}' >/dev/null
 READY=0
 for i in $(seq 1 120); do
-  PH=$(curl -sf -H "$AUTH" "$B/api/status" | python -c "import json,sys; print(json.load(sys.stdin)['phase'])" 2>/dev/null)
+  PH=$(curl -sf -H "$AUTH" "$B/api/status" | $PY -c "import json,sys; print(json.load(sys.stdin)['phase'])" 2>/dev/null)
   [ "$PH" = "ready" ] && READY=1 && break
   [ "$PH" = "error" ] && break
   sleep 0.5
@@ -153,7 +205,7 @@ done
 
 # 6. /api/report：topk≥1、总量>0、三灯都有项且四段人话全非空
 curl -sf -H "$AUTH" "$B/api/report" -o build/rt_web_report.json
-python - <<'PYEOF' && ok report_ok || bad report_ok
+$PY - <<'PYEOF' && ok report_ok || bad report_ok
 import json
 r = json.load(open("build/rt_web_report.json", encoding="utf-8"))
 assert len(r["top_files"]) >= 1 and len(r["top_dirs"]) >= 1, "topk"
@@ -171,7 +223,7 @@ PYEOF
 
 # 7e. 三灯里每个"位置"都必须真实存在，而且必须能下钻。
 #     这是"幽灵路径"那一类 bug 的总闸门（子串命中被切到段中间 → .../temp 这种不存在的路径）。
-python - "$B" "$TOKEN" <<'PY2' && ok tier_paths_all_real || bad tier_paths_all_real
+$PY - "$B" "$TOKEN" <<'PY2' && ok tier_paths_all_real || bad tier_paths_all_real
 import json, os, sys, urllib.parse, urllib.request
 B, TOK = sys.argv[1], sys.argv[2]
 r = json.load(open("build/rt_web_report.json", encoding="utf-8"))
@@ -195,7 +247,7 @@ assert not fail, "下钻失败的位置: %r" % fail[:5]
 print("  %d 个位置：存在 + 可下钻" % len(paths))
 PY2
 # 7f. 陷阱：.../template 的聚合锚点必须落在 template 上（不能被切成 .../temp）
-python - <<'PY2' && ok anchor_segment_aligned || bad anchor_segment_aligned
+$PY - <<'PY2' && ok anchor_segment_aligned || bad anchor_segment_aligned
 import json
 r = json.load(open("build/rt_web_report.json", encoding="utf-8"))
 paths = [s["path"] for k in ("green", "yellow", "red")
@@ -217,12 +269,15 @@ CODE2=$(curl -s -H "$AUTH" -o /dev/null -w "%{http_code}" -X POST "$B/api/trash"
 [ "$CODE2" = "400" ] && ok trash_outside_rejected || bad "trash_outside_rejected($CODE2)"
 rm -rf "$PROBE" 2>/dev/null
 
+# 7a 是 Windows 专属：独占锁（share=0）+ Restart Manager 指名占用进程。
+# POSIX 上 unlink 不怕文件被打开着，busy 场景天然不成立——没有可比断言，跳过。
+if [ -n "$IS_WIN" ]; then
 # 7a. 占用者指名道姓：拿独占锁锁住一个文件再删 → 必须报 busy，且 holders 里要写出是谁占着
 #     （Windows Restart Manager 只读查询，绝不结束任何进程；查不到就退化成原来那句"被别的程序占用"）
 HOLDDIR="tests/fixture_data/fixture/_holder_probe"
 mkdir -p "$HOLDDIR"
 printf 'holder probe' > "$HOLDDIR/locked.bin"
-python - "$PORT" "$TOKEN" "$HOLDDIR/locked.bin" <<'PYX' && ok holder_named || bad holder_named
+$PY - "$PORT" "$TOKEN" "$HOLDDIR/locked.bin" <<'PYX' && ok holder_named || bad holder_named
 import ctypes, ctypes.wintypes as w, json, os, sys, time, urllib.request
 port, token, rel = sys.argv[1], sys.argv[2], sys.argv[3]
 k = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -249,6 +304,7 @@ assert any("python" in x.lower() for x in st["holders"]), "占用者里没有 py
 print("  占着它的是 %s（code=%s）" % ("、".join(st["holders"]), st["code"]))
 PYX
 rm -rf "$HOLDDIR" 2>/dev/null
+fi
 
 # 7g. 快照对比（"跟上一次比"）：先扫一次当基线 → 造一处变化 → 再扫，必须报出来。
 #     DS_SNAP_DIR 把快照关在 build/snap_test 里（不碰用户的 %LOCALAPPDATA%）。
@@ -266,7 +322,7 @@ scan_fixture() {
   [ "$ok" = "1" ] || { echo "  submit failed: $r" >&2; return 1; }
   local ph=""
   for i in $(seq 1 120); do
-    ph=$(curl -s -H "$AUTH" "$B/api/status" | python -c "import json,sys;print(json.load(sys.stdin)['phase'])" 2>/dev/null)
+    ph=$(curl -s -H "$AUTH" "$B/api/status" | $PY -c "import json,sys;print(json.load(sys.stdin)['phase'])" 2>/dev/null)
     [ "$ph" = "ready" ] && break
     sleep 0.5
   done
@@ -282,7 +338,7 @@ printf 'snap probe b' > "$PROBE7/b.bin"
 head -c 4096 /dev/urandom >> tests/fixture_data/fixture/g/00/f00.dat
 scan_fixture
 curl -s -H "$AUTH" "$B/api/snap-diff" -o build/rt_snapdiff.json
-python - <<'PYX' && ok snap_diff || bad snap_diff
+$PY - <<'PYX' && ok snap_diff || bad snap_diff
 import json
 d = json.load(open("build/rt_snapdiff.json", encoding="utf-8"))
 assert d.get("ready") == 1, d
@@ -304,7 +360,7 @@ IDLECODE=$(curl -s -H "$AUTH" -o /dev/null -w "%{http_code}" -X POST "$B/api/tra
 IC=$(wait_job)
 [ "$IC" = "ok" ] && ok idle_job_ok || bad "idle_job_ok($IC)"
 curl -s -H "$AUTH" "$B/api/trash-status" -o build/rt_idle.json
-python - <<'PY2' && ok idle_moved_all || bad idle_moved_all
+$PY - <<'PY2' && ok idle_moved_all || bad idle_moved_all
 import json
 d = json.load(open("build/rt_idle.json", encoding="utf-8"))
 assert d["moved"] >= 2 and d["bytes"] > 0, d
@@ -324,27 +380,29 @@ PC=$(wait_job)
 rm -rf "$PROBE3" 2>/dev/null
 
 # 7d. 回收站里的内容不许再被归类成"可清理"（否则就是"删了重扫还在"那个 bug）
-python - <<'PY2' && ok recycle_not_classified || bad recycle_not_classified
-import json
+if [ -n "$IS_WIN" ]; then RC_NEEDLE='$recycle.bin'; else RC_NEEDLE='.trash'; fi
+$PY - "$RC_NEEDLE" <<'PY2' && ok recycle_not_classified || bad recycle_not_classified
+import json, sys
+needle = sys.argv[1].lower()
 r = json.load(open("build/rt_web_report.json", encoding="utf-8"))
 n = 0
 for k in ("green", "yellow", "red"):
     for it in r["tiers"][k]["items"]:
         for sub in it.get("top", []):
-            assert "$recycle.bin" not in sub["path"].lower(), sub["path"]
+            assert needle not in sub["path"].lower(), sub["path"]
             n += 1
-print("  检查了 %d 个位置" % n)
+print("  检查了 %d 个位置（needle=%s）" % (n, needle))
 PY2
 
 # 8. /api/list 下钻：根与子目录
 curl -sf -H "$AUTH" "$B/api/list?path=tests/fixture_data/fixture" -o build/rt_list_root.json
-python - <<'PY2' && ok list_root || bad list_root
+$PY - <<'PY2' && ok list_root || bad list_root
 import json
 d = json.load(open("build/rt_list_root.json", encoding="utf-8"))
 assert d["parent"] == "" and d["total_children"] >= 1 and len(d["items"]) >= 1, d.get("total_children")
 PY2
 curl -sf -H "$AUTH" "$B/api/list?path=tests/fixture_data/fixture/dup" -o build/rt_list_dup.json
-python - <<'PY2' && ok list_dup || bad list_dup
+$PY - <<'PY2' && ok list_dup || bad list_dup
 import json
 d = json.load(open("build/rt_list_dup.json", encoding="utf-8"))
 assert d["parent"] != "", d
@@ -354,7 +412,7 @@ PY2
 
 # 9. /api/recycle：至少一块盘，字段齐全
 curl -sf -H "$AUTH" "$B/api/recycle" -o build/rt_recycle.json
-python - <<'PY2' && ok recycle_ok || bad recycle_ok
+$PY - <<'PY2' && ok recycle_ok || bad recycle_ok
 import json
 d = json.load(open("build/rt_recycle.json", encoding="utf-8"))
 assert len(d["items"]) >= 1, d
@@ -366,13 +424,13 @@ PY2
 curl -sf -H "$AUTH" -X POST "$B/api/scan" -d '{"mode":"custom","root":"tests/fixture_data/fixture","skipDup":true}' >/dev/null
 READY2=0
 for i in $(seq 1 60); do
-  PH=$(curl -sf -H "$AUTH" "$B/api/status" | python -c "import json,sys; print(json.load(sys.stdin)['phase'])" 2>/dev/null)
+  PH=$(curl -sf -H "$AUTH" "$B/api/status" | $PY -c "import json,sys; print(json.load(sys.stdin)['phase'])" 2>/dev/null)
   [ "$PH" = "ready" ] && READY2=1 && break
   sleep 0.5
 done
 [ "$READY2" = "1" ] && ok skipdup_ready || bad "skipdup_ready($PH)"
 curl -sf -H "$AUTH" "$B/api/report" -o build/rt_skipdup.json
-python - <<'PY2' && ok skip_dup_ok || bad skip_dup_ok
+$PY - <<'PY2' && ok skip_dup_ok || bad skip_dup_ok
 import json
 r = json.load(open("build/rt_skipdup.json", encoding="utf-8"))
 assert r["dup"]["groups"] == 0, r["dup"]
@@ -401,14 +459,14 @@ grep -qi "X-Content-Type-Options: nosniff" build/rt_headers.txt \
 # 11e. 新图标就位（favicon 与页眉标各来一份）
 curl -sf --compressed -H "$AUTH" "$B/favicon.png" -o build/rt_favicon.png
 curl -sf --compressed -H "$AUTH" "$B/brand.png" -o build/rt_brand.png
-python - <<'PY2' && ok icons_served || bad icons_served
+$PY - <<'PY2' && ok icons_served || bad icons_served
 for f in ("build/rt_favicon.png", "build/rt_brand.png"):
     d = open(f, "rb").read()
     assert d[:8] == b"\x89PNG\r\n\x1a\n", f
 PY2
 
 # 11f. 折叠卡提示字段：每张类别卡都要有"点开…"的胶囊文案（老版本只有一个 ▸，用户不知道能展开）
-python - <<'PY2' && ok tier_hint_markup || bad tier_hint_markup
+$PY - <<'PY2' && ok tier_hint_markup || bad tier_hint_markup
 h = open("web/index.html", encoding="utf-8").read()
 assert 'data-field="hint"' in h and 'class="t-chev"' in h and 'expand-tip' in h, "折叠提示标记缺失"
 PY2
@@ -422,18 +480,24 @@ GC=$(wait_job)
 
 # 11h. 盘根拒绝：删"整个 D:" 这种事必须被挡下（清理工具不该有这种权限）
 # 盘根在"是否落在扫描范围内"这一关就被挡下（400），根本轮不到提交作业——这正是想要的效果
-DR=$(curl -s -o /dev/null -w "%{http_code}" -H "$AUTH" -X POST "$B/api/trash" -d '{"path":"D:/"}')
+if [ -n "$IS_WIN" ]; then DRPATH="D:/"; else DRPATH="/"; fi
+DR=$(curl -s -o /dev/null -w "%{http_code}" -H "$AUTH" -X POST "$B/api/trash" -d "{\"path\":\"$DRPATH\"}")
 [ "$DR" = "400" ] && ok trash_drive_root_refused || bad "trash_drive_root_refused($DR)"
 
 # 11i. 单 exe 分发路径：把 exe 放进没有 web/ 的目录里跑，界面只能来自"解密出来的内嵌资源"，
 #      且解出来的字节必须和 web/ 源文件一模一样（加解密往返的端到端验证）
 ISO=build/isolated
 mkdir -p "$ISO"
-cp -f build/cmchen-sonar.exe "$ISO/"
+cp -f "$EXE" "$ISO/"
 rm -f "$ISO/iso.log"
 # 注意：这里不能写成 `exec env ...` —— 子 shell 里 exec 换进程在 Git Bash 下起不来（实测空日志）。
 # 代价是 $! 拿到的是外壳 PID，所以收尾按端口找真身杀（netstat → PID → taskkill）。
-( cd "$ISO" && DS_NO_OPEN=1 ./cmchen-sonar.exe --serve --port 0 > iso.log 2>&1 ) &
+if [ -n "$IS_WIN" ]; then
+  ( cd "$ISO" && DS_NO_OPEN=1 ./"$ISOBIN" --serve --port 0 > iso.log 2>&1 ) &
+else
+  # POSIX：exec 让子 shell 变成本体，收尾 kill $ISRV 就是杀服务（Git Bash 下 exec+env 有过坑，只在 POSIX 用）
+  ( cd "$ISO" && exec env DS_NO_OPEN=1 ./"$ISOBIN" --serve --port 0 > iso.log 2>&1 ) &
+fi
 ISRV=$!
 IPORT=""
 for i in $(seq 1 50); do
@@ -464,14 +528,21 @@ if [ -n "$IPORT" ] && [ -n "$ITOK" ]; then
 else
   bad "iso_serve_up(port=$IPORT)"
 fi
-# 按端口找到 exe 真身杀掉（$ISRV 只是外层子 shell）
-[ -n "$IPORT" ] && IPID=$(netstat -ano 2>/dev/null | grep -i listening | grep ":$IPORT " | awk '{print $NF}' | head -1)
-[ -n "${IPID:-}" ] && taskkill //F //PID "$IPID" >/dev/null 2>&1
-kill $ISRV 2>/dev/null
+if [ -n "$IS_WIN" ]; then
+  # 按端口找到 exe 真身杀掉（$ISRV 只是外层子 shell）
+  [ -n "$IPORT" ] && IPID=$(netstat -ano 2>/dev/null | grep -i listening | grep ":$IPORT " | awk '{print $NF}' | head -1)
+  [ -n "${IPID:-}" ] && taskkill //F //PID "$IPID" >/dev/null 2>&1
+  kill $ISRV 2>/dev/null
+else
+  kill $ISRV 2>/dev/null   # exec 过：$ISRV 就是服务本体
+fi
 
+# 11k 是 Windows 专属：真点系统文件夹对话框（user32 枚举 #32770 窗口）。
+# macOS 的 NSOpenPanel / GTK 选择框要图形会话才能弹，CI 里只做编译与 serve 冒烟。
+if [ -n "$IS_WIN" ]; then
 # 11k. 「浏览…」：真的弹出 Windows 的选择文件夹窗口，并把选中的路径拿回来。
 #      这条必须真弹窗才算数——API 返回 202 只说明"作业提交了"，窗口出不出现是另一回事。
-python - "$B" "$TOKEN" <<'PY2' && ok pick_folder_flow || bad pick_folder_flow
+$PY - "$B" "$TOKEN" <<'PY2' && ok pick_folder_flow || bad pick_folder_flow
 import ctypes, ctypes.wintypes as wt, json, os, sys, time, urllib.request
 B, TOK = sys.argv[1], sys.argv[2]
 user32 = ctypes.windll.user32
@@ -524,28 +595,36 @@ for _ in range(30):
 assert st["result"] == "cancelled", st
 print("  弹窗/选中/取消 三条都通，拿回的路径 =", st_result if False else "OK")
 PY2
+fi
 
 # 12. 回收站必须"整棵跳过"：伪造一个含 3MB 文件的回收站，扫描结果里一个字都不该提到它，
 #     而且总大小不能把它算进去（用户的原话：移到回收站的东西不该再出现在清理建议里）
 VB="tests/fixture_data/fixture/_vanish"
 rm -rf "$VB"
-mkdir -p "$VB/$RBNAME/S-1-5-21-1-1/$RFNAME/big_cache" "$VB/live"
-head -c 3000000 /dev/urandom > "$VB/$RBNAME/S-1-5-21-1-1/$RFNAME/big_cache/big.bin"
+if [ -n "$IS_WIN" ]; then
+  mkdir -p "$VB/$RBNAME/S-1-5-21-1-1/$RFNAME/big_cache" "$VB/live"
+  head -c 3000000 /dev/urandom > "$VB/$RBNAME/S-1-5-21-1-1/$RFNAME/big_cache/big.bin"
+else
+  mkdir -p "$VB/.Trash/big_cache" "$VB/live"
+  head -c 3000000 /dev/urandom > "$VB/.Trash/big_cache/big.bin"
+fi
 head -c 1000 /dev/urandom > "$VB/live/keep.bin"
 curl -sf -H "$AUTH" -X POST "$B/api/scan" -d "{\"mode\":\"custom\",\"root\":\"$VB\",\"skipDup\":true}" >/dev/null
 for i in $(seq 1 60); do
-  PH=$(curl -sf -H "$AUTH" "$B/api/status" | python -c "import json,sys; print(json.load(sys.stdin)['phase'])" 2>/dev/null)
+  PH=$(curl -sf -H "$AUTH" "$B/api/status" | $PY -c "import json,sys; print(json.load(sys.stdin)['phase'])" 2>/dev/null)
   [ "$PH" = "ready" ] && break
   sleep 0.5
 done
 curl -sf -H "$AUTH" "$B/api/report" -o build/rt_vanish.json
-python - <<'PY2' && ok recycle_tree_skipped || bad recycle_tree_skipped
-import json
+if [ -n "$IS_WIN" ]; then RC_NEEDLE='$recycle.bin'; else RC_NEEDLE='.trash'; fi
+$PY - "$RC_NEEDLE" <<'PY2' && ok recycle_tree_skipped || bad recycle_tree_skipped
+import json, sys
+needle = sys.argv[1].lower()
 r = json.load(open("build/rt_vanish.json", encoding="utf-8"))
 # excluded 字段本身就该记录被跳过的前缀，不参与"内容泄漏"检查
 scanned = {k: v for k, v in r.items() if k != "excluded"}
 blob = json.dumps(scanned, ensure_ascii=False).lower()
-assert "$recycle.bin" not in blob, "扫描结果里出现了回收站内容"
+assert needle not in blob, ("扫描结果里出现了回收站内容", needle)
 # 只剩 live/keep.bin（1000 字节）：回收站里那 3MB 不能被算进来
 assert r["stats"]["total_size"] < 100000, r["stats"]["total_size"]
 print("  总大小 %d 字节（回收站里的 3MB 未被计入）" % r["stats"]["total_size"])
@@ -554,7 +633,7 @@ rm -rf "$VB" 2>/dev/null
 
 # 空间地图接口：面积诚实（铺满/不重叠/误差）/看得见（没有 0 面积的字节）/与清单面板同一套灯/守卫三连。
 # 它自己起一个服务、自己扫 fixture（服务端不做单实例限制，与上面这个并存没问题）。
-if TMOUT=$(python tools/test_treemap_api.py 2>&1); then
+if TMOUT=$($PY tools/test_treemap_api.py 2>&1); then
   TMN=$(echo "$TMOUT" | grep -c '^TM_PASS')
   ok treemap_api "$TMN"
 else
@@ -562,7 +641,7 @@ else
   bad treemap_api
 fi
 # 反向验证：判据自己必须能红——好响应零失败、六种坏响应全被抓（否则判据失灵没人知道）
-if python tools/test_treemap_api.py --selftest >/dev/null 2>&1; then ok treemap_selftest; else bad treemap_selftest; fi
+if $PY tools/test_treemap_api.py --selftest >/dev/null 2>&1; then ok treemap_selftest; else bad treemap_selftest; fi
 
 kill $SRV 2>/dev/null
 sleep 1

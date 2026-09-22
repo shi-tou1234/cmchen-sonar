@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Windows-only：探针 app_probe.py 走 ctypes.windll，CDP 连 WebView2 调试口；
+# macOS/Linux 不跑本脚本（run_tests.sh 有 IS_WIN 守卫，窗口冒烟在 ci.yml 另测）。
 # 应用模式验收：不带参数启动（等同双击）→ 确认它开的是"本程序自己的窗口"而不是浏览器。
 #
 # 断言四件事：窗口类名是我们自己的 SonarApp、标题变成了页面标题（说明 WebView2 真把页面

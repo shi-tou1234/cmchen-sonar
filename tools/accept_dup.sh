@@ -6,20 +6,32 @@
 # 所以给它一个自己的入口。断言：按钮拉栓 → 组里只剩 1 份 → 保留的那份没被动 → 磁盘上真少了 4 份。
 set -u
 cd "$(dirname "$0")/.."
-EDGE="/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
-[ -x "$EDGE" ] || EDGE="/c/Program Files/Microsoft/Edge/Application/msedge.exe"
-if [ ! -x "$EDGE" ]; then echo "DUP ACCEPT FAILED: 找不到 msedge"; exit 1; fi
+# 浏览器三平台探测（同 accept_ui.sh）
+case "$(uname -s 2>/dev/null)" in
+  MINGW*|MSYS*|CYGWIN*) IS_WIN=1
+    EDGE="/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+    [ -x "$EDGE" ] || EDGE="/c/Program Files/Microsoft/Edge/Application/msedge.exe"
+    BROWSER="$EDGE" ;;
+  Darwin) IS_WIN=
+    BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ;;
+  *) IS_WIN=
+    BROWSER=$(command -v google-chrome || command -v chromium || command -v chromium-browser || true) ;;
+esac
+if [ -z "$BROWSER" ] || [ ! -x "$BROWSER" ]; then echo "DUP ACCEPT FAILED: 找不到可用浏览器（Edge/Chrome/Chromium）"; exit 1; fi
+if [ -n "$IS_WIN" ]; then EXE=./build/cmchen-sonar.exe; PY=python
+else EXE=./build/cmchen-sonar; PY=$(command -v python3 || echo python3); fi
 CDP=9335
 PROFILE="build/_edgeprofile_dup"
 GRP="tests/fixture_data/fixture/dup"
 
-taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
+if [ -n "$IS_WIN" ]; then taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
+else pkill -x cmchen-sonar >/dev/null 2>&1 || true; fi
 sleep 1
-python tools/make_fixture.py >/dev/null 2>&1   # 每次都从干净的 fixture 开始
+$PY tools/make_fixture.py >/dev/null 2>&1   # 每次都从干净的 fixture 开始
 rm -rf "$PROFILE"
 BEFORE=$(ls "$GRP"/d*.bin 2>/dev/null | wc -l)
 
-DS_NO_OPEN=1 ./build/cmchen-sonar.exe --serve --port 0 > build/_dup.log 2>&1 &
+DS_NO_OPEN=1 "$EXE" --serve --port 0 > build/_dup.log 2>&1 &
 SRV=$!
 trap 'kill $SRV 2>/dev/null' EXIT
 PORT=""
@@ -35,24 +47,26 @@ curl -s -H "X-Ds-Token: $TOKEN" -X POST "http://127.0.0.1:$PORT/api/scan" \
 PH=""
 for i in $(seq 1 120); do
   PH=$(curl -s -H "X-Ds-Token: $TOKEN" "http://127.0.0.1:$PORT/api/status" \
-       | python -c "import json,sys;print(json.load(sys.stdin)['phase'])" 2>/dev/null)
+       | $PY -c "import json,sys;print(json.load(sys.stdin)['phase'])" 2>/dev/null)
   [ "$PH" = "ready" ] && break
   sleep 0.5
 done
 [ "$PH" = "ready" ] || { echo "DUP ACCEPT FAILED: 扫描没到 ready($PH)"; exit 1; }
 
-"$EDGE" --headless=new --disable-gpu --remote-debugging-port=$CDP \
-  --user-data-dir="$(cygpath -w "$PWD/$PROFILE")" about:blank >/dev/null 2>&1 &
+if [ -n "$IS_WIN" ]; then UDD="$(cygpath -w "$PWD/$PROFILE")"; else UDD="$PWD/$PROFILE"; fi
+"$BROWSER" --headless=new --disable-gpu --remote-debugging-port=$CDP \
+  --user-data-dir="$UDD" about:blank >/dev/null 2>&1 &
 sleep 3
 
-python tools/uitest_cdp.py "$PORT" "$TOKEN" "$CDP" --dup-check
+$PY tools/uitest_cdp.py "$PORT" "$TOKEN" "$CDP" --dup-check
 RC=$?
 
 AFTER=$(ls "$GRP"/d*.bin 2>/dev/null | wc -l)
-python tools/make_fixture.py >/dev/null 2>&1   # 跑完把 fixture 复原：别让后面的验收看到一个"少了几份"的树
+$PY tools/make_fixture.py >/dev/null 2>&1   # 跑完把 fixture 复原：别让后面的验收看到一个"少了几份"的树
 echo "--- 磁盘复核 ---"
 echo "同内容的副本：原来 $BEFORE 份，现在 $AFTER 份"
-taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
+if [ -n "$IS_WIN" ]; then taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
+else kill $SRV 2>/dev/null; pkill -x cmchen-sonar >/dev/null 2>&1 || true; fi
 if [ "$RC" = "0" ] && [ "$BEFORE" -gt 1 ] && [ "$AFTER" = "1" ]; then
   echo "DUP ACCEPT PASS"
   exit 0

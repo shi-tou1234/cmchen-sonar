@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EXE = os.path.join(ROOT, "build", "cmchen-sonar.exe")
+EXE = os.path.join(ROOT, "build", "cmchen-sonar.exe" if os.name == "nt" else "cmchen-sonar")
 LOG = os.path.join(ROOT, "build", "rt_tm_api.log")
 FIX = "tests/fixture_data/fixture"
 W, H = 1000, 600
@@ -241,7 +241,7 @@ def http_code(url, token=None):
 
 def live():
     if not os.path.isfile(EXE):
-        print("TM_FAIL 先构建：cmd //c forge.bat cli")
+        print("TM_FAIL 先构建：make（Windows 用 forge.bat cli）")
         return 1
     if not os.path.isdir(os.path.join(ROOT, FIX)):
         subprocess.run([sys.executable, os.path.join(ROOT, "tools", "make_fixture.py")],
