@@ -76,7 +76,7 @@ static int unique_dest(const char *dir, const char *base, char *out, size_t outs
     return 0;
 }
 
-/* Linux：给进 files/ 的条目补一份 info/*.trashinfo（XDG 规范要求；失败不挡移动） */
+/* Linux：给进 files/ 的条目补一份 trashinfo 登记文件（XDG 规范要求；失败不挡移动） */
 static void write_trashinfo(const char *dst_path, const char *src_abs)
 {
 #ifdef __APPLE__

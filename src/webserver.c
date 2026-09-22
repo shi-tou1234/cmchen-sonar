@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 #ifndef _WIN32
 #include <strings.h>
@@ -31,6 +32,7 @@
 #define strtok_s strtok_r     /* POSIX 叫 strtok_r，参数表完全一致 */
 #define _stricmp strcasecmp   /* MSVC/MinGW 名字 → POSIX 标准名 */
 #define _strnicmp strncasecmp
+#define _strdup strdup        /* MSVC 名字 → POSIX 标准名 */
 #endif
 
 #define MAX_HEADER (16 * 1024)
@@ -336,7 +338,7 @@ static void *trash_thread(void *arg)
     hold[0] = 0;
     uint64_t mv = 0, by = 0, sk = 0;
     int r = DS_TRASH_FAIL;
-    LONG my_gen;
+    int32_t my_gen;
     xmutex_lock(&g_srv.lock);
     my_gen = g_tj.gen;
     int kind = g_tj.kind;
@@ -435,7 +437,7 @@ static void *pick_thread(void *arg)
     char *out = NULL;
     char msg[300];
     msg[0] = 0;
-    LONG my_gen;
+    int32_t my_gen;
     xmutex_lock(&g_srv.lock);
     my_gen = g_pj.gen;
     xmutex_unlock(&g_srv.lock);
@@ -2325,7 +2327,7 @@ int web_serve(int port, const char *autostart_root_utf8)
 
     xsock ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (ls == XSOCK_INVALID) { printf("SERVE_FAIL socket\n"); return 1; }
-    BOOL reuse = TRUE;
+    int reuse = 1;   /* POSIX 的 SO_REUSEADDR 吃 int；Windows 的 BOOL 本来也是 int */
     setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, (const char *)&reuse, sizeof reuse);
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof addr);
@@ -2334,7 +2336,11 @@ int web_serve(int port, const char *autostart_root_utf8)
     addr.sin_port = htons((unsigned short)port);
     if (bind(ls, (struct sockaddr *)&addr, sizeof addr) != 0) { printf("SERVE_FAIL bind port=%d\n", port); return 1; }
     struct sockaddr_in got;
-    int glen = sizeof got;
+#ifdef _WIN32
+    int glen = sizeof got;          /* winsock 的第三参是 int* */
+#else
+    socklen_t glen = sizeof got;    /* POSIX 是 socklen_t*（无符号），写 int 会 -Wpointer-sign */
+#endif
     getsockname(ls, (struct sockaddr *)&got, &glen);
     int real_port = ntohs(got.sin_port);
     if (listen(ls, 8) != 0) { printf("SERVE_FAIL listen\n"); return 1; }

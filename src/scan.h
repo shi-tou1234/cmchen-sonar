@@ -5,6 +5,7 @@
 #ifndef SCAN_H
 #define SCAN_H
 
+#include <stddef.h>   /* size_t：本头的进度/流接口直接用，不能指望包含方先带进来 */
 #include <stdint.h>
 
 typedef struct Node Node;

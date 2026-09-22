@@ -9,6 +9,9 @@
 # 但要在输出里说清楚是回退，不能悄悄放过。
 set -u
 cd "$(dirname "$0")/.."
+# 统一按 UTF-8 输出：CI 的 Windows 控制台默认 cp1252，print 一遇中文直接抛异常，
+# 会把"逻辑其实已经通过"的断言炸成 FAIL（首轮 CI 十几个红灯全是这么来的）
+export PYTHONIOENCODING=utf-8 PYTHONUTF8=1
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "PASS $1"; }
 bad() { FAIL=$((FAIL+1)); echo "FAIL $1"; }

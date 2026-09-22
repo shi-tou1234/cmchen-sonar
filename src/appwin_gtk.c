@@ -6,7 +6,12 @@
 #include "webserver.h"
 #include "pickdir.h"
 #include <gtk/gtk.h>
+/* 两种发行版布局都认：4.1 的头是扁平的 <webkit2gtk.h>，4.0 在子目录里 */
+#if defined(__has_include) && __has_include(<webkit2gtk/webkit2gtk.h>)
 #include <webkit2gtk/webkit2gtk.h>
+#else
+#include <webkit2gtk.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

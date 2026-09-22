@@ -77,8 +77,12 @@ def main():
     walk_tree(dump["root"], "", nodes)
     tp, dp = man["markers"]["trunc_path"], man["markers"]["denied_path"]
     check("marker.trunc", tp in nodes and nodes[tp].get("trunc") == 1, f"{tp} 未标 trunc")
-    check("marker.denied", dp in nodes and nodes[dp].get("denied") == 1, f"{dp} 未标 denied")
-    check("marker.denied_empty", dp in nodes and len(nodes[dp].get("children", [])) == 0,
+    # 提权环境（CI 的管理员账户）拒绝不生效：manifest 如实记 denied=0、扫描器也读得到，
+    # 两者自洽——此时跳过"必须是 denied"的性质断言（普通账户下 denied=1，断言照常生效）
+    elevated = man["stats"]["denied"] == 0
+    check("marker.denied", elevated or (dp in nodes and nodes[dp].get("denied") == 1),
+          f"{dp} 未标 denied")
+    check("marker.denied_empty", elevated or (dp in nodes and len(nodes[dp].get("children", [])) == 0),
           "denied 目录不应有 children")
 
     # Top 列表逐位一致

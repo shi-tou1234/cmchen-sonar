@@ -3,6 +3,9 @@
 # 判定只依赖：forge.bat、tests/、tools/ 冻结脚本 + 文件系统。任何 SKIP 不允许出现。
 set -u
 cd "$(dirname "$0")/.."
+# 统一按 UTF-8 输出：CI 的 Windows 控制台默认 cp1252，print 一遇中文直接抛异常，
+# 会把"逻辑其实已经通过"的断言炸成 FAIL（首轮 CI 十几个红灯全是这么来的）
+export PYTHONIOENCODING=utf-8 PYTHONUTF8=1
 # 平台探测（本脚本永远跑在 Git Bash / POSIX shell 下）：
 #   IS_WIN=1 → Windows 套件（forge 构建、.exe、PE 断言、应用窗口真点）；
 #   否则     → POSIX 套件（make 构建、无 .exe 后缀；macOS/Linux 共用）。

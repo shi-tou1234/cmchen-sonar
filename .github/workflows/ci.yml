@@ -34,6 +34,17 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libgtk-3-dev xvfb pkg-config
 
+      - name: Ensure recycle bin exists on workspace volumes (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # runner 镜像可能没建过回收站目录；程序"找不到 $Recycle.Bin 就拒绝删除"
+          # 的预检是对的（宁可删不掉），但那样所有"移进回收站"的断言就全过不了。
+          foreach ($d in @('C:\$Recycle.Bin', 'D:\$Recycle.Bin')) {
+            if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -LiteralPath $d | Out-Null }
+            attrib $d +s +h 2>$null
+          }
+
       - name: Full acceptance suite
         shell: bash
         run: bash tools/run_tests.sh

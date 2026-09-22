@@ -390,17 +390,19 @@ def main():
     pos = [a for a in sys.argv[1:] if not a.startswith("--")]
     port, token = (pos[0], pos[1]) if len(pos) >= 2 else ("", "")
     cdp_port = pos[2] if len(pos) > 2 else "9333"
-    for _ in range(60):
+    last_err = None
+    for _ in range(240):   # 冷跑的浏览器首次起调试口可能很慢：预算从 30s 提到 120s
         try:
             lst = json.load(urllib.request.urlopen("http://127.0.0.1:%s/json/list" % cdp_port, timeout=2))
             targets = [t for t in lst if t.get("type") == "page"]
+            last_err = None
             if targets:
                 break
-        except Exception:
-            pass
+        except Exception as e:
+            last_err = e
         time.sleep(0.5)
     else:
-        print("UITEST_FAIL 连不上调试端口")
+        print("UITEST_FAIL 连不上调试端口", port=cdp_port if False else ("port=%s last_err=%r" % (cdp_port, last_err)))
         return 1
     ws = WS(targets[0]["webSocketDebuggerUrl"])
     ws.cmd("Runtime.enable")

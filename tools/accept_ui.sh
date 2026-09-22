@@ -8,6 +8,9 @@
 # 全过打印 UI ACCEPT PASS；收尾用 CDP 的 Browser.close，不去 taskkill 整片 msedge。
 set -u
 cd "$(dirname "$0")/.."
+# 统一按 UTF-8 输出：CI 的 Windows 控制台默认 cp1252，print 一遇中文直接抛异常，
+# 会把"逻辑其实已经通过"的断言炸成 FAIL（首轮 CI 十几个红灯全是这么来的）
+export PYTHONIOENCODING=utf-8 PYTHONUTF8=1
 # 浏览器三平台探测：Windows=自带 Edge；macOS=Chrome.app；Linux=google-chrome/chromium
 case "$(uname -s 2>/dev/null)" in
   MINGW*|MSYS*|CYGWIN*) IS_WIN=1

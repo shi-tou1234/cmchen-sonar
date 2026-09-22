@@ -21,6 +21,7 @@
 #ifdef __APPLE__
 #include <sys/types.h>
 #include <sys/sysctl.h>
+#include <sys/proc.h>      /* P_TRACED；kinfo_proc 的字段在 BSD 侧叫 kp_proc */
 #include <unistd.h>
 #endif
 
@@ -175,7 +176,7 @@ int ds_debugger_present(void)
     int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid() };
     memset(&info, 0, sizeof info);
     if (sysctl(mib, 4, &info, &sz, NULL, 0) != 0) return 0;
-    return (info.ki_proc.p_flag & P_TRACED) ? 1 : 0;
+    return (info.kp_proc.p_flag & P_TRACED) ? 1 : 0;
 #else
     return 0;
 #endif
