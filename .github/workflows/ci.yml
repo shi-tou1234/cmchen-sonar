@@ -1,0 +1,59 @@
+name: ci
+
+# 三平台持续验收：Windows（forge→make 路径）/ macOS / Linux（make 路径）。
+# 测试套件就是仓库里的 tools/run_tests.sh——它自己按 uname 分流平台断言；
+# macOS/Linux 的应用窗口在这一步另做冒烟（Linux 带 xvfb，mac 无窗口则按设计回退浏览器模式，
+# 两种路径只要打出服务地址就算活）。
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install mingw -y --no-progress
+          Add-Content $env:GITHUB_PATH "C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin"
+
+      - name: Install WebKitGTK + xvfb (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev xvfb pkg-config
+
+      - name: Full acceptance suite
+        shell: bash
+        run: bash tools/run_tests.sh
+
+      - name: App window smoke (macOS / Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -e
+          # Linux 有 xvfb：真把窗口开出来；mac 直接跑——窗口开不出（无窗口服务器）时
+          # 程序按设计回退到"本机服务"，两条路径都必须打出服务地址。
+          if [ "$RUNNER_OS" = "Linux" ]; then WRAP="xvfb-run -a"; else WRAP=""; fi
+          $WRAP env DS_NO_OPEN=1 ./build/cmchen-sonar > build/_appsmoke.log 2>&1 &
+          APID=$!
+          OK=""
+          for i in $(seq 1 40); do
+            if grep -qE "APP_SERVE|^SERVE http" build/_appsmoke.log 2>/dev/null; then OK=1; break; fi
+            sleep 0.5
+          done
+          if [ -z "$OK" ]; then echo "--- app smoke log ---"; cat build/_appsmoke.log; exit 1; fi
+          grep -E "APP_SERVE|APP_UI|APP_FALLBACK|^SERVE http" build/_appsmoke.log || true
+          kill $APID 2>/dev/null || true
+          echo "APP SMOKE PASS"

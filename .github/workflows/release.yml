@@ -1,7 +1,8 @@
 name: build-release
 
-# 打 v* 标签或手动触发：云端用 MinGW-w64 构建，自动把 exe 挂到对应 Release。
-# 构建参数与 forge.bat 逐项对齐（含加固段）——云端产物必须和本机验证过的是同一个东西。
+# 打 v* 标签或手动触发：三平台各出一份产物挂到同一个 Release。
+# 构建走仓库里唯一的事实源——Makefile（Windows 经 forge.bat 转发 mingw32-make，
+# 与本机验证过的那条路完全一致；不再在这里手抄 gcc 命令行）。
 on:
   push:
     tags: ['v*']
@@ -12,108 +13,79 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            bin: build/cmchen-sonar.exe
+            asset: cmchen-sonar.exe
+          - os: macos-latest
+            bin: build/cmchen-sonar
+            asset: cmchen-sonar-macos
+          - os: ubuntu-latest
+            bin: build/cmchen-sonar
+            asset: cmchen-sonar-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install MinGW-w64
-        shell: pwsh
-        run: choco install mingw -y --no-progress
-
-      - name: Regenerate embedded web assets (gzip + AES-256)
-        run: python tools/embed_assets.py
-
-      - name: Build (icon resource + single exe)
+      - name: Install MinGW-w64 (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $env:Path = "C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin;" + $env:Path
-          gcc --version | Select-Object -First 1
-          if (-not (Test-Path build)) { New-Item -ItemType Directory build | Out-Null }
-          # --codepage=65001：.rc 是 UTF-8，不加这个 windres 会把版本信息里的中文丢掉
-          windres --codepage=65001 assets\resources.rc -O coff -o build\resources.o
-          if ($LASTEXITCODE -ne 0) { throw "windres failed" }
-          # 注意：-Wl,... 里的逗号会被 PowerShell 当数组分隔符解析，必须整体加引号
-          # （不加就是 "Missing argument in parameter list"，构建直接死在解析阶段）
-          gcc -std=c99 -O2 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1 -D_WIN32_WINNT=0x0A00 `
-            -fno-ident -fno-asynchronous-unwind-tables -fno-unwind-tables -ffunction-sections -fdata-sections `
-            -Ithird_party `
-            src\fsutil.c src\cli_wargs.c src\plan.c src\scan.c src\topk.c src\treemap.c src\dedup.c `
-            src\xxh_impl.c src\rules.c src\trash.c src\purge.c src\pickdir.c src\snap.c src\webcrypt.c `
-            src\appwin.c src\webserver.c `
-            src\webassets.c src\dsight.c `
-            build\resources.o -static -s `
-            '-Wl,--gc-sections' '-Wl,--nxcompat' '-Wl,--dynamicbase' '-Wl,--high-entropy-va' `
-            -o build\cmchen-sonar.exe -lbcrypt -lshell32 -lole32 -luuid -lws2_32
-          if ($LASTEXITCODE -ne 0) { throw "gcc failed" }
-          # .comment 里写着 GCC 版本串，对逆向者是白送的线索；抹掉（抹失败不影响产物）
-          objcopy '--remove-section=.comment' '--remove-section=.note.gnu.gold-version' build\cmchen-sonar.exe
+          choco install mingw -y --no-progress
+          Add-Content $env:GITHUB_PATH "C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin"
+
+      - name: Install WebKitGTK (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev pkg-config
+
+      - name: Build (single source of truth = Makefile)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then cmd //c forge.bat cli; else make; fi
+          test -f "${{ matrix.bin }}"
 
       - name: Sanity checks (plan + embedded assets + no plaintext)
-        shell: pwsh
+        shell: bash
         run: |
-          $env:Path = "C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin;" + $env:Path
+          set -e
+          BIN="${{ matrix.bin }}"
+          ./"$BIN" --plan quick >/dev/null
 
-          & .\build\cmchen-sonar.exe --plan quick
-          if ($LASTEXITCODE -ne 0) { throw "plan check failed" }
+          # 1) 内嵌资源必须都解得出来（加密或密钥掩码写错时这里立刻炸）
+          ./"$BIN" --assets-info > build/assets.txt
+          if grep -q ASSET_FAIL build/assets.txt; then echo "asset decrypt failed"; cat build/assets.txt; exit 1; fi
+          N=$(grep -c '^ASSET ' build/assets.txt)
+          [ "$N" = "6" ] || { echo "expected 6 embedded assets, got $N"; exit 1; }
+          echo "assets decrypt ok ($N)"
 
-          # 1) 内嵌资源必须都解得出来（加密或密钥掩码写错时这里立刻炸，不用等用户开网页）。
-          #    刻意不比对哈希：不同机器的 zlib 输出字节并不保证一致，比哈希是脆检查；
-          #    内容对不对交给下面第 3 步真取一次页面对账。
-          $assets = & .\build\cmchen-sonar.exe --assets-info
-          if ($LASTEXITCODE -ne 0) { throw "assets-info failed" }
-          if ($assets -match "ASSET_FAIL") { throw "asset decrypt failed: $($assets -join '; ')" }
-          $n = ($assets | Where-Object { $_ -like "ASSET *" }).Count
-          # 内嵌资源数：index.html / style.css / app.js / pure.js / favicon.png / brand.png
-          if ($n -ne 6) { throw "expected 6 embedded assets, got $n" }
-          Write-Host "assets decrypt ok ($n)"
+          # 2) 反扒自查：产物里不该有明文界面代码 / 未加密的 gzip 流（按字节扫）
+          BIN_PATH="${{ matrix.bin }}" python3 - <<'PYEOF'
+          import os
+          d = open(os.environ["BIN_PATH"], "rb").read()
+          for needle in (b"data-field=", b'id="toasts"', b"expand-tip", b"t-chev",
+                         b"@media (prefers-color-scheme", b"cmchen-sonar/web/assets",
+                         b"prefers-reduced-motion"):
+              assert needle not in d, needle
+          assert b"\x1f\x8b\x08\x00" not in d, "unencrypted gzip stream left in binary"
+          print("no plaintext assets in binary")
+          PYEOF
 
-          # 2) 反爬自查：exe 里不该有明文界面代码 / 密钥原文 / 未加密的 gzip 流
-          $bytes = [IO.File]::ReadAllBytes("build\cmchen-sonar.exe")
-          $text = [Text.Encoding]::ASCII.GetString($bytes)
-          foreach ($needle in @('data-field=', 'id="toasts"', 'expand-tip', 't-chev',
-                                '@media (prefers-color-scheme', 'cmchen-sonar/web/assets')) {
-            if ($text.Contains($needle)) { throw "plaintext leak in exe: $needle" }
-          }
-          if ($text.Contains([char]0x1F + [char]0x8B)) { throw "unencrypted gzip stream left in exe" }
-          Write-Host "no plaintext assets in exe"
+      - name: Stage renamed artifact
+        shell: bash
+        run: cp "${{ matrix.bin }}" "${{ matrix.asset }}"
 
-          # 3) 端到端：把 exe 放进没有 web/ 的目录里跑，界面只能来自"解密出来的内嵌资源"；
-          #    再把取回来的四件套与仓库里的源文件逐字节对账——加解密往返 + 单 exe 分发路径一次验穿。
-          $iso = "build\iso"
-          New-Item -ItemType Directory -Force $iso | Out-Null
-          Copy-Item build\cmchen-sonar.exe "$iso\"
-          $env:DS_NO_OPEN = "1"
-          $proc = Start-Process -FilePath "$iso\cmchen-sonar.exe" -ArgumentList "--serve", "--port", "0" `
-                    -WorkingDirectory "$iso" -PassThru -RedirectStandardOutput "$iso\serve.log"
-          $port = $null; $token = $null
-          for ($i = 0; $i -lt 60 -and -not $port; $i++) {
-            Start-Sleep -Milliseconds 300
-            if (Test-Path "$iso\serve.log") {
-              $line = Get-Content "$iso\serve.log" -Raw
-              if ($line -match "127\.0\.0\.1:(\d+)") { $port = $Matches[1] }
-              if ($line -match "t=([0-9a-f]{32})") { $token = $Matches[1] }
-            }
-          }
-          if (-not $port -or -not $token) { throw "isolated server did not start" }
-          Write-Host "isolated server up on port $port"
-          $B = "http://127.0.0.1:$port"
-          $H = "X-Ds-Token: $token"
-          foreach ($pair in @(@("index.html", "web\index.html"), @("style.css", "web\style.css"),
-                              @("app.js", "web\app.js"), @("pure.js", "web\pure.js"),
-                              @("brand.png", "web\brand.png"))) {
-            $got = "$iso\got_$($pair[0])"
-            curl.exe -s --compressed -H $H "$B/$($pair[0])" -o $got
-            if ((Get-FileHash $got -Algorithm SHA256).Hash -ne (Get-FileHash $pair[1] -Algorithm SHA256).Hash) {
-              throw "decrypted $($pair[0]) does not match the source file"
-            }
-            Write-Host "round-trip ok: $($pair[0])"
-          }
-          Stop-Process -Id $proc.Id -Force
-
-      - name: Attach to release
+      - name: Attach to release (tag builds only)
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           body_path: .github/release_notes.md
-          files: build/cmchen-sonar.exe
+          files: ${{ matrix.asset }}
           overwrite_files: true

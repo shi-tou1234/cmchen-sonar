@@ -41,6 +41,8 @@ static void on_decide(WebKitWebView *view, WebKitPolicyDecision *dec,
 
 int app_run(void)
 {
+    /* 服务端照旧只绑回环；界面进我们自己的窗口——关掉"自动开浏览器"（与 mac/win 对等） */
+    setenv("DS_NO_OPEN", "1", 1);
     if (!gtk_init_check(NULL, NULL)) {
         printf("APP_FALLBACK gtk init failed (no display?)\n");
         return 1;
