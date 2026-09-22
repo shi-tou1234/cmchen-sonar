@@ -367,7 +367,21 @@ int app_run(void)
     /* 用户数据目录放 LOCALAPPDATA（正常应用该有的位置），不在程序目录留东西 */
     wchar_t udf[MAX_PATH];
     if (!GetEnvironmentVariableW(L"LOCALAPPDATA", udf, MAX_PATH)) udf[0] = 0;
-    wcscat(udf, L"\\cmchen-sonar\\wv2");
+    wcscat(udf, L"\\cmchen-sonar");
+    CreateDirectoryW(udf, NULL);   /* 父目录先建（开发态没走过 loader 释放路径时它可能不存在） */
+    if (getenv("DS_WEBVIEW_DEBUG_PORT")) {
+        /* 调试口模式（验收脚本在用）：每次用独立的用户数据目录 + PID 后缀。
+         * WebView2 对"同一 udf 下已有存活浏览器进程"会复用旧进程，而
+         * --remote-debugging-port 只在浏览器进程**首次**拉起时生效——上一个测试
+         * 残留的 msedgewebview2 会把调试口吃掉（CI 实测：连 127.0.0.1:9444 全程超时）。
+         * PID 保证每次都是全新浏览器进程、参数必然生效。 */
+        char pid[40];
+        snprintf(pid, sizeof pid, "\\wv2-dbg-%lu", (unsigned long)GetCurrentProcessId());
+        wchar_t *wpid = fs_utf8_to_utf16(pid, -1);
+        if (wpid) { wcscat(udf, wpid); free(wpid); }
+    } else {
+        wcscat(udf, L"\\wv2");
+    }
     CreateDirectoryW(udf, NULL);
 
     static ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler eh;
