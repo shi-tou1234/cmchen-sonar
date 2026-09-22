@@ -18,7 +18,9 @@ say "build"
 if [ -n "$IS_WIN" ]; then
   if cmd //c forge.bat cli 2>&1 | grep -q BUILD_OK; then ok build_cli; else bad build_cli; fi
 else
-  # 单份事实源是 Makefile（forge.bat 只是 Windows 壳）；输出进日志，失败才摊开
+  # 单份事实源是 Makefile（forge.bat 只是 Windows 壳）；输出进日志，失败才摊开。
+  # mkdir 必须在重定向之前：shell 先创建输出文件，此时 build/ 还不存在会直接报错。
+  mkdir -p build
   if make > build/rt_build.log 2>&1; then ok build_cli
   else cat build/rt_build.log; bad build_cli; fi
 fi
@@ -26,10 +28,10 @@ fi
 say "T1 fixture scan"
 $PY tools/make_fixture.py >/dev/null || bad fixture_gen
 "$EXE" --dump-json "tests/fixture_data/fixture" build/rt_dump.json >/dev/null || bad dump_run
-if $PY tools/fixture_check.py build/rt_dump.json >/dev/null 2>&1; then ok fixture_check 15; else bad fixture_check; fi
+if $PY tools/fixture_check.py build/rt_dump.json > build/rt_fixturecheck.log 2>&1; then ok fixture_check 15; else cat build/rt_fixturecheck.log; bad fixture_check; fi
 
 say "T1.5 plan modes"
-if $PY tests/test_plan_check.py build/cmchen-sonar.exe >/dev/null 2>&1; then ok plan_check 5; else bad plan_check; fi
+if $PY tests/test_plan_check.py "$EXE" > build/rt_plancheck.log 2>&1; then ok plan_check 5; else cat build/rt_plancheck.log; bad plan_check; fi
 
 say "T2 treemap unit"
 if [ -n "$IS_WIN" ]; then
@@ -104,30 +106,30 @@ PYEOF
 rm -f tests/fixture_data/fixture/g/00/extra10m.bin
 
 say "T9 web accept"
-if bash tools/accept_web.sh >/dev/null 2>&1; then ok web_accept 57; else bad web_accept; fi
+if bash tools/accept_web.sh > build/rt_web_accept.log 2>&1; then ok web_accept 57; else tail -60 build/rt_web_accept.log; bad web_accept; fi
 
 # T9c/T9d（应用窗口真开真点）是 Windows 专属：探针 app_probe.py 走 ctypes.windll，
 # CDP 连的是 WebView2 调试口。macOS/Linux 的窗口冒烟在 ci.yml 里另测（xvfb/日志断言）。
 if [ -n "$IS_WIN" ]; then
 say "T9c app mode (无参数启动 = 应用窗口，不再开浏览器)"
-if bash tools/accept_app.sh >/dev/null 2>&1; then ok app_accept 5; else bad app_accept; fi
+if bash tools/accept_app.sh > build/rt_app_accept.log 2>&1; then ok app_accept 5; else tail -40 build/rt_app_accept.log; bad app_accept; fi
 
 say "T9d app-window UI accept (在应用窗口里真点一遍)"
-if bash tools/accept_app_ui.sh >/dev/null 2>&1; then ok app_ui_accept 13; else bad app_ui_accept; fi
+if bash tools/accept_app_ui.sh > build/rt_app_ui_accept.log 2>&1; then ok app_ui_accept 13; else tail -40 build/rt_app_ui_accept.log; bad app_ui_accept; fi
 fi
 
 say "T9b real click accept (真点一遍删除按钮)"
-if bash tools/accept_ui.sh >/dev/null 2>&1; then ok ui_accept 13; else bad ui_accept; fi
+if bash tools/accept_ui.sh > build/rt_ui_accept.log 2>&1; then ok ui_accept 13; else tail -40 build/rt_ui_accept.log; bad ui_accept; fi
 
 say "T9e 空间地图接口 (面积诚实/铺满/看得见/守卫三连)"
 $PY tools/test_treemap_api.py > build/rt_treemap_api.txt 2>&1
 TM=$(grep -c '^TM_PASS' build/rt_treemap_api.txt)
-if [ "$TM" -ge 12 ] && ! grep -q '^TM_FAIL' build/rt_treemap_api.txt; then ok treemap_api "$TM"; else bad "treemap_api($TM)"; fi
+if [ "$TM" -ge 12 ] && ! grep -q '^TM_FAIL' build/rt_treemap_api.txt; then ok treemap_api "$TM"; else tail -30 build/rt_treemap_api.txt; bad "treemap_api($TM)"; fi
 # 反向验证常驻：判据自己必须能红（好响应过、六种坏响应全抓），抓不红就是判据失灵
-if $PY tools/test_treemap_api.py --selftest > build/rt_treemap_selftest.txt 2>&1; then ok treemap_selftest 6; else bad treemap_selftest; fi
+if $PY tools/test_treemap_api.py --selftest > build/rt_treemap_selftest.txt 2>&1; then ok treemap_selftest 6; else tail -30 build/rt_treemap_selftest.txt; bad treemap_selftest; fi
 
 say "T9f 重复文件整组处理 (真点一遍：拉栓 → 只留一份 → 磁盘复核)"
-if bash tools/accept_dup.sh >/dev/null 2>&1; then ok dup_bulk_ui 4; else bad dup_bulk_ui; fi
+if bash tools/accept_dup.sh > build/rt_dup_accept.log 2>&1; then ok dup_bulk_ui 4; else tail -40 build/rt_dup_accept.log; bad dup_bulk_ui; fi
 
 say "T9g 前端冒烟 (Node：语法 + id 对账 + 纯函数)"
 if node tools/smoke_js.js > build/rt_smoke_js.txt 2>&1; then
