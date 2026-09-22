@@ -11,4 +11,9 @@
  * 返回 DS_TRASH_OK / DS_TRASH_BADPATH / DS_TRASH_GONE / DS_TRASH_BUSY / DS_TRASH_PARTIAL。 */
 int ds_purge_ex(const char *path_utf8, uint64_t *files, uint64_t *bytes, char *msg, size_t msgsz);
 
+/* 程序自有状态文件的内部清理（半截/陈旧的快照文件）——不碰用户数据，但物理删除
+ * 的调用点仍然只许在这一个文件里（run_tests 的 purge_confined 断言盯着 DeleteFileW）。
+ * 返回 1=删掉了（或本来就不在），0=没删掉（被占用等，无害）。 */
+int purge_housekeeping_delete(const char *path_utf8);
+
 #endif

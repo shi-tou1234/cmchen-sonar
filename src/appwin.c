@@ -253,9 +253,21 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             return 0;
         }
         case WM_CLOSE:
+            /* 有删除/选目录作业在跑：现在退出会打断回收站搬移（留下"删一半"的目录），
+             * 永久删除更是不可逆——这句话必须在关窗前问清楚，而不是事后才发现。 */
+            if (web_job_busy()) {
+                int r = MessageBoxW(h,
+                    L"删除任务还在进行。\n\n现在退出会打断它——文件可能只移了一部分进回收站"
+                    L"（永久删除的则无法恢复）。\n\n仍要退出吗？",
+                    L"cmchen Sonar", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
+                if (r != IDYES) return 0;   /* 留在原地，作业继续跑 */
+            }
             DestroyWindow(h);
             return 0;
         case WM_DESTROY:
+            /* 停机三件套的第一步（不阻塞）：扫描立刻收手、删除线程继续跑完、
+             * 服务循环走 cleanup（先 join 线程再释放结果——没有"边释放边跑"的竞态）。 */
+            web_shutdown_begin();
             if (g_ctl) { g_ctl->lpVtbl->Close(g_ctl); g_ctl = NULL; }
             PostQuitMessage(0);
             return 0;
@@ -372,12 +384,16 @@ int app_run(void)
     }
     if (FAILED(create_env(NULL, udf, NULL, &eh))) {
         printf("APP_FALLBACK create env failed\n");
-        DestroyWindow(g_hwnd);
+        DestroyWindow(g_hwnd);          /* 触发 WM_DESTROY → web_shutdown_begin */
+        web_shutdown_join(5000);        /* 等后台服务退干净再回退，别和第二次 web_serve 撞车 */
         return 1;
     }
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+    /* 窗口没了，但进程还不能马上 ExitProcess：服务线程的 cleanup 可能正在等删除作业
+     * 跑完（最多 60 秒）。这里 join 它——回收站搬移在后台悄悄收尾，进程随后自然退出。 */
+    web_shutdown_join(90000);
     if (g_failed) { printf("APP_FALLBACK webview init failed\n"); return 1; }
     printf("APP_EXIT\n");
     fflush(stdout);

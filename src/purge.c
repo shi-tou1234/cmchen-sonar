@@ -130,3 +130,14 @@ int ds_purge_ex(const char *path_utf8, uint64_t *files, uint64_t *bytes, char *m
     set_msg(msg, msgsz, t);
     return DS_TRASH_PARTIAL;
 }
+
+int purge_housekeeping_delete(const char *path_utf8)
+{
+    if (!path_utf8 || !path_utf8[0]) return 1;
+    wchar_t *w = fs_utf8_to_utf16(path_utf8, -1);
+    if (!w) return 0;
+    if (GetFileAttributesW(w) == INVALID_FILE_ATTRIBUTES) { free(w); return 1; }  /* 本来就不在 */
+    int ok = DeleteFileW(w) ? 1 : 0;
+    free(w);
+    return ok;
+}

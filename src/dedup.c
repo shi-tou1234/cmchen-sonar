@@ -10,6 +10,14 @@
 
 #define SAMPLE_BYTES 4096
 
+/* ---------- 停止钩子（见 dedup.h）：stop 标志置位后尽快整批放弃 ---------- */
+static volatile LONG *g_cancel;
+void dup_set_cancel(volatile long *flag) { g_cancel = (volatile LONG *)flag; }
+static int dup_cancelled(void)
+{
+    return g_cancel && InterlockedCompareExchange(g_cancel, 0, 0) != 0;
+}
+
 typedef struct HK { uint64_t key; int node; struct HK *next; } HK;
 typedef struct { HK **slots; unsigned cap; } HMap;
 
@@ -124,6 +132,7 @@ static int full_hash(const Scanner *s, int node, uint64_t *out, uint64_t *idkey)
     SetFilePointerEx(h, zero, NULL, FILE_BEGIN);
     for (;;) {
         DWORD rd = 0;
+        if (dup_cancelled()) break;   /* 停止要求：大文件读到一半也放下（结果整批作废，见 dup_set_cancel） */
         if (!ReadFile(h, buf, 65536, &rd, NULL) || rd == 0) break;
         XXH64_update(st, buf, rd);
     }
@@ -145,7 +154,7 @@ static void full_stage(const Scanner *s, const int *nodes, int cnt, uint64_t fil
 {
     HMap byFull; hm_init(&byFull, (unsigned)cnt * 2);
     HMap ids; hm_init(&ids, (unsigned)cnt * 2);
-    for (int j = 0; j < cnt; j++) {
+    for (int j = 0; j < cnt && !dup_cancelled(); j++) {
         uint64_t fh, idk = 0;
         if (!full_hash(s, nodes[j], &fh, &idk)) continue;
         if (idk && hm_seen(&ids, idk)) continue; /* 硬链接只留首个 */
@@ -176,7 +185,7 @@ static void full_stage(const Scanner *s, const int *nodes, int cnt, uint64_t fil
 static void samp_stage(const Scanner *s, const int *nodes, int cnt, uint64_t file_size, GAcc *acc)
 {
     HMap bySamp; hm_init(&bySamp, (unsigned)cnt * 2);
-    for (int j = 0; j < cnt; j++) {
+    for (int j = 0; j < cnt && !dup_cancelled(); j++) {
         uint64_t sh;
         if (sample_hash(s, nodes[j], &sh)) hm_add(&bySamp, sh, nodes[j]);
     }
@@ -204,7 +213,7 @@ int dup_run(const Scanner *s, DupGroup **out)
         hm_add(&bySize, nd->self, i);
     }
     GAcc acc; acc.groups = NULL; acc.n = 0;
-    for (unsigned b = 0; b < bySize.cap; b++) {
+    for (unsigned b = 0; b < bySize.cap && !dup_cancelled(); b++) {
         for (HK *k = bySize.slots[b]; k; k = k->next) {
             int earlier = 0;
             for (HK *q = bySize.slots[b]; q != k; q = q->next) if (q->key == k->key) { earlier = 1; break; }
@@ -216,6 +225,13 @@ int dup_run(const Scanner *s, DupGroup **out)
         }
     }
     hm_free(&bySize);
+    if (dup_cancelled()) {
+        /* 停止要求：中途可能有残缺哈希，已积累的组整批作废（见 dup_set_cancel 注释） */
+        for (int i = 0; i < acc.n; i++) free(acc.groups[i].members);
+        free(acc.groups);
+        if (out) *out = NULL;
+        return 0;
+    }
     if (out) *out = acc.groups;
     else { for (int i = 0; i < acc.n; i++) free(acc.groups[i].members); free(acc.groups); }
     return acc.n;

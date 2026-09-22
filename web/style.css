@@ -232,6 +232,24 @@ button:focus-visible, .crumb:focus-visible { outline: 2px solid var(--gold); out
   background-size: 200% 100%;
   animation: shimmer 1.15s linear infinite;
 }
+/* 不定进度：第一次扫一个没扫过的目录、没有分母——整条走流光，百分比位显示"–"。
+ * 宽度由 JS 钉在 100%；这里关掉宽度过渡（从上一段的百分比滑过来会像真涨了一样）。 */
+.prog-fill.indeterminate { transition: none; opacity: .85; }
+.prog-fill.indeterminate::after { animation-duration: .7s; }
+
+/* 停止扫描按钮：跟在进度条下面，不抢舞台大数字的视觉 */
+.prog-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+.prog-actions .ghost-btn[disabled] { opacity: .55; cursor: default; }
+
+/* 全盘扫描的页内确认条：替代原生 confirm()（被浏览器静音后会把主入口钉成死按钮） */
+.full-confirm {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-top: 12px; padding: 10px 14px;
+  background: rgba(169,126,36,.08); border: 1px dashed var(--gold);
+  border-radius: 10px; font-size: 13.5px; color: var(--ink-2);
+  animation: fade-in .3s var(--eq);
+}
+.full-confirm .fc-text { flex: 1; min-width: 220px; }
 
 /* 实时文件流 */
 .file-stream {

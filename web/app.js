@@ -173,9 +173,32 @@ let lastScan = null;   /* {mode, root} 供重扫 */
 let pollTimer = null;
 
 /* ---------- 扫描入口：一行轻按钮 ---------- */
+/* 全盘扫描的确认改用页内确认条，不再用原生 confirm()：浏览器连续拦几次对话框之后
+ * 会把后续 confirm 静默钉死成 false——主入口一旦中招，"全盘扫描"就成了死按钮
+ * （行内删除早就是因为这个坑换掉的，入口这里补齐）。 */
+function askFullScan() {
+  let bar = document.getElementById("full-confirm");
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "full-confirm";
+    bar.className = "full-confirm hidden";
+    const modes = document.querySelector(".modes");
+    if (!modes || !modes.parentNode) { startScan("full", null); return; }
+    modes.parentNode.insertBefore(bar, modes.nextSibling);
+  }
+  bar.innerHTML = `<span class="fc-text">全盘扫描会遍历所有固定硬盘，可能要几分钟，继续吗？</span>` +
+    `<button id="full-yes" class="primary-btn mini">继续扫描</button>` +
+    `<button id="full-no" class="ghost-btn mini">算了</button>`;
+  bar.classList.remove("hidden");
+  document.getElementById("full-yes").onclick = () => { bar.classList.add("hidden"); startScan("full", null); };
+  document.getElementById("full-no").onclick = () => bar.classList.add("hidden");
+}
 document.querySelectorAll(".mode-btn").forEach((b) => {
   if (b.id === "mode-custom") return; /* 自定义有自己的展开逻辑 */
-  b.onclick = () => startScan(b.dataset.mode, null);
+  b.onclick = () => {
+    if (b.dataset.mode === "full") { askFullScan(); return; }
+    startScan(b.dataset.mode, null);
+  };
 });
 $("mode-custom").onclick = () => {
   $("custom-box").classList.toggle("hidden");
@@ -304,7 +327,6 @@ on("side-newscan", "onclick", () => showPanel("scan-entry"));
 window.addEventListener("hashchange", () => { const h = location.hash.replace(/^#/, ""); if (h && h !== curPanel) goPanel(h); });
 
 async function startScan(mode, root) {
-  if (mode === "full" && !confirm("全盘扫描会遍历所有固定硬盘，可能要几分钟，继续吗？")) return;
   const skipDup = !$("opt-dedup").checked;
   const body = root ? { mode, root } : { mode };
   body.skipDup = skipDup;
@@ -313,22 +335,42 @@ async function startScan(mode, root) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (r.status === 409) { alert("已经有一个扫描在跑了，稍等它完成。"); return; }
+  if (r.status === 409) {
+    toast("warn", "已经有一个扫描在跑了", "点左边「LIVE 扫描进行中」看进度；想重来先点那里的「停止扫描」。");
+    if (panelReady("progress-card")) showPanel("progress-card");
+    return;
+  }
   if (!r.ok) {
     const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "启动失败"; } })();
     if (mode === "custom" && !root) { /* 从按钮点进来 → 展开输入框 */ $("custom-box").classList.remove("hidden"); return; }
-    alert("扫描启动失败：" + msg);
+    toast("bad", "扫描启动失败", msg || "换个范围再试。");
     return;
   }
   lastScan = { mode, root };
   progPrev = null; progSpeed = 0;      /* 新扫描的速度重新起算，别继承上一轮的 */
   $("prog-eta").textContent = "";
+  /* 停止按钮复位（上一轮可能停在"正在停止…"） */
+  $("prog-stop").disabled = false;
+  $("prog-stop").textContent = "停止扫描";
   /* 报告栏目先撤下来（新扫描的数字没出来之前不能看旧的），只留"扫描进行中" */
   ["overview", "snap", "tiers", "treemap", "dups", "recycle"].forEach((id) => $(id).classList.add("hidden"));
   $("progress-card").classList.remove("hidden");
   showPanel("progress-card");
   pollStatus();
 }
+
+/* 停止扫描：置停止标志后服务端在帧间/桶间收手、把状态回 idle；页面继续轮询，
+ * 见到 idle 再收尾（按钮复位、回到开始屏）。不直接切页面——以服务端状态为准。 */
+on("prog-stop", "onclick", async () => {
+  const b = $("prog-stop");
+  b.disabled = true;
+  b.textContent = "正在停止…";
+  try {
+    const [r, t] = await api("/api/scan/stop", { method: "POST" });
+    if (r.status === 409) { /* 已经没有扫描在跑了：直接让轮询去收尾 */ return; }
+    if (!r.ok) toast("warn", "停止请求没送出去", "再试一次，或等它自己扫完。");
+  } catch (e) { /* 失联由轮询的失联分支统一报 */ }
+});
 
 let lastReport = null;   /* 最近一次报告 JSON（导出与自检用；数字来源仍是内核） */
 let progPrev = null, progSpeed = 0;   /* 上一次采样点与平滑后的速率（每轮扫描开始时清空） */
@@ -347,33 +389,46 @@ function pollStatus() {
       $("prog-pct").parentElement.style.opacity = ".35";
       return;
     }
+    /* 用户点了停止：服务端把状态回 idle 后，这里收尾——按钮复位、回开始屏。
+     * （服务失联走上面的分支；全新打开的页面根本不会进入轮询，所以 idle 不会误伤初始态。） */
+    if (st.phase === "idle") {
+      $("progress-card").classList.add("hidden");
+      $("prog-stop").disabled = false;
+      $("prog-stop").textContent = "停止扫描";
+      showPanel("scan-entry");
+      toast("warn", "已停止这次扫描", "看过的部分没有保留；想继续就重新选一种扫描方式。");
+      return;
+    }
     $("prog-text").textContent =
-      (st.phase === "measuring" ? `正在预估扫描范围的大小…已量到 ${human(st.bytes)}` :
-       st.phase === "dedup" ? "正在找重复文件…（要读文件内容，这一步最慢，别关）" +
-         (st.roots_total > 1 ? `（第 ${st.roots_done + 1}/${st.roots_total} 块盘）` : "") :
+      (st.phase === "dedup" ? "正在找重复文件…（要读文件内容，这一步最慢，别关）" +
+        (st.roots_total > 1 ? `（第 ${st.roots_done + 1}/${st.roots_total} 块盘）` : "") :
        st.phase === "scanning" ?
          `已看 ${st.files.toLocaleString()} 个文件，合计 ${human(st.bytes)}` +
          (st.roots_total > 1 ? `（第 ${st.roots_done + 1}/${st.roots_total} 块盘）` : "") :
        st.phase === "error" ? "扫描出错：" + st.error : "准备中…");
-    /* 百分比口径：扫描中=已完成盘数+当前盘按半程计（封顶 99，避免"没完却 100%"）；
-     * 找重复/完成=100。旧公式在去重阶段 +1 会单盘冲到 200%。 */
-    /* 百分比口径：分母=预测量得到的范围总大小（bytes_total），分子=已扫字节。
-     * 预测量阶段/无分母时退化为按盘计数；找重复与完成=100。 */
-    const pct = st.phase === "measuring" ? 0
-      : st.phase === "dedup" ? 100
-      : st.bytes_total > 0 && st.phase === "scanning" ? Math.min(99, Math.round(st.bytes / st.bytes_total * 100))
+    /* 百分比口径：分母优先用 bytes_total（盘根=卷已用；自定义根=上次快照的根大小）。
+     * 首次扫一个没扫过的目录时没有分母（bytes_total=0）——进度条转成不定式流动、
+     * 百分比位置显示"–"、ETA 退化成只有速度：宁可如实说"估不了"，也不为配分母把树扫两遍。 */
+    const hasDenom = st.bytes_total > 0;
+    const pct = st.phase === "dedup" ? 100
+      : hasDenom && st.phase === "scanning" ? Math.min(99, Math.round(st.bytes / st.bytes_total * 100))
       : st.roots_total > 0 ? Math.min(99, Math.round(st.roots_done / st.roots_total * 100))
       : 8;
-    $("prog-fill").style.width = Math.min(100, pct) + "%";
-    $("prog-pct").textContent = pct;                       /* 舞台大百分比 */
-    setBadge("progress-card", pct + "%");                  /* 目录栏上也能看到扫到哪了 */
+    const indet = st.phase === "scanning" && !hasDenom && !(st.roots_done > 0);
+    $("prog-fill").classList.toggle("indeterminate", indet);
+    if (indet) $("prog-fill").style.width = "100%";
+    else $("prog-fill").style.width = Math.min(100, pct) + "%";
+    $("prog-pct").textContent = indet ? "–" : pct;
+    setBadge("progress-card", indet ? "…" : pct + "%");   /* 目录栏上也能看到扫到哪了 */
     $("prog-files").textContent = (st.files || 0).toLocaleString();
     /* 速度与剩余时间：拿两次采样的字节差算速率，指数平滑一下（不然数字会乱跳） */
     const nowMs = performance.now();
     const inst = speedSample(progPrev ? progPrev.bytes : null, progPrev ? progPrev.ms : null, st.bytes || 0, nowMs);
     if (inst >= 0) progSpeed = progSpeed > 0 ? progSpeed * 0.6 + inst * 0.4 : inst;
     progPrev = { bytes: st.bytes || 0, ms: nowMs };
-    $("prog-eta").textContent = etaText(st.bytes || 0, st.bytes_total || 0, progSpeed);
+    $("prog-eta").textContent = hasDenom
+      ? etaText(st.bytes || 0, st.bytes_total || 0, progSpeed)
+      : speedText(progSpeed);
     /* 实时文件流：最近发现的条目名，旧的淡出新的一进来 */
     const stream = $("file-stream");
     if (st.recent && st.recent.length) {
@@ -385,9 +440,21 @@ function pollStatus() {
     } else if (st.phase !== "scanning") {
       stream.classList.remove("on");
     }
-    if (st.phase === "ready") { $("progress-card").classList.add("hidden"); loadReport(); return; }
+    if (st.phase === "ready") {
+      $("progress-card").classList.add("hidden");
+      $("prog-stop").disabled = false;
+      $("prog-stop").textContent = "停止扫描";
+      loadReport();
+      return;
+    }
     if (st.phase === "error") {
-      $("prog-text").textContent = "扫描出错：" + st.error + "（可以换个范围再试）";
+      /* 错误不再"停在 LIVE 面板上等死"：把人送回开始屏、错误用 toast 说清楚，
+       * 「重新扫描」就在侧栏里（lastScan 在提交时就记下了）。 */
+      $("progress-card").classList.add("hidden");
+      $("prog-stop").disabled = false;
+      $("prog-stop").textContent = "停止扫描";
+      showPanel("scan-entry");
+      toast("bad", "扫描出错", (st.error || "未知原因") + "——可以换个范围再试。", 6000);
       return;
     }
     pollStatus();
@@ -395,11 +462,22 @@ function pollStatus() {
 }
 
 /* ---------- 报告渲染 ---------- */
+let reportMiss = 0;   /* /api/report 409 的连续次数：短暂空窗重试两次，真死循环就收手 */
 async function loadReport() {
   const [, dt] = await api("/api/disks");
   const disks = JSON.parse(dt).disks;
   const [r, t] = await api("/api/report");
-  if (!r.ok) { pollStatus(); return; }
+  if (!r.ok) {
+    /* 409 = 报告缓存还不可用：可能是"刚提交重扫、缓存被释放"的毫秒级空窗（重试即可），
+     * 也可能是 ready 但缓存构建失败的真死路。不加闸时这里会和 /api/status 以 600ms
+     * 的节奏无限互打——重试两次还拿不到就如实收手，把下一步指给用户。 */
+    if (r.status === 409 && reportMiss < 2) { reportMiss++; pollStatus(); return; }
+    reportMiss = 0;
+    toast("bad", "报告暂时取不到", "点「↻ 重新扫描」再试一次；如果一直这样，重启程序。", 6000);
+    showPanel(panelReady("overview") ? "overview" : "scan-entry");
+    return;
+  }
+  reportMiss = 0;
   const rep = JSON.parse(t);
   lastReport = rep;
   renderOverview(rep, disks);
@@ -590,7 +668,7 @@ async function renderRecycle(rep) {
   btn.textContent = "🗑 打开系统回收站";
   btn.onclick = async () => {
     const [r] = await api("/api/recycle/open", { method: "POST" });
-    if (!r.ok) alert("没能打开回收站窗口");
+    if (!r.ok) toast("bad", "没能打开回收站窗口", "换个方式：在桌面或资源管理器里找到回收站图标。");
   };
   body.appendChild(btn);
 }
@@ -640,7 +718,10 @@ function tmTip(ev, it, d) {
 }
 
 /* 下钻的"放大镜推进"：把被点的那一格等比放大到盖住整个画布，动画收了再换内容。
- * 用 SVG 用户坐标（1000×600），transform-origin 放在画布中心，纯 transform 不动布局。 */
+ * 用 SVG 用户坐标（1000×600），transform-origin 放在画布中心，纯 transform 不动布局。
+ * tm-zoom 类不在这儿摘：放大状态一直保持到 tmDraw 拿到新内容画完为止——
+ * 否则动画一收（300ms）、接口还没回（大树能到秒级），画布会先弹回旧布局再换，
+ * 闪一下"退回去了"。现在等待期间就是"停在放大的那一格上"，语义也更顺。 */
 function tmZoom(g, it, done) {
   if (REDUCED || !g || it.w <= 0 || it.h <= 0) { done(); return; }
   const svg = $("tm-svg");
@@ -650,14 +731,16 @@ function tmZoom(g, it, done) {
   g.classList.add("hot");
   g.style.transformOrigin = "500px 300px";
   g.style.transform = `translate(${(-(cx - 500) * k).toFixed(1)}px, ${(-(cy - 300) * k).toFixed(1)}px) scale(${k.toFixed(3)})`;
-  setTimeout(() => { if (svg.isConnected) svg.classList.remove("tm-zoom"); done(); }, 300);
+  setTimeout(() => { done(); }, 300);
 }
 
 async function tmDraw(path) {
   const [r, t] = await api("/api/treemap?path=" + encodeURIComponent(path));
+  const svg = $("tm-svg");
+  svg.classList.remove("tm-zoom");   /* 新内容到了（或失败了）才解除放大态，见 tmZoom 注释 */
   if (!r.ok) {
     const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "打不开"; } })();
-    $("tm-svg").innerHTML = `<text x="500" y="300" class="tm-empty">这里画不出来：${esc(msg)}</text>`;
+    svg.innerHTML = `<text x="500" y="300" class="tm-empty">这里画不出来：${esc(msg)}</text>`;
     return;
   }
   const d = JSON.parse(t);
@@ -697,7 +780,6 @@ async function tmDraw(path) {
 
   /* 画方块：退化矩形（宽或高为 0，0 字节项）不画也不报错 */
   const cells = d.items.filter((it) => it.w > 0 && it.h > 0);
-  const svg = $("tm-svg");
   if (!cells.length) {
     svg.innerHTML = `<text x="500" y="300" class="tm-empty">这一层没有能画的东西</text>`;
   } else {
@@ -766,7 +848,7 @@ async function browse(path) {
   const [r, t] = await api("/api/list?path=" + encodeURIComponent(path));
   if (!r.ok) {
     const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "打不开"; } })();
-    alert("钻不进去：" + msg);
+    toast("warn", "钻不进去", msg === "path not in scanned tree" ? "这个位置不在本次扫描结果里（可能已被删除或移动）。" : msg);
     return;
   }
   const data = JSON.parse(t);
@@ -1037,8 +1119,15 @@ async function doTrash(path, onTick) {
   try { d = JSON.parse(t); } catch (e) { d = {}; }
   if (r.status === 202) d = await waitTrashJob(onTick);      /* 真正干活的是后台线程 */
   const code = d.code || (r.ok ? "ok" : "fail");
-  if (d.code === "running") return { ok: false, code: "running" };
-  if (r.ok) {
+  if (code === "running") return { ok: false, code: "running" };
+  /* 成败必须以作业的最终 code 为准——202 只代表"收下了"，不代表"删成了"。
+   * （这里原来判的是提交响应 r.ok，于是 busy/partial 这些失败结果一路被当成成功回执，
+   *   失败分支全是死代码：行标掉了、东西还在。） */
+  if (code === "stuck") {
+    toast("bad", "这条删除卡住了", d.error || "作业超过 10 分钟没完成，已放弃等待，可以重新提交。", 6500);
+    return { ok: false, code, msg: d.error || "", holders: d.holders || [] };
+  }
+  if (r.ok && code === "ok") {
     toast("ok", `已移入回收站 · <b>${esc(name)}</b>`,
       "需要还原就去系统回收站；点「↻ 重新扫描」刷新上面的数字。", 4200);
   } else if (code === "gone") {
@@ -1049,7 +1138,7 @@ async function doTrash(path, onTick) {
     toast("warn", code === "outside" ? "这个路径不在本次扫描范围内" : "先扫一次再删",
           d.error || "", 5200);
   } else if (code !== "cancel") {
-    const bad = code === "busy" || code === "norecycle";
+    const bad = code === "busy" || code === "norecycle" || code === "fail" || code === "offline";
     /* 后台问出来的"是谁占着它"（Restart Manager，只查不杀）——直接写进标题，用户才知道关哪个 */
     const who = (d.holders && d.holders.length) ? d.holders.slice(0, 2).join("、") : "";
     const title = code === "partial" ? "只删掉了一部分"
@@ -1058,13 +1147,14 @@ async function doTrash(path, onTick) {
       : code === "toolong" ? "路径太长，系统接口删不动"
       : code === "noready" ? "先扫一次再删"
       : code === "outside" ? "这个路径不在本次扫描范围内"
+      : code === "offline" ? "程序没响应了"
       : "没能移到回收站";
     const sub = who
       ? `关掉 ${who} 再点一次就行；文件没被动过（删除只进回收站）。`
       : `${d.error || "未知原因"}（${name}）`;
     toast(bad ? "bad" : "warn", title, sub, 5600);
   }
-  return { ok: !!r.ok, code, status: r.status, msg: d.error || "", holders: d.holders || [] };
+  return { ok: r.ok && code === "ok", code, status: r.status, msg: d.error || "", holders: d.holders || [] };
 }
 
 /* 整体删不掉时的第二选择：只把目录里"没被占用的文件"逐个挪走。
@@ -1493,6 +1583,10 @@ window.addEventListener("beforeunload", () => { navigator.sendBeacon(BYE); });
       $("progress-card").classList.remove("hidden");
       showPanel("progress-card");
       pollStatus();
+    }
+    if (st.phase === "error") {
+      /* 上次是扫到一半出错的：在开始屏如实说一句，别让人对着空面板猜 */
+      toast("bad", "上一次扫描出错了", (st.error || "未知原因") + "——重新选一种扫描方式再试。", 6000);
     }
   } catch (e) { document.title = "ERR:" + (e && e.message ? e.message : e); /* 临时调试 */ }
 })();

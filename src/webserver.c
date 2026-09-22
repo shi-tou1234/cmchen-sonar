@@ -278,10 +278,12 @@ static void emit_disks(SB *out)
 typedef struct {
     CRITICAL_SECTION lock;
     volatile LONG scanning;        /* 0=空闲 1=忙 */
+    volatile LONG stop_req;        /* 停止要求：用户点「停止扫描」或停机清理时置 1，
+                                    * 扫描/去重循环与报告发布都看它，尽快干净收手（下次扫描开始时清零） */
     char phase[16];                /* idle|scanning|dedup|ready|error */
     char mode[8];
     int skip_dup;                  /* 本次扫描跳过去重阶段 */
-    uint64_t files, bytes, bytes_total; /* bytes_total=预测量得到的范围总大小（百分比分母） */
+    uint64_t files, bytes, bytes_total; /* bytes_total=进度分母（盘根=卷已用；自定义根=上次快照的根大小，估不到为 0） */
     char cur[500];
     char recent[1600];             /* 最近条目名（'\n' 分隔），扫描文件流动画用 */
     char *report_cache;            /* 扫描完成后预构建的报告 JSON（/api/report 直接吐它） */
@@ -298,6 +300,14 @@ typedef struct {
 
 static Srv g_srv;
 
+/* ---------- 后台线程句柄（停机时要等它们收尾，不能 ExitProcess 硬杀） ----------
+ * 只在服务线程里换入换出（start_scan / 提交作业都在 HTTP 循环里跑），
+ * 停机 join 也发生在服务线程自己的 cleanup 里——所以除了 Interlocked 标志，
+ * 没有别的跨线程写。 */
+static HANDLE g_scan_h, g_trash_h, g_pick_h;
+static HANDLE g_serve_h;                  /* 服务线程自己（web_serve_background 存，窗口宿主 join 用） */
+static volatile LONG g_trash_alive;       /* 删除线程还活着（含卡死的）：新扫描不许在这时释放它读的结果 */
+
 /* 应用窗口宿主用：服务 listen 成功后放行，并把完整地址交出来 */
 static HANDLE g_ready_ev;
 static char g_endpoint[256];
@@ -309,29 +319,48 @@ static char g_endpoint[256];
  *   提交 → 立刻回 202 → 页面每 0.4 秒问一次 /api/trash-status（显示"已等 N 秒"）→ 出结果。 */
 typedef struct {
     volatile LONG busy;      /* 0=空闲 1=有作业在跑 */
+    volatile LONG gen;       /* 作业代际：看门狗强拆或新作业提交会 ++；线程收尾时对不上就整批不写
+                              * （防卡死后复活的旧线程把结果写进新作业的状态里） */
     int kind;                /* 0=整体删 1=只清没被占用的文件 */
     char path[1200];
     int code;
     char msg[300];
     char holders[400];       /* 删除失败时问出来的"是谁占着"（'\n' 分隔，最多 3 个） */
     uint64_t moved, bytes, skipped;
-    volatile LONG started_ms;
+    volatile LONG started_ms;/* GetTickCount 的 32 位时间戳（回绕安全的差值见 job_elapsed） */
 } TrashJob;
 static TrashJob g_tj;
 static void fill_holders(const char *path_abs, char *out, size_t outsz);   /* 定义在下面（要用到树查找） */
+
+/* 作业从开始到现在的毫秒数（32 位无符号差值，GetTickCount 回绕也正确） */
+static unsigned job_elapsed_ms(LONG started)
+{
+    return (unsigned)(GetTickCount() - (DWORD)started);
+}
+
+/* 卡死看门狗：删除/选目录线程若 10 分钟都没收尾（shell 卡死、弹窗线程挂了），
+ * 强行把 busy 放掉并 ++gen——否则所有删除接口从此永远 409，只能重启程序。
+ * 旧线程之后真的跑完了也写不进状态（gen 对不上），不会串进新作业。
+ * 10 分钟的量级：README 实测十万文件约十几秒，正常作业远够；只兜"真的挂了"。 */
+#define JOB_STUCK_MS (10u * 60u * 1000u)
 
 static DWORD WINAPI trash_thread(LPVOID arg)
 {
     (void)arg;
     ds_hide_thread_from_debugger();   /* 新线程也对调试器隐身 */
+    InterlockedIncrement(&g_trash_alive);
     char msg[300];
     memset(msg, 0, sizeof msg);
-    int kind = g_tj.kind;
-    char *path = _strdup(g_tj.path);
-    uint64_t mv = 0, by = 0, sk = 0;
-    int r = DS_TRASH_FAIL;
     char hold[400];
     hold[0] = 0;
+    uint64_t mv = 0, by = 0, sk = 0;
+    int r = DS_TRASH_FAIL;
+    LONG my_gen;
+    EnterCriticalSection(&g_srv.lock);
+    my_gen = g_tj.gen;
+    int kind = g_tj.kind;
+    char *path = _strdup(g_tj.path);
+    LeaveCriticalSection(&g_srv.lock);
     if (path) {
         if (kind == 0) r = ds_trash_ex(path, msg, sizeof msg);
         else if (kind == 1) r = ds_trash_idle(path, &mv, &by, &sk, msg, sizeof msg);
@@ -344,14 +373,31 @@ static DWORD WINAPI trash_thread(LPVOID arg)
     } else {
         snprintf(msg, sizeof msg, "内存不够，作业没跑起来。");
     }
+    /* 结果 + busy 在同一段锁里落定：看门狗（也要锁）不可能插在"写完结果"和"放下 busy"
+     * 之间把状态拆开；gen 对不上说明这轮作业已被看门狗强拆过，整批不写、也不碰新作业的 busy。 */
     EnterCriticalSection(&g_srv.lock);
-    g_tj.code = r;
-    snprintf(g_tj.msg, sizeof g_tj.msg, "%s", msg);
-    snprintf(g_tj.holders, sizeof g_tj.holders, "%s", hold);
-    g_tj.moved = mv; g_tj.bytes = by; g_tj.skipped = sk;
+    if (g_tj.gen == my_gen) {
+        g_tj.code = r;
+        snprintf(g_tj.msg, sizeof g_tj.msg, "%s", msg);
+        snprintf(g_tj.holders, sizeof g_tj.holders, "%s", hold);
+        g_tj.moved = mv; g_tj.bytes = by; g_tj.skipped = sk;
+        InterlockedExchange(&g_tj.busy, 0);   /* 最后再放行，保证读到的结果已经写完 */
+    }
     LeaveCriticalSection(&g_srv.lock);
-    InterlockedExchange(&g_tj.busy, 0);   /* 最后再放行，保证读到的结果已经写完 */
+    InterlockedDecrement(&g_trash_alive);
     return 0;
+}
+
+/* 换入新线程句柄：上一轮的先等它退出（CAS 保证上一轮活儿已收尾，这里只是跨过
+ * "busy 已放下、线程还没 return"的毫秒级尾巴），再关句柄，不泄漏。 */
+static void slot_put(HANDLE *slot, HANDLE h)
+{
+    HANDLE old;
+    EnterCriticalSection(&g_srv.lock);
+    old = *slot;
+    *slot = h;
+    LeaveCriticalSection(&g_srv.lock);
+    if (old) { WaitForSingleObject(old, 1000); CloseHandle(old); }
 }
 
 /* 提交一个删除作业；有作业在跑就返回 0（调用方回 409） */
@@ -359,6 +405,7 @@ static int trash_submit(int kind, const char *path)
 {
     if (InterlockedCompareExchange(&g_tj.busy, 1, 0) != 0) return 0;
     EnterCriticalSection(&g_srv.lock);
+    g_tj.gen++;
     g_tj.kind = kind;
     snprintf(g_tj.path, sizeof g_tj.path, "%s", path ? path : "");
     g_tj.code = -1;
@@ -366,10 +413,13 @@ static int trash_submit(int kind, const char *path)
     g_tj.holders[0] = 0;
     g_tj.moved = g_tj.bytes = g_tj.skipped = 0;
     LeaveCriticalSection(&g_srv.lock);
-    InterlockedExchange(&g_tj.started_ms, (LONG)GetTickCount64());
+    InterlockedExchange(&g_tj.started_ms, (LONG)GetTickCount());
     HANDLE h = CreateThread(NULL, 0, trash_thread, NULL, 0, NULL);
-    if (!h) { InterlockedExchange(&g_tj.busy, 0); return 0; }
-    CloseHandle(h);
+    if (!h) {
+        InterlockedExchange(&g_tj.busy, 0);
+        return 0;
+    }
+    slot_put(&g_trash_h, h);
     return 1;
 }
 
@@ -378,6 +428,8 @@ static int trash_submit(int kind, const char *path)
  * 对话框是模态的 → 同样放后台线程，页面轮询结果，期间页面照常可用。 */
 typedef struct {
     volatile LONG busy;
+    volatile LONG gen;          /* 代际：与删除作业同一套防串写语义 */
+    volatile LONG started_ms;
     char start[1200];
     int result;          /* 1=选中 0=取消 -1=失败 */
     char *path;          /* malloc；下一次作业时释放 */
@@ -392,19 +444,47 @@ static DWORD WINAPI pick_thread(LPVOID arg)
     char *out = NULL;
     char msg[300];
     msg[0] = 0;
+    LONG my_gen;
+    EnterCriticalSection(&g_srv.lock);
+    my_gen = g_pj.gen;
+    LeaveCriticalSection(&g_srv.lock);
     int r = ds_pick_dir(g_pj.start, &out, msg, sizeof msg);
     EnterCriticalSection(&g_srv.lock);
-    free(g_pj.path);
-    g_pj.path = out;
-    g_pj.result = r;
-    snprintf(g_pj.msg, sizeof g_pj.msg, "%s", msg);
+    if (g_pj.gen == my_gen) {
+        free(g_pj.path);
+        g_pj.path = out;
+        g_pj.result = r;
+        snprintf(g_pj.msg, sizeof g_pj.msg, "%s", msg);
+        InterlockedExchange(&g_pj.busy, 0);
+    } else {
+        free(out);   /* 已被看门狗强拆或新一轮已提交：这份过期结果直接丢掉 */
+    }
     LeaveCriticalSection(&g_srv.lock);
-    InterlockedExchange(&g_pj.busy, 0);
     return 0;
+}
+
+/* 选目录的卡死看门狗（与删除同一把尺子）：弹窗线程挂死会让 pick 按钮永远 409，
+ * 页面刷新后更没人知道弹窗还开着——10 分钟后强制放行，让用户能重新发起。 */
+static void pick_watchdog(void)
+{
+    if (!InterlockedCompareExchange(&g_pj.busy, 0, 0)) return;
+    LONG started = InterlockedCompareExchange(&g_pj.started_ms, 0, 0);
+    if (job_elapsed_ms(started) < JOB_STUCK_MS) return;
+    EnterCriticalSection(&g_srv.lock);
+    if (InterlockedCompareExchange(&g_pj.busy, 0, 0) &&
+        job_elapsed_ms(InterlockedCompareExchange(&g_pj.started_ms, 0, 0)) >= JOB_STUCK_MS) {
+        g_pj.result = 0;
+        snprintf(g_pj.msg, sizeof g_pj.msg,
+                 "选择窗口超过 10 分钟没有操作，已放弃等待（窗口若还开着，在里面选完或直接关掉它即可）");
+        g_pj.gen++;
+        InterlockedExchange(&g_pj.busy, 0);
+    }
+    LeaveCriticalSection(&g_srv.lock);
 }
 
 static void emit_pick_status(SB *out)
 {
+    pick_watchdog();
     LONG busy = InterlockedCompareExchange(&g_pj.busy, 0, 0);
     EnterCriticalSection(&g_srv.lock);
     int res = g_pj.result;
@@ -425,9 +505,30 @@ static void emit_pick_status(SB *out)
     sb_add(out, "}");
 }
 
+/* 删除作业的卡死看门狗（见 JOB_STUCK_MS 处的说明）；trash-status 每次被轮询都会走到 */
+static void trash_watchdog(void)
+{
+    if (!InterlockedCompareExchange(&g_tj.busy, 0, 0)) return;
+    LONG started = InterlockedCompareExchange(&g_tj.started_ms, 0, 0);
+    if (job_elapsed_ms(started) < JOB_STUCK_MS) return;
+    EnterCriticalSection(&g_srv.lock);
+    if (InterlockedCompareExchange(&g_tj.busy, 0, 0) &&
+        job_elapsed_ms(InterlockedCompareExchange(&g_tj.started_ms, 0, 0)) >= JOB_STUCK_MS) {
+        g_tj.code = -2;                       /* 专属代号：前端收到 "stuck" 说人话 */
+        snprintf(g_tj.msg, sizeof g_tj.msg,
+                 "这条作业超过 10 分钟没有完成（多半被系统接口卡住），已放弃等待，可以重新提交。");
+        g_tj.holders[0] = 0;
+        g_tj.moved = g_tj.bytes = g_tj.skipped = 0;
+        g_tj.gen++;                           /* 卡死线程若之后醒来，写不进这里 */
+        InterlockedExchange(&g_tj.busy, 0);
+    }
+    LeaveCriticalSection(&g_srv.lock);
+}
+
 static void emit_trash_status(SB *out)
 {
     char num[256];
+    trash_watchdog();
     LONG busy = InterlockedCompareExchange(&g_tj.busy, 0, 0);
     EnterCriticalSection(&g_srv.lock);
     int code = g_tj.code;
@@ -438,14 +539,18 @@ static void emit_trash_status(SB *out)
     uint64_t mv = g_tj.moved, by = g_tj.bytes, sk = g_tj.skipped;
     LeaveCriticalSection(&g_srv.lock);
     LONG started = InterlockedCompareExchange(&g_tj.started_ms, 0, 0);
-    unsigned long elapsed = busy ? (unsigned long)(GetTickCount64() - (uint64_t)started) : 0;
+    unsigned long elapsed = busy ? job_elapsed_ms(started) : 0;
     sb_add(out, "{\"busy\":");
     sb_add(out, busy ? "1" : "0");
     snprintf(num, sizeof num, ",\"elapsed_ms\":%lu,\"moved\":%llu,\"bytes\":%llu,\"skipped\":%llu",
              elapsed, (unsigned long long)mv, (unsigned long long)by, (unsigned long long)sk);
     sb_add(out, num);
     sb_add(out, ",\"code\":");
-    if (busy || code < 0) sb_add(out, "\"running\"");
+    /* code=-1=从没跑过作业（零初始化是 0，恰好是 "ok"——不拦下来会把"没发生过"报成成功）；
+     * code=-2=看门狗强拆的卡死作业。其余走统一的枚举名字表。 */
+    if (busy) sb_add(out, "\"running\"");
+    else if (code == -1) sb_add(out, "\"idle\"");
+    else if (code == -2) sb_add(out, "\"stuck\"");
     else sb_json_str(out, ds_trash_code_name(code));
     sb_add(out, ",\"error\":");
     sb_json_str(out, msg);
@@ -681,27 +786,84 @@ static void snap_save_all(void)
             free(wr);
         }
     }
+    /* 陈旧高索引自清：先扫过三个盘（0/1/2）再只扫一个自定义目录时，1.*、2.* 既没人轮转
+     * 也没人读——"每根最多两份"的承诺只覆盖了当前根数以内，这里把多出来的索引删干净，
+     * 不给用户机器留一份永远滞留的旧快照。 */
+    for (int i = g_srv.nscanners; i < 16; i++) {
+        static const char *SUF[4] = { ".dsnk", ".prev.dsnk", ".root", ".prev.root" };
+        for (int k = 0; k < 4; k++) {
+            char p[1400];
+            snprintf(p, sizeof p, "%s/%d%s", dir, i, SUF[k]);
+            purge_housekeeping_delete(p);
+        }
+    }
 }
 
 static void report_build_locked(SB *out);   /* 定义在下方：扫描线程发布 ready 前预构建 */
 
-/* 预测量进度回调：把"已量到的字节"写进共享状态——测量阶段页面数字也在长 */
-static void measure_cb(void *ctx, uint64_t total_so_far)
+/* 后文才定义、扫描线程就要用的两个路径工具：先声明 */
+static char *abs_disp(const char *p);
+static int same_path_ci(const char *a, const char *b);
+
+/* 自定义根的进度分母：拿"上一次完成的这份快照"（<idx>.dsnk + <idx>.root）的根大小当估计。
+ * 没有可比快照（第一次扫 / 换了地方 / 节点超限没存）就返回 0——前端退化成
+ * "已看 X 字节 + 速度"的不定进度。为什么不再跑 scan_measure_root：那是把整棵目录树
+ * 完整枚举第二遍（只为给百分比配个分母），比建树遍本身还重，冷盘上等于耗时翻倍；
+ * 一个"上次扫过的估计值"足够撑起百分比，且首次扫描如实说"估不了"而不编数字。 */
+static uint64_t snap_prev_denom(const char *root_utf8, int idx)
 {
-    (void)ctx;
-    EnterCriticalSection(&g_srv.lock);
-    g_srv.bytes = total_so_far;
-    LeaveCriticalSection(&g_srv.lock);
+    char dir[1100], rootf[1400], dsnkf[1400];
+    snap_dir(dir, sizeof dir);
+    snprintf(rootf, sizeof rootf, "%s/%d.root", dir, idx);
+    snprintf(dsnkf, sizeof dsnkf, "%s/%d.dsnk", dir, idx);
+    char ro[1400];
+    ro[0] = 0;
+    wchar_t *wr = fs_utf8_to_utf16(rootf, -1);
+    FILE *rf = wr ? _wfopen(wr, L"rb") : NULL;
+    if (rf) { size_t got = fread(ro, 1, sizeof ro - 1, rf); ro[got] = 0; fclose(rf); }
+    free(wr);
+    if (!ro[0]) return 0;
+    char *rn = abs_disp(root_utf8);
+    int same = rn && same_path_ci(ro, rn);
+    free(rn);
+    if (!same) return 0;                       /* 上次扫的不是这个地方：没有可比的分母 */
+    int err = 0;
+    Scanner *s = snap_load(dsnkf, &err);
+    if (!s) return 0;
+    const Node *rn2 = scan_node(s, scan_root(s));
+    uint64_t v = rn2 ? rn2->size : 0;
+    scan_free(s);
+    return v;
 }
 
 /* 页面关闭后的自动清理：释放全部运行态 + 移除约定的临时目录（本程序平时零临时文件，
  * 此处是保险丝）。返回后主循环 break，进程正常退出。 */
 static void cleanup_run_state(void)
 {
+    /* ① 先立停止要求，再等线程收尾——扫描在帧间看到就收手，删除最多再给一分钟把作业跑完
+     *    （宁可退出慢一点也不留下"删一半"的目录），选目录弹窗只等 2 秒（它没有磁盘状态）。
+     *    等待全程不持锁：被等的线程自己要拿锁，持锁等就是死锁。 */
+    InterlockedExchange(&g_srv.stop_req, 1);
+    int all = 1;
+    HANDLE h;
     EnterCriticalSection(&g_srv.lock);
-    free_results_locked();
-    free(g_srv.report_cache);
-    g_srv.report_cache = NULL;
+    h = g_scan_h; g_scan_h = NULL;
+    LeaveCriticalSection(&g_srv.lock);
+    if (h) { all &= (WaitForSingleObject(h, 10000) == WAIT_OBJECT_0); CloseHandle(h); }
+    EnterCriticalSection(&g_srv.lock);
+    h = g_trash_h; g_trash_h = NULL;
+    LeaveCriticalSection(&g_srv.lock);
+    if (h) { all &= (WaitForSingleObject(h, 60000) == WAIT_OBJECT_0); CloseHandle(h); }
+    EnterCriticalSection(&g_srv.lock);
+    h = g_pick_h; g_pick_h = NULL;
+    LeaveCriticalSection(&g_srv.lock);
+    if (h) { all &= (WaitForSingleObject(h, 2000) == WAIT_OBJECT_0); CloseHandle(h); }
+
+    /* ② 线程都停了才释放结果——这正是原来竞态的病根：告别信路径直接 free_results，
+     *    扫描线程手里还攥着 plan 和树在跑（use-after-free）。等不到就整块跳过：
+     *    进程马上退出，内存交给 OS 回收，远比在活动线程脚下释放安全。 */
+    EnterCriticalSection(&g_srv.lock);
+    if (all) free_results_locked();
     LeaveCriticalSection(&g_srv.lock);
     char tmp[MAX_PATH + 32];
     if (GetTempPathA(MAX_PATH, tmp)) {
@@ -710,6 +872,43 @@ static void cleanup_run_state(void)
         wchar_t *w = fs_utf8_to_utf16(dir, -1);
         if (w) { RemoveDirectoryW(w); free(w); } /* 空目录才移除；不存在也无妨 */
     }
+}
+
+/* 停止/停机：把半成品结果就地清掉、状态回 idle。全程锁内完成——并发读者要么看到
+ * 旧的完整状态、要么看到干净的 idle，看不到半截（pending_cache 是还没移交的报告，
+ * 还没进 g_srv，得由这里顺手放掉）。 */
+static void scan_abort(SB *pending_cache)
+{
+    EnterCriticalSection(&g_srv.lock);
+    if (pending_cache) { free(pending_cache->buf); pending_cache->buf = NULL; }
+    free_results_locked();
+    snprintf(g_srv.phase, sizeof g_srv.phase, "idle");
+    g_srv.error[0] = 0;
+    g_srv.cur[0] = 0;
+    g_srv.recent[0] = 0;
+    g_srv.scanning = 0;
+    LeaveCriticalSection(&g_srv.lock);
+}
+
+/* 发布 ready（或在停止要求下放弃）。报告构建 + 存快照要花几秒，用户可能在这中间点了
+ * 停止——发布前在锁内再看一眼，绝不把人家已经放弃的结果又端出来。 */
+static void publish_finish(SB *cache)
+{
+    EnterCriticalSection(&g_srv.lock);
+    if (g_srv.stop_req) {
+        free(cache->buf);
+        free_results_locked();
+        snprintf(g_srv.phase, sizeof g_srv.phase, "idle");
+        g_srv.error[0] = 0;
+        g_srv.scanning = 0;
+    } else {
+        g_srv.report_cache = cache->buf;   /* 所有权移交；失败(NULL)时 /api/report 回 409 */
+        snprintf(g_srv.phase, sizeof g_srv.phase, "ready");
+        g_srv.scanning = 0;
+        g_srv.cur[0] = 0;
+        g_srv.recent[0] = 0;
+    }
+    LeaveCriticalSection(&g_srv.lock);
 }
 
 static DWORD WINAPI scan_thread(LPVOID arg)
@@ -724,39 +923,33 @@ static DWORD WINAPI scan_thread(LPVOID arg)
     g_srv.files = g_srv.bytes = 0;
     g_srv.bytes_total = 0;
     LeaveCriticalSection(&g_srv.lock);
+    dup_set_cancel(&g_srv.stop_req);  /* 去重阶段也认停止要求（它才是最慢的一步） */
 
     uint64_t prev_files = 0, prev_bytes = 0;
     for (int i = 0; i < n; i++) {
-        /* 分母两种来法：盘根（X: 或 X:\）直接用卷"已用字节"（瞬时，免测量）；
-         * 其他目录先跑一遍轻量预测量（只枚举大小），并把"已量到多少"流式推给页面 */
+        if (InterlockedCompareExchange(&g_srv.stop_req, 0, 0)) { scan_abort(NULL); return 0; }
+        /* 分母两种来法：盘根（X: 或 X:\）直接用卷"已用字节"（瞬时）；自定义根拿上次快照的
+         * 根大小当估计、估不到就 0（前端退化为不定进度）——不再为了百分比把整棵树扫两遍。 */
         uint64_t denom = 0;
-        int is_drive_root = 0;
         {
             const char *rp = plan->roots[i];
             size_t rl = strlen(rp);
+            int is_drive_root = 0;
             if (rl == 2 || (rl == 3 && (rp[2] == '/' || rp[2] == 92)))
                 if ((rp[0] >= 'A' && rp[0] <= 'Z') || (rp[0] >= 'a' && rp[0] <= 'z'))
                     if (rp[1] == ':') is_drive_root = 1;
+            if (is_drive_root) {
+                wchar_t *w = fs_utf8_to_utf16(plan->roots[i], -1);
+                ULARGE_INTEGER a, b, c2;
+                if (w && GetDiskFreeSpaceExW(w, &a, &b, &c2)) denom = b.QuadPart - c2.QuadPart;
+                free(w);
+            } else {
+                denom = snap_prev_denom(plan->roots[i], i);
+            }
         }
-        if (is_drive_root) {
-            wchar_t *w = fs_utf8_to_utf16(plan->roots[i], -1);
-            ULARGE_INTEGER a, b, c2;
-            if (w && GetDiskFreeSpaceExW(w, &a, &b, &c2)) denom = b.QuadPart - c2.QuadPart;
-            free(w);
-            EnterCriticalSection(&g_srv.lock);
-            g_srv.bytes_total += denom;
-            LeaveCriticalSection(&g_srv.lock);
-            status_set("scanning", NULL);
-        } else {
-            status_set("measuring", NULL);
-            EnterCriticalSection(&g_srv.lock); g_srv.bytes = 0; LeaveCriticalSection(&g_srv.lock);
-            denom = scan_measure_root(plan->roots[i],
-                    (const char *const *)plan->excluded, plan->nexcluded, measure_cb, NULL);
-            EnterCriticalSection(&g_srv.lock);
-            g_srv.bytes_total += denom;
-            LeaveCriticalSection(&g_srv.lock);
-            status_set("scanning", NULL);
-        }
+        EnterCriticalSection(&g_srv.lock);
+        g_srv.bytes_total += denom;
+        LeaveCriticalSection(&g_srv.lock);
         Scanner *s = scan_begin(plan->roots[i]);
         if (!s) {
             char msg[160];
@@ -766,7 +959,9 @@ static DWORD WINAPI scan_thread(LPVOID arg)
             return 0;
         }
         scan_set_excludes(s, (const char *const *)plan->excluded, plan->nexcluded);
+        int aborted = 0;
         while (!scan_done(s)) {
+            if (InterlockedCompareExchange(&g_srv.stop_req, 0, 0)) { scan_free(s); aborted = 1; break; }
             scan_step_ms(s, 40);
             uint64_t f, d, b;
             char cur[400], rec[1500];
@@ -779,6 +974,7 @@ static DWORD WINAPI scan_thread(LPVOID arg)
             snprintf(g_srv.recent, sizeof g_srv.recent, "%s", rec);
             LeaveCriticalSection(&g_srv.lock);
         }
+        if (aborted) { scan_abort(NULL); return 0; }
         if (scan_node_count(s) <= 1 && scan_err(s)) {
             char msg[220];
             snprintf(msg, sizeof msg, "root not scannable: %s (%s)", plan->roots[i], scan_err(s));
@@ -817,23 +1013,19 @@ static DWORD WINAPI scan_thread(LPVOID arg)
         EnterCriticalSection(&g_srv.lock);
         int skip = g_srv.skip_dup;
         LeaveCriticalSection(&g_srv.lock);
+        if (InterlockedCompareExchange(&g_srv.stop_req, 0, 0)) { scan_abort(NULL); return 0; }
         if (skip) {
             SB cache; cache.buf = NULL; cache.len = cache.cap = 0;
             report_build_locked(&cache);
             snap_save_all();                     /* 顺手存快照：下次扫描就能"跟上一次比" */
-            EnterCriticalSection(&g_srv.lock);
-            g_srv.report_cache = cache.buf;
-            snprintf(g_srv.phase, sizeof g_srv.phase, "ready");
-            g_srv.scanning = 0;
-            g_srv.cur[0] = 0;
-            g_srv.recent[0] = 0;
-            LeaveCriticalSection(&g_srv.lock);
+            publish_finish(&cache);
             return 0;
         }
     }
     /* 去重是重活（要读文件内容），必须在锁外跑；每完成一块盘持锁发布一次，
      * 否则整段去重期间 /api/status 全部被堵死——页面表现为"扫一半卡住"（已实测复现过）。 */
     for (int i = 0; i < g_srv.nscanners; i++) {
+        if (InterlockedCompareExchange(&g_srv.stop_req, 0, 0)) { scan_abort(NULL); return 0; }
         DupGroup *gs = NULL;
         int ng = dup_run(g_srv.scanners[i], &gs);
         EnterCriticalSection(&g_srv.lock);
@@ -842,18 +1034,13 @@ static DWORD WINAPI scan_thread(LPVOID arg)
         g_srv.roots_done = i + 1;
         LeaveCriticalSection(&g_srv.lock);
     }
-    /* 预构建报告缓存：此刻 scanning 仍为 1，结果集无人会动；构建完才发布 ready */
+    /* 预构建报告缓存：此刻 scanning 仍为 1，结果集无人会动；构建完由 publish_finish 发布 */
+    if (InterlockedCompareExchange(&g_srv.stop_req, 0, 0)) { scan_abort(NULL); return 0; }
     {
         SB cache; cache.buf = NULL; cache.len = cache.cap = 0;
         report_build_locked(&cache);
         snap_save_all();                     /* 顺手存快照：下次扫描就能"跟上一次比" */
-        EnterCriticalSection(&g_srv.lock);
-        g_srv.report_cache = cache.buf;   /* 所有权移交；失败时为 NULL，/api/report 回 409 */
-        snprintf(g_srv.phase, sizeof g_srv.phase, "ready");
-        g_srv.scanning = 0;
-        g_srv.cur[0] = 0;
-        g_srv.recent[0] = 0;
-        LeaveCriticalSection(&g_srv.lock);
+        publish_finish(&cache);
     }
     return 0;
 }
@@ -861,16 +1048,32 @@ static DWORD WINAPI scan_thread(LPVOID arg)
 static int start_scan(const char *mode, const char *root, int skip_dup)
 {
     if (InterlockedCompareExchange(&g_srv.scanning, 1, 0) != 0) return 409;
+    /* 删除线程可能正在读扫描结果做"是谁占着它"（无锁读）——它活着就不许释放旧结果重扫。
+     * busy 挡正常作业，alive 挡"被看门狗强拆但线程还挂着"的僵尸。 */
+    if (InterlockedCompareExchange(&g_tj.busy, 0, 0) ||
+        InterlockedCompareExchange(&g_trash_alive, 0, 0)) {
+        InterlockedExchange(&g_srv.scanning, 0);
+        return 423;
+    }
     ScanPlan *p = plan_build(mode, root);
     if (!p) {
         InterlockedExchange(&g_srv.scanning, 0);
         return 400;
     }
+    InterlockedExchange(&g_srv.stop_req, 0);   /* 新扫描：清掉上一轮的停止要求 */
     EnterCriticalSection(&g_srv.lock);
     free_results_locked();
     g_srv.plan = p;
     g_srv.skip_dup = skip_dup;
     snprintf(g_srv.mode, sizeof g_srv.mode, "%.7s", mode ? mode : "");
+    /* 立刻把 phase 立成 scanning：线程从创建到第一次状态更新之间有一个毫秒级空窗，
+     * 不立住的话这期间 /api/status 还在报 idle（前端停止/恢复逻辑会误判）。 */
+    snprintf(g_srv.phase, sizeof g_srv.phase, "scanning");
+    g_srv.error[0] = 0;
+    g_srv.files = g_srv.bytes = g_srv.bytes_total = 0;
+    g_srv.roots_total = g_srv.roots_done = 0;
+    g_srv.cur[0] = 0;
+    g_srv.recent[0] = 0;
     LeaveCriticalSection(&g_srv.lock);
     HANDLE h = CreateThread(NULL, 0, scan_thread, NULL, 0, NULL);
     if (!h) {
@@ -878,7 +1081,7 @@ static int start_scan(const char *mode, const char *root, int skip_dup)
         EnterCriticalSection(&g_srv.lock); g_srv.scanning = 0; LeaveCriticalSection(&g_srv.lock);
         return 500;
     }
-    CloseHandle(h);
+    slot_put(&g_scan_h, h);
     return 202;
 }
 
@@ -1335,7 +1538,19 @@ static void emit_snap_diff(SB *out)
          * 为什么没得比会如实写进结果里——用户看到空榜时至少知道原因。 */
         int err = 0;
         Scanner *old = snap_load(prevf, &err);
-        if (!old) { nloadfail++; continue; }
+        if (!old) {
+            if (err == SNAP_CRC || err == SNAP_FORMAT) {
+                /* 半截/损坏的快照（写到一半被强杀）：就地自愈删掉——留着它每轮都报
+                 * loadfail，下一轮存快照时还会被轮转成"上一份"继续传染。
+                 * 物理删除统一走 purge.c 的内部清理入口（全工程的物理删除 API 只许在那一个文件里）。 */
+                char rootf[1400];
+                snprintf(rootf, sizeof rootf, "%s/%d.prev.root", dir, i);
+                purge_housekeeping_delete(prevf);
+                purge_housekeeping_delete(rootf);
+            }
+            nloadfail++;
+            continue;
+        }
         /* 根不一样（比如上次扫的是别的盘）就别比，免得报一堆假"新增" */
         {
             char rootf[1400], ro[1400];
@@ -1959,7 +2174,8 @@ static void send_resp_ex(SOCKET c, int code, const char *ctype, const char *body
     const char *reason = code == 200 ? "OK" : code == 202 ? "Accepted" : code == 400 ? "Bad Request"
                        : code == 403 ? "Forbidden" : code == 410 ? "Gone"
                        : code == 404 ? "Not Found" : code == 405 ? "Method Not Allowed"
-                       : code == 409 ? "Conflict" : code == 503 ? "Service Unavailable"
+                       : code == 409 ? "Conflict" : code == 423 ? "Locked"
+                       : code == 503 ? "Service Unavailable"
                        : code == 500 ? "Server Error" : "Error";
     int hl = snprintf(hdr, sizeof hdr,
                       "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %llu\r\n"
@@ -2108,10 +2324,40 @@ int web_serve_background(int port, const char *autostart_root, char *out_url, si
     if (!g_ready_ev) return 1;
     HANDLE h = CreateThread(NULL, 0, serve_thread, &args, 0, NULL);
     if (!h) return 1;
-    CloseHandle(h);
+    g_serve_h = h;   /* 不关：窗口关闭时要 join 它（它会在 cleanup 里等删除线程跑完） */
     if (WaitForSingleObject(g_ready_ev, (DWORD)wait_ms) != WAIT_OBJECT_0 || !g_endpoint[0]) return 1;
     if (out_url && outsz) snprintf(out_url, outsz, "%s", g_endpoint);
     return 0;
+}
+
+/* ---------- 停机接口（应用窗口宿主 appwin.c 用） ---------- */
+/* 置停止要求并让服务循环尽快退出：扫描/去重看到 stop_req 立刻收手，服务循环看到
+ * bye_requested 就走 cleanup——cleanup 里先等线程（删除最多给 60 秒跑完）再释放结果。
+ * 不阻塞：等待发生在服务线程自己的 cleanup 里，UI 线程只设标志。 */
+void web_shutdown_begin(void)
+{
+    InterlockedExchange(&g_srv.stop_req, 1);
+    InterlockedExchange(&g_srv.bye_requested, 1);
+}
+
+/* 等服务线程（连同它收尾的后台作业）结束。窗口已销毁后再调，最长等 wait_ms。
+ * 返回 1=已结束（或本来就没起后台服务）；0=超时还没停。 */
+int web_shutdown_join(unsigned wait_ms)
+{
+    HANDLE h = g_serve_h;
+    if (!h) return 1;
+    DWORD r = WaitForSingleObject(h, wait_ms);
+    if (r == WAIT_OBJECT_0) { CloseHandle(h); g_serve_h = NULL; return 1; }
+    return 0;
+}
+
+/* 还有删除/选目录作业在跑吗（含被看门狗强拆但线程还挂着的）。关窗前用它决定
+ * 要不要问用户一句"现在退出会打断删除"。 */
+int web_job_busy(void)
+{
+    return InterlockedCompareExchange(&g_tj.busy, 0, 0) ||
+           InterlockedCompareExchange(&g_trash_alive, 0, 0) ||
+           InterlockedCompareExchange(&g_pj.busy, 0, 0);
 }
 
 /* ---------- 主入口 ---------- */
@@ -2132,6 +2378,10 @@ int web_serve(int port, const char *autostart_root_utf8)
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { printf("SERVE_FAIL wsastartup\n"); return 1; }
     InitializeCriticalSection(&g_srv.lock);
     snprintf(g_srv.phase, sizeof g_srv.phase, "idle");
+    /* 也可能是"应用窗口那条路失败后回退过来的第二次启动"：把停机/上一轮作业的痕迹清干净 */
+    InterlockedExchange(&g_srv.stop_req, 0);
+    InterlockedExchange(&g_srv.bye_requested, 0);
+    g_tj.code = -1;   /* 还没跑过任何删除作业（0 恰好是 "ok"，不拦会把"没发生过"报成成功） */
     token_generate();
     { const char *d = getenv("DS_WEB_DEV"); g_srv.web_dev = (d && d[0] == '1') ? 1 : 0; }
 
@@ -2218,12 +2468,13 @@ int web_serve(int port, const char *autostart_root_utf8)
         }
         (void)last_seen_snapshot;
 
-        /* accept 带超时（select），让上面的检查有机会运行 */
+        /* accept 带超时（select），让上面的检查有机会运行。300ms 而不是 1s：
+         * 停机（关窗/告别信）要靠下一轮循环才走得到，超时越短关窗到退出的尾巴越短。 */
         {
             fd_set rf;
             FD_ZERO(&rf);
             FD_SET(ls, &rf);
-            struct timeval tv2 = { 1, 0 };
+            struct timeval tv2 = { 0, 300000 };
             int sr = select(0, &rf, NULL, NULL, &tv2);
             if (sr <= 0) continue; /* 超时/中断：回到检查 */
         }
@@ -2346,8 +2597,18 @@ int web_serve(int port, const char *autostart_root_utf8)
                     int rc = start_scan(mode ? mode : "", root, skip_dup);
                     if (rc == 202) send_json(cs, 202, "{\"started\":1}");
                     else if (rc == 409) send_json(cs, 409, "{\"error\":\"scan already running\"}");
+                    else if (rc == 423) send_json(cs, 423, "{\"error\":\"删除作业还在进行中，等它完成再扫描\"}");
                     else send_json(cs, rc, "{\"error\":\"bad request\"}");
                     free(mode); free(root);
+                } else if (!strcmp(path, "/api/scan/stop") && is_post) {
+                    /* 停止扫描：置停止要求，线程在帧间/桶间看到就干净收手并把状态回 idle。
+                     * 页面继续轮 /api/status，phase 变 idle 即确认停止完成。 */
+                    if (InterlockedCompareExchange(&g_srv.scanning, 0, 0) == 0) {
+                        send_json(cs, 409, "{\"error\":\"no scan running\"}");
+                    } else {
+                        InterlockedExchange(&g_srv.stop_req, 1);
+                        send_json(cs, 200, "{\"stopping\":1}");
+                    }
                 } else if (!strcmp(path, "/api/status") && is_get) {
                     SB out; out.buf = NULL; out.len = out.cap = 0;
                     char num[256];
@@ -2492,12 +2753,14 @@ int web_serve(int port, const char *autostart_root_utf8)
                     } else {
                         char *startj = json_get_string(body, "start");
                         EnterCriticalSection(&g_srv.lock);
+                        g_pj.gen++;
                         snprintf(g_pj.start, sizeof g_pj.start, "%s", startj ? startj : "");
                         free(g_pj.path);
                         g_pj.path = NULL;
                         g_pj.result = 0;
                         g_pj.msg[0] = 0;
                         LeaveCriticalSection(&g_srv.lock);
+                        InterlockedExchange(&g_pj.started_ms, (LONG)GetTickCount());
                         free(startj);
                         HANDLE h = CreateThread(NULL, 0, pick_thread, NULL, 0, NULL);
                         if (!h) {
@@ -2505,7 +2768,7 @@ int web_serve(int port, const char *autostart_root_utf8)
                             sb_add(&out, "{\"error\":\"开不了选择窗口\"}");
                             send_json_sb(cs, 500, &out);
                         } else {
-                            CloseHandle(h);
+                            slot_put(&g_pick_h, h);
                             sb_add(&out, "{\"started\":1}");
                             send_json_sb(cs, 202, &out);
                         }

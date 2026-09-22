@@ -31,12 +31,24 @@
 
   function etaText(bytes, total, speedBps) {
     if (!(total > 0) || bytes >= total || !(speedBps > 0)) return "";
-    const sp = speedBps >= 1048576 ? (speedBps / 1048576).toFixed(1) + " MB/s"
-      : speedBps >= 1024 ? Math.round(speedBps / 1024) + " KB/s"
-        : Math.max(1, Math.round(speedBps)) + " B/s";
     const left = (total - bytes) / speedBps;
     const t = left < 1 ? "不到 1 秒" : left < 60 ? Math.round(left) + " 秒" : Math.round(left / 60) + " 分钟";
-    return `约 ${sp} · 还剩 ${t}`;
+    return `约 ${speedLine(speedBps)} · 还剩 ${t}`;
+  }
+
+  /* 速度段的格式化（etaText 与 speedText 共用一个口径，两条路的"约 X MB/s"长得一样） */
+  function speedLine(speedBps) {
+    if (!(speedBps > 0)) return "";
+    return speedBps >= 1048576 ? (speedBps / 1048576).toFixed(1) + " MB/s"
+      : speedBps >= 1024 ? Math.round(speedBps / 1024) + " KB/s"
+        : Math.max(1, Math.round(speedBps)) + " B/s";
+  }
+
+  /* 只有速度、没有总大小时的口径：首次扫一个没扫过的目录给不出分母，
+   * 进度退化为不定式，ETA 行如实只报速度——宁可少说，不编一个假剩余时间。 */
+  function speedText(speedBps) {
+    const sp = speedLine(speedBps);
+    return sp ? "约 " + sp : "";
   }
 
   /* 扫描结语：一个数字 + 一句提醒，纯函数（好单测）。数字全部来自接口。
@@ -128,6 +140,7 @@
     human: human,
     speedSample: speedSample,
     etaText: etaText,
+    speedText: speedText,
     ovConclusion: ovConclusion,
     exportMd: exportMd,
     exportCsv: exportCsv,
