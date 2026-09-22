@@ -118,7 +118,8 @@ say "T9c app mode (无参数启动 = 应用窗口，不再开浏览器)"
 if bash tools/accept_app.sh > build/rt_app_accept.log 2>&1; then ok app_accept 5; else tail -40 build/rt_app_accept.log; bad app_accept; fi
 
 say "T9d app-window UI accept (在应用窗口里真点一遍)"
-if bash tools/accept_app_ui.sh > build/rt_app_ui_accept.log 2>&1; then ok app_ui_accept 13; else tail -40 build/rt_app_ui_accept.log; bad app_ui_accept; fi
+if bash tools/accept_app_ui.sh > build/rt_app_ui_accept.log 2>&1; then ok app_ui_accept 13
+else tail -60 build/rt_app_ui_accept.log; [ -f build/_appui_result.json ] && tail -30 build/_appui_result.json; bad app_ui_accept; fi
 fi
 
 say "T9b real click accept (真点一遍删除按钮)"

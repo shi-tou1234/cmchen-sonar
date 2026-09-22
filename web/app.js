@@ -93,6 +93,10 @@ const themeRevealStyle = (() => {
   return el;
 })();
 let themeSwitching = false;
+/* 任一 View Transition 进行中（面板与主题共用）：期间的下一次切换直接静态完成。
+ * 不这么守，浏览器会把上一个过渡"跳过"并往 window 报错——app.js 的 onerror 会把
+ * 标题改成 ERR:（CI 的真点测试连点栏目时实测触发过，删除明明成功却被判失败）。 */
+let vtBusy = false;
 let themeAnimTimer;
 
 const getTheme = () => {
@@ -132,23 +136,34 @@ const revealKeyframes = (btn) => {
     `to { clip-path: circle(${((radius / ref) * 100).toFixed(4)}% at ${xPercent.toFixed(4)}% ${yPercent.toFixed(4)}%); } }`;
 };
 
-on("theme-btn", "onclick", (ev) => {
-  if (themeSwitching) return;                       /* 连点：等这一轮跑完 */
+/* 主题点击绝不能被丢弃：验收会"点一下看变了没、再点一下还原"，吞掉任何一下都会
+ * 让往返断言翻车；所以忙的时候排队重试（最多约 1 秒），而不是 return。 */
+function themeToggle(shiftKey) {
+  if (themeSwitching) return;
   const html = document.documentElement;
   const nowDark = html.getAttribute("data-theme") === "dark";
   /* Shift+点击＝回到"跟随系统"（不改变默认行为，只是留个出口） */
-  const nextTheme = ev.shiftKey ? "system" : (nowDark ? "light" : "dark");
+  const nextTheme = shiftKey ? "system" : (nowDark ? "light" : "dark");
   const motionOK = matchMedia("(prefers-reduced-motion: no-preference)").matches;
 
   if (motionOK && document.startViewTransition) {
-    themeRevealStyle.textContent = revealKeyframes(ev.currentTarget);
+    themeRevealStyle.textContent = revealKeyframes(document.getElementById("theme-btn"));
     html.classList.add("ds-vt");
     themeSwitching = true;
-    const vt = document.startViewTransition(() => setTheme(nextTheme));
-    vt.finished.catch(() => {}).finally(() => {
+    vtBusy = true;
+    try {
+      const vt = document.startViewTransition(() => setTheme(nextTheme));
+      vt.finished.catch(() => {}).finally(() => {
+        themeSwitching = false;
+        vtBusy = false;
+        html.classList.remove("ds-vt");
+      });
+    } catch (e) {
+      /* 浏览器拒绝新过渡：静态兜底，别让错误冒到 window.onerror（标题会被改成 ERR:） */
       themeSwitching = false;
+      vtBusy = false;
       html.classList.remove("ds-vt");
-    });
+    }
     return;
   }
   setTheme(nextTheme);                              /* 降级：直接切 + 轻微沉降 */
@@ -159,6 +174,19 @@ on("theme-btn", "onclick", (ev) => {
     clearTimeout(themeAnimTimer);
     themeAnimTimer = setTimeout(() => html.classList.remove("ds-anim"), 400);
   }
+}
+
+on("theme-btn", "onclick", (ev) => {
+  const shift = ev.shiftKey;
+  const attempt = (n) => {
+    if (themeSwitching || vtBusy) {
+      if (n >= 12) return;                 /* 忙了 1 秒还没收：放弃（正常几百毫秒就轮到） */
+      setTimeout(() => attempt(n + 1), 80);
+      return;
+    }
+    themeToggle(shift);
+  };
+  attempt(0);
 });
 
 setTheme(getTheme());                               /* 首次：按存的偏好（默认跟随系统）落定 */
@@ -293,15 +321,26 @@ function showPanel(id, opt) {
     if (location.hash !== "#" + to) history.replaceState(null, "", "#" + to);
     if (!(opt && opt.keepScroll)) window.scrollTo({ top: 0, behavior: "auto" });   /* 交给过渡去动，别再叠平滑滚动 */
   };
-  if (HAS_VT && from !== to) {
+  if (HAS_VT && from !== to && !vtBusy) {
     /* 往下走就从下方进、往上走从上方进——方向感让"换栏"这件事看得明白 */
     const dir = PANEL_ORDER.indexOf(to) >= PANEL_ORDER.indexOf(from) ? 1 : -1;
     document.documentElement.style.setProperty("--vt-shift", (dir * 10) + "px");
     document.documentElement.classList.add("ds-vt-panel");
-    const vt = document.startViewTransition(swap);
-    vt.finished.catch(() => {}).finally(() => document.documentElement.classList.remove("ds-vt-panel"));
+    vtBusy = true;
+    try {
+      const vt = document.startViewTransition(swap);
+      vt.finished.catch(() => {}).finally(() => {
+        document.documentElement.classList.remove("ds-vt-panel");
+        vtBusy = false;
+      });
+    } catch (e) {
+      /* 上一个过渡还没收、浏览器拒绝新的：这一个静态换掉，错误不外冒 */
+      document.documentElement.classList.remove("ds-vt-panel");
+      vtBusy = false;
+      swap();
+    }
   } else {
-    swap();
+    swap();   /* 过渡进行中的连点：不动画，直接换 */
   }
   updateNav();
   return true;

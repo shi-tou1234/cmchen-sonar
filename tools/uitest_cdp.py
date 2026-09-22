@@ -18,7 +18,11 @@ class WS:
     def __init__(self, url, timeout=PAGE_TIMEOUT):
         rest = url[5:]
         hostport, path = rest.split("/", 1)
-        host, port = hostport.split(":")
+        if hostport.startswith("["):          # ws://[::1]:port/… 形式的 IPv6 字面量
+            host, rest2 = hostport[1:].split("]", 1)
+            port = rest2.lstrip(":")
+        else:
+            host, port = hostport.split(":")
         self.s = socket.create_connection((host, int(port)), timeout=timeout)
         key = base64.b64encode(os.urandom(16)).decode()
         req = ("GET /%s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\n"
@@ -393,7 +397,9 @@ def main():
     last_err = None
     for _ in range(240):   # 冷跑的浏览器首次起调试口可能很慢：预算从 30s 提到 120s
         try:
-            lst = json.load(urllib.request.urlopen("http://127.0.0.1:%s/json/list" % cdp_port, timeout=2))
+            # localhost 让 getaddrinfo 把 127.0.0.1 和 ::1 都试一遍：
+            # 调试口若只绑了 IPv6（部分 Edge 版本如此），写死 127.0.0.1 会连不上
+            lst = json.load(urllib.request.urlopen("http://localhost:%s/json/list" % cdp_port, timeout=2))
             targets = [t for t in lst if t.get("type") == "page"]
             last_err = None
             if targets:
@@ -422,7 +428,7 @@ def main():
         print(json.dumps(d, ensure_ascii=False, indent=2))
         ok = not d.get("fail")
         try:
-            ver = json.load(urllib.request.urlopen("http://127.0.0.1:%s/json/version" % cdp_port, timeout=3))
+            ver = json.load(urllib.request.urlopen("http://localhost:%s/json/version" % cdp_port, timeout=3))
             WS(ver["webSocketDebuggerUrl"]).cmd("Browser.close")
         except Exception:
             pass
@@ -511,7 +517,7 @@ def main():
 
     # 干净收尾：让浏览器自己退出，别去 taskkill 整片 msedge（会误伤用户开着的窗口）
     try:
-        ver = json.load(urllib.request.urlopen("http://127.0.0.1:%s/json/version" % cdp_port, timeout=3))
+        ver = json.load(urllib.request.urlopen("http://localhost:%s/json/version" % cdp_port, timeout=3))
         bws = WS(ver["webSocketDebuggerUrl"])
         bws.cmd("Browser.close")
     except Exception:

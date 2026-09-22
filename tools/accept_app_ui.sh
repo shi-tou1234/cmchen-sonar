@@ -9,6 +9,7 @@ cd "$(dirname "$0")/.."
 # 统一按 UTF-8 输出：CI 的 Windows 控制台默认 cp1252，print 一遇中文直接抛异常，
 # 会把"逻辑其实已经通过"的断言炸成 FAIL（首轮 CI 十几个红灯全是这么来的）
 export PYTHONIOENCODING=utf-8 PYTHONUTF8=1
+PY=$(command -v python3 || echo python)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "PASS $1"; }
 bad() { FAIL=$((FAIL+1)); echo "FAIL $1"; }
@@ -40,8 +41,32 @@ d = json.loads(out)
 assert d.get("app_window") and d.get("title_ok") and d.get("painted"), d
 PYEOF
 
-# 用 CDP 连应用窗口里的 WebView2（它自己开着调试端口），照 accept_ui 那套点一遍
+# 连之前先留现场：调试口连没连上、msedgewebview2 的启动命令行里到底有没有
+# --remote-debugging-port——上一轮 CI 就是"窗口全 PASS、唯独口不开"，没凭据只能猜
 PORT=$(grep -o "APP_WEBVIEW_DEBUG_PORT [0-9]*" build/_appui.log | awk '{print $2}')
+$PY - "$PORT" <<'PYDIAG' || true
+import socket, subprocess, sys
+port = int(sys.argv[1] or 0)
+print("DIAG port =", port)
+for host in ("127.0.0.1", "::1"):
+    try:
+        s = socket.create_connection((host, port), timeout=1.5); s.close()
+        print("DIAG connect", host, "-> OK")
+    except Exception as e:
+        print("DIAG connect", host, "->", repr(e))
+try:
+    out = subprocess.run(
+        ["powershell", "-NoProfile", "-Command",
+         "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | ForEach-Object { $_.CommandLine }"],
+        capture_output=True, text=True, timeout=40).stdout
+    lines = [l for l in out.splitlines() if l.strip()]
+    if not lines:
+        print("DIAG webview2: no process found")
+    for l in lines[:6]:
+        print("DIAG webview2 cmdline:", l[:500])
+except Exception as e:
+    print("DIAG ps failed:", repr(e))
+PYDIAG
 [ -n "$PORT" ] && ok debug_port_on || bad debug_port_on
 sleep 2
 python tools/uitest_cdp.py 0 "" "$PORT" --app-mode > build/_appui_result.json 2>&1
