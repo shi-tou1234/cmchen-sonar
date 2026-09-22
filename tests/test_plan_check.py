@@ -68,7 +68,7 @@ def main():
         assert plan["roots"] == ["/"], plan["roots"]
         mark = "/System" if sys.platform == "darwin" else "/proc"
         ex = [e.lower().rstrip("/") for e in plan["excluded"]]
-        assert mark in ex, (mark, plan["excluded"])
+        assert mark.lower() in ex, (mark.lower(), plan["excluded"])
         home = os.environ.get("HOME", "").lower().rstrip("/")
         if home and home != "/":
             assert any(e.startswith(home + "/.trash") or

@@ -402,7 +402,7 @@ def main():
             last_err = e
         time.sleep(0.5)
     else:
-        print("UITEST_FAIL 连不上调试端口", port=cdp_port if False else ("port=%s last_err=%r" % (cdp_port, last_err)))
+        print("UITEST_FAIL 连不上调试端口 port=%s last_err=%r" % (cdp_port, last_err))
         return 1
     ws = WS(targets[0]["webSocketDebuggerUrl"])
     ws.cmd("Runtime.enable")

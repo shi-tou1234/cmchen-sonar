@@ -32,7 +32,7 @@ else pkill -x cmchen-sonar >/dev/null 2>&1 || true; fi
 sleep 1
 $PY tools/make_fixture.py >/dev/null 2>&1   # 每次都从干净的 fixture 开始
 rm -rf "$PROFILE"
-BEFORE=$(ls "$GRP"/d*.bin 2>/dev/null | wc -l)
+BEFORE=$(ls "$GRP"/d*.bin 2>/dev/null | wc -l | tr -d ' 	')
 
 DS_NO_OPEN=1 "$EXE" --serve --port 0 > build/_dup.log 2>&1 &
 SRV=$!
@@ -64,7 +64,7 @@ sleep 3
 $PY tools/uitest_cdp.py "$PORT" "$TOKEN" "$CDP" --dup-check
 RC=$?
 
-AFTER=$(ls "$GRP"/d*.bin 2>/dev/null | wc -l)
+AFTER=$(ls "$GRP"/d*.bin 2>/dev/null | wc -l | tr -d ' 	')
 $PY tools/make_fixture.py >/dev/null 2>&1   # 跑完把 fixture 复原：别让后面的验收看到一个"少了几份"的树
 echo "--- 磁盘复核 ---"
 echo "同内容的副本：原来 $BEFORE 份，现在 $AFTER 份"

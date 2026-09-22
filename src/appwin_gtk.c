@@ -6,11 +6,15 @@
 #include "webserver.h"
 #include "pickdir.h"
 #include <gtk/gtk.h>
-/* 两种发行版布局都认：4.1 的头是扁平的 <webkit2gtk.h>，4.0 在子目录里 */
-#if defined(__has_include) && __has_include(<webkit2gtk/webkit2gtk.h>)
+/* 三个时代的布局都认（以实际文件为准，逐个探测）：
+ *   webkit2gtk-4.1（Ubuntu 24.04+）：pkg-config 的 -I 是 .../webkitgtk-4.1，头在其下 webkit2/webwebkit2.h
+ *   webkit2gtk-4.0（老发行版）：经典写法 <webkit2gtk/webwebkit2gtk.h> */
+#if defined(__has_include) && __has_include(<webkit2/webkit2.h>)
+#include <webkit2/webkit2.h>
+#elif defined(__has_include) && __has_include(<webkit2gtk/webkit2gtk.h>)
 #include <webkit2gtk/webkit2gtk.h>
 #else
-#include <webkit2gtk.h>
+#error "需要 webkit2gtk 开发头：Debian/Ubuntu 装 libwebkit2gtk-4.1-dev（或 4.0-dev）"
 #endif
 #include <stdio.h>
 #include <stdlib.h>

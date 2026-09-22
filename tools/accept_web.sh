@@ -143,7 +143,7 @@ $PY - <<'PYEOF' && ok plan_api_quick || bad plan_api_quick
 import json, sys
 p = json.load(open("build/rt_plan_q.json", encoding="utf-8"))
 assert p["roots"] == ["/"], p
-mark = "/System" if sys.platform == "darwin" else "/proc"
+mark = ("/System" if sys.platform == "darwin" else "/proc").lower()
 ex = [e.lower().rstrip("/") for e in p["excluded"]]
 assert mark in ex, (mark, p["excluded"])
 # 家目录回收站必须全局排除（无论扫哪个根都不该把"删掉的"算回来）
@@ -189,7 +189,7 @@ for f in ("build/rt_plan_q.json", "build/rt_plan_f.json"):
     p = json.load(open(f, encoding="utf-8"))
     ex = [e.lower().rstrip("/") for e in p["excluded"]]
     for r in p["roots"]:
-        base = r.rstrip("/")
+        base = r.lower().rstrip("/")          # mac 的根自带大写段（/System/...），比对前统一小写
         want = (base + "/.trash").rstrip("/")
         assert want in ex, (f, r, want, p["excluded"])
 PYEOF
