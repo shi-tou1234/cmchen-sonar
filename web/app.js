@@ -1668,3 +1668,96 @@ on("side-rescan", "onclick", rescanNow);
     });
   }
 })();
+
+/* ---------- 新手教程：第一次打开手把手带一遍 ----------
+ * 6 屏翻页卡片，弹层自己盖在页面上——不进目录栏、不参与栏目路由、不算任何数字。
+ * 翻到最后一屏点「开始使用」、点 ✕、或按 Esc 都算看完：记进 localStorage，下次不再自动弹；
+ * 「00 开始体检」里的「📖 新手教程」按钮随时重看。
+ * 验收：uitest_cdp.py 的 TUT_JS 会真点一遍（必须弹出 → 翻得动 → 关得掉 → 记住已看）。 */
+const TUT_KEY = "ds-tut-v1";
+const TUT_STEPS = [
+  { ico: "👋", title: "先认识我一下", html:
+    "<p>我是 <b>cmchen Sonar</b>，你的磁盘管家。只会干三件事：</p>" +
+    "<ol><li>告诉你<b>硬盘被什么吃掉了</b>；</li>" +
+    "<li>把「能不能删」标成 <b>🟢🟡🔴 三盏灯</b>；</li>" +
+    "<li>删除<b>永远先进回收站</b>，手滑了还能捞回来。</li></ol>" +
+    "<p>扫描全程<b>只看不动</b>，绝不会弄坏你的文件。</p>" },
+  { ico: "🚀", title: "用法就三步", html:
+    "<ol><li>点下面的 <b>「快速扫描」</b>（最快）或「全盘扫描」（最全）；</li>" +
+    "<li>等进度跑完——想停随时点 <b>「停止扫描」</b>；</li>" +
+    "<li>从上往下看报告，照着建议清理。</li></ol>" +
+    "<p>全程不用懂电脑，拿不准的地方下面几屏逐个讲。</p>" },
+  { ico: "📖", title: "报告从左边目录栏读", html:
+    "<p>左边那一条<b>目录栏</b>就像书的目录，点哪项只看哪项，不用把整页滚到底：</p>" +
+    "<ol><li><b>01 磁盘总览</b>——三个大数字先看个总；</li>" +
+    "<li><b>02 跟上次比</b>——这周谁吃掉了空间；</li>" +
+    "<li><b>03 清理建议</b>——先清什么、能不能删；</li>" +
+    "<li><b>04 空间地图</b>——谁最占地方，点方块钻进去；</li>" +
+    "<li><b>05 重复文件 / 06 回收站</b>——同一份存了几遍、删掉的东西在哪。</li></ol>" },
+  { ico: "🚦", title: "记住三盏灯就够了", html:
+    "<p><b>🟢 可自动清理</b>：缓存、临时文件，删了能再生——<b>放心删</b>；</p>" +
+    "<p><b>🟡 需人工判断</b>：可能是你要的东西——先点「打开位置」<b>亲眼看一眼</b>再定；</p>" +
+    "<p><b>🔴 谨慎清理</b>：软件本体或你的数据——<b>别手动删</b>，按卡片里写的正规途径走。</p>" +
+    "<p>拿不准就记：<b>绿色随便点，黄色多看一眼，红色别碰</b>。</p>" },
+  { ico: "🗺️", title: "两个最好用的视图", html:
+    "<p><b>空间地图</b>：方块越大＝越占地方，颜色＝能不能删；<b>点方块钻进去</b>一层层看。</p>" +
+    "<p><b>重复文件</b>：同一份内容存了好几遍时，点 <b>「整组只留一份」</b>一次清完——每组自动留一份，多余的进回收站。</p>" +
+    "<p>方块太小放不下名字的，点「看这一层的清单」有完整列表。</p>" },
+  { ico: "✅", title: "最后一句叮嘱", html:
+    "<p>删完的文件都在<b>回收站</b>里——<b>清空回收站才真正释放空间</b>。</p>" +
+    "<p>「跟上次比」每次扫完自动记账，不用你自己记。</p>" +
+    "<p>以后想再看这套教程：<b>「00 开始体检」→「📖 新手教程」</b>。</p>" },
+];
+let tutIdx = 0, tutPrevFocus = null;
+
+function tutSeen() { try { return localStorage.getItem(TUT_KEY) === "1"; } catch (e) { return false; } }
+function tutRemember() { try { localStorage.setItem(TUT_KEY, "1"); } catch (e) { /* 隐私模式存不了：下次再弹 */ } }
+
+function tutRender() {
+  const s = TUT_STEPS[tutIdx] || TUT_STEPS[0];
+  const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+  const body = $("tut-body");
+  if (body) body.innerHTML = s.html;
+  set("tut-emoji", s.ico);
+  set("tut-title", s.title);
+  set("tut-step", (tutIdx + 1) + " / " + TUT_STEPS.length);
+  const dots = $("tut-dots");
+  if (dots) dots.innerHTML = TUT_STEPS.map((_, i) => `<i class="${i <= tutIdx ? "on" : ""}"></i>`).join("");
+  const prev = $("tut-prev");
+  if (prev) prev.disabled = tutIdx === 0;
+  const next = $("tut-next");
+  if (next) next.textContent = tutIdx === TUT_STEPS.length - 1 ? "开始使用 🎉" : "下一步";
+}
+
+function tutOpen() {
+  const ov = $("tut-overlay");
+  if (!ov) return;
+  tutIdx = 0;
+  try { tutPrevFocus = document.activeElement; } catch (e) { tutPrevFocus = null; }
+  tutRender();
+  ov.classList.remove("hidden");
+  const next = $("tut-next");
+  if (next && next.focus) next.focus();
+}
+
+function tutClose() {
+  const ov = $("tut-overlay");
+  if (!ov || ov.classList.contains("hidden")) return;
+  ov.classList.add("hidden");
+  tutRemember();
+  if (tutPrevFocus && tutPrevFocus.focus) { try { tutPrevFocus.focus(); } catch (e) { /* 元素可能已不在 */ } }
+  tutPrevFocus = null;
+}
+
+on("tut-next", "onclick", () => {
+  if (tutIdx >= TUT_STEPS.length - 1) { tutClose(); return; }
+  tutIdx += 1;
+  tutRender();
+});
+on("tut-prev", "onclick", () => { if (tutIdx > 0) { tutIdx -= 1; tutRender(); } });
+on("tut-close", "onclick", tutClose);
+on("tut-replay", "onclick", tutOpen);
+document.addEventListener("keydown", (e) => { if (e && e.key === "Escape") tutClose(); });
+/* 首次打开直接弹——不走定时器：页面被系统压在后台时 setTimeout 会被节流到分钟级，
+ * 教程就会"迟到"到没人等它（应用窗口验收真踩到过一次）。同步打开 = 第一帧就带着教程。 */
+if (!tutSeen()) { try { tutOpen(); } catch (e) { /* 教程坏了不能影响主流程 */ } }

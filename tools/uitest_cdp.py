@@ -389,6 +389,60 @@ DUP_JS = r"""
 """
 
 
+# 新手教程：首次打开必须自动弹出，翻得动、关得掉、看完要记住（下次不再弹）。
+# 放在所有步骤最前面跑：教程弹层盖着整页，先把它关干净，后面的截图才不会是一张教程卡片。
+TUT_JS = r"""
+(async () => {
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const out = {};
+  const ov = () => document.getElementById("tut-overlay");
+  let appeared = false;
+  for (let i = 0; i < 48 && !appeared; i++) {   // 预算 12s：应用窗口冷启动 + 页面加载慢时不误报
+    if (ov() && !ov().classList.contains("hidden")) appeared = true;
+    else await sleep(250);
+  }
+  out.appeared = appeared;
+  if (!appeared) {
+    // 没弹就先把现场拍下来：元素在不在、看过没看过、页面是不是新加载的、脚本报没报错——
+    // 少一个字段就只能靠猜（第一轮应用窗口红灯就是这么排查的）
+    out.fail = "首次打开没弹新手教程（#tut-overlay 没出现）";
+    out.diag = {
+      href: location.href.slice(0, 100),
+      title: document.title,
+      has: !!ov(),
+      cls: (ov() || {}).className || null,
+      hint: !!document.getElementById("tut-replay"),
+      tutFn: typeof tutOpen,
+      seen: (() => { try { return localStorage.getItem("ds-tut-v1"); } catch (e) { return "ERR"; } })()
+    };
+    return JSON.stringify(out);
+  }
+  out.title0 = (document.getElementById("tut-title") || {}).textContent || "";
+  if (!out.title0) { out.fail = "教程弹出来了但标题是空的"; return JSON.stringify(out); }
+  // 一路点「下一步」翻到最后一屏，再点「开始使用」收掉
+  let steps = 0;
+  for (let i = 0; i < 12; i++) {
+    const next = document.getElementById("tut-next");
+    if (!next || !ov() || ov().classList.contains("hidden")) break;
+    if (next.textContent.indexOf("开始使用") >= 0) break;
+    next.click();
+    steps++;
+    await sleep(140);
+  }
+  out.steps = steps;
+  const last = document.getElementById("tut-next");
+  out.lastLabel = last ? last.textContent.trim() : null;
+  if (last && last.textContent.indexOf("开始使用") >= 0) { last.click(); await sleep(250); }
+  out.closed = !!(ov() && ov().classList.contains("hidden"));
+  try { out.seenFlag = localStorage.getItem("ds-tut-v1"); } catch (e) { out.seenFlag = "ERR"; }
+  if (steps < 5) out.fail = "教程翻不到底（只走了 " + steps + " 步）";
+  else if (!out.closed) out.fail = "点了「开始使用」教程没关掉";
+  else if (out.seenFlag !== "1") out.fail = "看完没记住（localStorage 没标记），下次还会弹";
+  return JSON.stringify(out);
+})()
+"""
+
+
 def main():
     app_mode = "--app-mode" in sys.argv
     pos = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -419,6 +473,11 @@ def main():
         url = "http://127.0.0.1:%s/?t=%s" % (port, token)
         ws.cmd("Page.navigate", {"url": url})
         time.sleep(3)
+        # 首次教程先关掉（这条分支不断言教程本身——主流程的 TUT_JS 负责；这里只负责清场）
+        try:
+            ws.cmd("Runtime.evaluate", {"expression": TUT_JS, "awaitPromise": True, "returnByValue": True})
+        except Exception:
+            pass
         r = ws.cmd("Runtime.evaluate", {"expression": DUP_JS, "awaitPromise": True, "returnByValue": True})
         v = r.get("result", {}).get("result", {}).get("value")
         if not v:
@@ -443,7 +502,22 @@ def main():
         url = "http://127.0.0.1:%s/?t=%s" % (port, token)
         ws.cmd("Page.navigate", {"url": url})
         time.sleep(2.5)
-    # 先看目录栏：逐个栏目真点一遍（每次必须恰好一栏可见、高亮跟随；未解锁的栏目点了要有反应）
+    # 第一步永远是教程：真点一遍（弹出→翻6屏→开始使用→记住），顺手把弹层关干净——
+    # 不关的话它盖着整页，后面给报告用的截图就全是一张教程卡片
+    tut_ok = False
+    try:
+        rt = ws.cmd("Runtime.evaluate", {"expression": TUT_JS, "awaitPromise": True, "returnByValue": True})
+        vt = rt.get("result", {}).get("result", {}).get("value")
+        if not vt:
+            print("新手教程脚本异常:", json.dumps(rt.get("result", {}).get("exceptionDetails", rt), ensure_ascii=False)[:600])
+        tut = json.loads(vt) if vt else {"fail": "脚本没返回"}
+        print("--- 新手教程 ---")
+        print(json.dumps(tut, ensure_ascii=False, indent=2))
+        tut_ok = not tut.get("fail")
+    except Exception as e:
+        print("新手教程步骤异常:", e)
+
+    # 再看目录栏：逐个栏目真点一遍（每次必须恰好一栏可见、高亮跟随；未解锁的栏目点了要有反应）
     nav_ok = False
     try:
         r1 = ws.cmd("Runtime.evaluate", {"expression": NAV_JS, "awaitPromise": True, "returnByValue": True})
@@ -504,7 +578,7 @@ def main():
           and any(t.startswith("ok") for t in data.get("toasts", []))
           and data.get("swept")
           and not str(data.get("title", "")).startswith("ERR:")
-          and tm_ok and nav_ok and scan_ok)
+          and tm_ok and nav_ok and scan_ok and tut_ok)
     try:
         shot = ws.cmd("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": False})
         b64 = shot.get("result", {}).get("data")

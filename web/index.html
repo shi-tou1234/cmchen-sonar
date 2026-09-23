@@ -53,6 +53,7 @@
     <div class="kicker"><span class="no">00</span>开始体检</div>
     <h2 class="entry-title">选一种方式，看穿你的磁盘</h2>
     <p class="entry-sub">扫描只读不删；删除永远只进回收站，随时可还原。</p>
+    <p class="tut-hint-row"><button id="tut-replay" class="ghost-btn mini" title="随时可以再看一遍">📖 新手教程</button><span class="muted">第一次用？先花 30 秒把整个流程看明白。</span></p>
     <div class="modes">
       <button class="mode-btn" data-mode="full" title="所有固定硬盘都看一遍，最全面">全盘扫描<span class="go-arrow">→</span><span class="hint">所有固定硬盘都看一遍，最全面</span></button>
       <button class="mode-btn" data-mode="quick" title="C 盘常用位置，整棵跳过 Windows 系统目录，最快">快速扫描<span class="go-arrow">→</span><span class="hint">C 盘常用位置，跳过系统目录，最快</span></button>
@@ -173,6 +174,28 @@
   </footer>
   </main>
 
+</div>
+
+<!-- 新手教程：首次打开自动弹出（6 屏翻页）；看完/关掉后记住，「00 开始体检」里可随时重看 -->
+<div id="tut-overlay" class="tut-overlay hidden" role="dialog" aria-modal="true" aria-label="新手教程">
+  <div class="tut-card">
+    <div class="tut-head">
+      <span class="tut-emoji" id="tut-emoji" aria-hidden="true">👋</span>
+      <div class="tut-headtx">
+        <div class="tut-kicker">新手教程 <span id="tut-step">1 / 6</span></div>
+        <h3 class="tut-title" id="tut-title"></h3>
+      </div>
+      <button id="tut-close" class="ghost-btn mini" aria-label="关闭教程" title="关闭（以后可以从「00 开始体检」重看）">✕</button>
+    </div>
+    <div class="tut-body" id="tut-body"></div>
+    <div class="tut-foot">
+      <div class="tut-dots" id="tut-dots" aria-hidden="true"></div>
+      <div class="tut-btns">
+        <button id="tut-prev" class="ghost-btn">上一步</button>
+        <button id="tut-next" class="primary-btn">下一步</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- 操作回执：删除成功/跳过/失败都从这里弹一条，成功那条带对勾绘线动画 -->
