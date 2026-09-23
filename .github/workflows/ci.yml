@@ -40,10 +40,20 @@ jobs:
         run: |
           # runner 镜像可能没建过回收站目录；程序"找不到 $Recycle.Bin 就拒绝删除"
           # 的预检是对的（宁可删不掉），但那样所有"移进回收站"的断言就全过不了。
+          # 建目录走 .NET 而不是 New-Item：某轮 runner 上 New-Item -LiteralPath 报
+          # "parameter cannot be found"（同一脚本上一轮还绿），.NET 这条路没有参数绑定。
+          $failed = @()
           foreach ($d in @('C:\$Recycle.Bin', 'D:\$Recycle.Bin')) {
-            if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -LiteralPath $d | Out-Null }
-            attrib $d +s +h 2>$null
+            if (-not (Test-Path -LiteralPath $d)) {
+              try { [System.IO.Directory]::CreateDirectory($d) | Out-Null }
+              catch { Write-Host "create failed ${d}: $_" }
+            }
+            attrib $d +s +h 2>$null | Out-Null
+            if (-not (Test-Path -LiteralPath $d)) { $failed += $d }
           }
+          if ($failed.Count -gt 0) { Write-Error "recycle bin dir missing: $($failed -join ', ')"; exit 1 }
+          Write-Host "RECYCLE_BIN_OK"
+          exit 0
 
       - name: Full acceptance suite
         shell: bash
