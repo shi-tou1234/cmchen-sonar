@@ -260,10 +260,19 @@ Tier rules_match(const char *rel, int *match_end_out, int *rule_out)
     Tier best = TIER_NONE;
     int best_rule = -1;
     size_t best_end = 0;
+    /* 规则表里存的是段名（temp / node_modules / downloads…），所以按"整个路径段"匹配：
+     * 匹配起点必须是段首（字符串开头或 '/' 之后），匹配终点必须是段尾（字符串结尾或 '/' 之前）。
+     * 为什么必须卡边界：子串匹配会让 "temp" 命中 "template"、"mozilla" 命中 "my-mozilla-backup"——
+     * 用户自己起名带这些词的普通目录会被误判成"可再生的缓存/临时文件"绿灯，而绿灯是唯一开放
+     * 永久删除（不进回收站）的一档。以 '/' 结尾的模式（.cache/、var/cache/）自带尾边界。 */
     for (int i = 0; RULES[i].pat; i++) {
         size_t l = strlen(RULES[i].pat);
+        if (!l) continue;
+        int tail_slash = RULES[i].pat[l - 1] == '/';
         const char *p = NULL;
         for (size_t j = 0; j + l <= n; j++) {
+            if (j > 0 && low[j - 1] != '/') continue;                    /* 段首对齐 */
+            if (!tail_slash && low[j + l] && low[j + l] != '/') continue; /* 段尾对齐 */
             if (strncmp(low + j, RULES[i].pat, l) == 0) p = low + j;
         }
         if (p) {
@@ -271,12 +280,9 @@ Tier rules_match(const char *rel, int *match_end_out, int *rule_out)
             if (end > best_end) { best_end = end; best = RULES[i].tier; best_rule = i; }
         }
     }
-    /* 命中位置要对齐到"整个路径段"的末尾再交出去。
-     * 规则是子串匹配："temp" 会命中 "template" 里的前 4 个字符。如果直接拿命中位置去切聚合锚点，
-     * 就会切出 `.../temp` 这种**磁盘上根本不存在的路径**（真实目录叫 template）——真机上实测
-     * 69 个"位置"里有 33 个是这种幽灵路径，用户看到的是三条症状同时出现：
-     * 点删除说"已经不在了"、点永久删除说"不是绿灯"、点开还"下拉失败"。
-     * 对齐到段尾之后，锚点必定指向一个真实存在的条目。 */
+    /* 命中位置要对齐到"整个路径段"的末尾再交出去：上面的匹配已保证段对齐，但以 '/' 结尾的
+     * 模式（.cache/ 等）命中点落在斜杠之后，这里再顺延到下一个段尾，聚合锚点才会指向一个
+     * 磁盘上真实存在的条目——锚点存在，用户点它才等得及"打开位置"、才敢开放永久删除。 */
     if (best_end > 0 && best_end < n && low[best_end] != '/') {
         while (best_end < n && low[best_end] != '/') best_end++;
     }

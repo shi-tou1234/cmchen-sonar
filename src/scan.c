@@ -464,7 +464,8 @@ const Node *scan_node(const Scanner *hs, int i)
 int scan_root(const Scanner *hs) { return ((const ScanImpl *)hs)->root; }
 const char *scan_abspath(const Scanner *hs) { return ((const ScanImpl *)hs)->abspath; }
 
-static void dump_node(FILE *f, const ScanImpl *s, int node)
+/* 打一个节点的头部（直到 "children": [ 为止） */
+static void dump_head(FILE *f, const ScanImpl *s, int node)
 {
     const Node *nd = &s->nodes[node];
     fputc('{', f);
@@ -479,11 +480,41 @@ static void dump_node(FILE *f, const ScanImpl *s, int node)
     if (nd->is_denied) fputs(",\"denied\":1", f);
     if (nd->is_trunc) fputs(",\"trunc\":1", f);
     fputs(",\"children\":[", f);
-    for (int c = nd->first_child; c >= 0; c = s->nodes[c].next_sib) {
-        dump_node(f, s, c);
-        if (s->nodes[c].next_sib >= 0) fputc(',', f);
+}
+
+/* 输出遍历不用递归：深目录下节点树可以很深，递归版会把调用栈撑爆
+ *（扫描器本身就是显式栈，见文件顶部注释，这里用同一套思路）。
+ * 帧里只记"这个节点还剩哪个孩子没走"，一行输出都不多不少，与递归版逐字节一致。 */
+typedef struct { int node; int next; int any_done; } DumpFrame;
+
+static void dump_node(FILE *f, const ScanImpl *s, int root)
+{
+    int cap = 64, sp = 0;
+    DumpFrame *st = (DumpFrame *)malloc((size_t)cap * sizeof(DumpFrame));
+    if (!st) return;   /* 内存不够：这棵树只能不输出（JSON 交给上层当错误） */
+    dump_head(f, s, root);
+    st[sp].node = root; st[sp].next = s->nodes[root].first_child; st[sp].any_done = 0; sp++;
+    while (sp > 0) {
+        DumpFrame *fr = &st[sp - 1];
+        int c = fr->next;
+        if (c < 0) {                    /* 孩子出完了：收尾并弹帧 */
+            fputs("]}", f);
+            sp--;
+            continue;
+        }
+        fr->next = s->nodes[c].next_sib;
+        if (fr->any_done) fputc(',', f);   /* 逗号在"非第一个孩子"前面加，等价于原来的"非最后一个后面加" */
+        fr->any_done = 1;
+        dump_head(f, s, c);
+        if (sp >= cap) {
+            int nc = cap * 2;
+            DumpFrame *p = (DumpFrame *)realloc(st, (size_t)nc * sizeof(DumpFrame));
+            if (!p) break;   /* 内存不够：输出到此为止（JSON 不完整=错误，不产出半截看似正常的树） */
+            st = p; cap = nc;
+        }
+        st[sp].node = c; st[sp].next = s->nodes[c].first_child; st[sp].any_done = 0; sp++;
     }
-    fputs("]}", f);
+    free(st);
 }
 
 int scan_dump_json(const Scanner *hs, const char *path_utf8,
@@ -545,35 +576,64 @@ static void sb_add(SB *s, const char *str)
     s->len += l;
 }
 
-static void dig_node(SB *sb, const ScanImpl *s, int node, const char *prefix)
+/* 摘要遍历同样是显式栈（同 dump_node 的理由）：每帧自带"排好序的孩子清单"和本节点前缀串。
+ * 输出与递归版逐字节一致：先本行（prefix\tsize\n），再按孩子名升序逐个下钻。 */
+typedef struct { int node; char *prefix; KV *kvs; int n, idx; } DigFrame;
+
+static void dig_frame_open(DigFrame *fr, const ScanImpl *s, int node, char *prefix)
 {
-    char line[8192];
-    sprintf(line, "%s\t%llu\n", prefix, (unsigned long long)s->nodes[node].size);
-    sb_add(sb, line);
-    const Node *nd = &s->nodes[node];
-    int n = nd->nchild;
+    fr->node = node; fr->prefix = prefix; fr->kvs = NULL; fr->n = 0; fr->idx = 0;
+    int n = s->nodes[node].nchild;
     if (n <= 0) return;
     KV *kvs = (KV *)malloc((size_t)n * sizeof(KV));
-    if (!kvs) return;
+    if (!kvs) return;   /* 内存不够：这个节点的孩子全跳过（同递归版的 return） */
     int t = 0;
-    for (int c = nd->first_child; c >= 0; c = s->nodes[c].next_sib)
+    for (int c = s->nodes[node].first_child; c >= 0; c = s->nodes[c].next_sib)
         kvs[t++].k = name_of(s, c);
     t = 0;
-    for (int c = nd->first_child; c >= 0; c = s->nodes[c].next_sib)
+    for (int c = s->nodes[node].first_child; c >= 0; c = s->nodes[c].next_sib)
         kvs[t++].v = c;
     qsort(kvs, (size_t)n, sizeof(KV), cmp_kv);
-    size_t pl = strlen(prefix);
-    for (int i = 0; i < n; i++) {
-        const char *cn = kvs[i].k;
-        size_t need = pl + strlen(cn) + 2;
-        char *cp = (char *)malloc(need);
-        if (!cp) continue;
-        if (pl) sprintf(cp, "%s/%s", prefix, cn);
+    fr->kvs = kvs; fr->n = n;
+}
+
+static void dig_node(SB *sb, const ScanImpl *s, int root, const char *prefix)
+{
+    int cap = 64, sp = 0;
+    DigFrame *st = (DigFrame *)malloc((size_t)cap * sizeof(DigFrame));
+    if (!st) return;
+    char *rp = strdup(prefix);
+    if (!rp) { free(st); return; }
+    char szbuf[32];
+    snprintf(szbuf, sizeof szbuf, "\t%llu\n", (unsigned long long)s->nodes[root].size);
+    sb_add(sb, rp); sb_add(sb, szbuf);
+    dig_frame_open(&st[sp], s, root, rp); sp++;
+    while (sp > 0) {
+        DigFrame *fr = &st[sp - 1];
+        if (fr->idx >= fr->n) {                 /* 这一层走完：收帧（帧持有前缀串和孩子清单） */
+            free(fr->kvs); free(fr->prefix);
+            sp--;
+            continue;
+        }
+        const char *cn = fr->kvs[fr->idx].k;
+        int child = fr->kvs[fr->idx].v;
+        fr->idx++;
+        char *cp = (char *)malloc(strlen(fr->prefix) + strlen(cn) + 2);
+        if (!cp) continue;                      /* 内存不够：跳这一个孩子（同递归版） */
+        if (fr->prefix[0]) sprintf(cp, "%s/%s", fr->prefix, cn);
         else strcpy(cp, cn);
-        dig_node(sb, s, kvs[i].v, cp);
-        free(cp);
+        snprintf(szbuf, sizeof szbuf, "\t%llu\n", (unsigned long long)s->nodes[child].size);
+        sb_add(sb, cp); sb_add(sb, szbuf);
+        if (sp >= cap) {
+            int nc = cap * 2;
+            DigFrame *p = (DigFrame *)realloc(st, (size_t)nc * sizeof(DigFrame));
+            if (!p) { free(cp); break; }        /* 内存不够：到此为止，已入栈的帧下面统一收掉 */
+            st = p; cap = nc;
+        }
+        dig_frame_open(&st[sp], s, child, cp); sp++;
     }
-    free(kvs);
+    while (sp > 0) { free(st[sp - 1].kvs); free(st[sp - 1].prefix); sp--; }   /* 正常走到这儿时栈已空 */
+    free(st);
 }
 
 char *scan_tree_digest_hex(const Scanner *hs)

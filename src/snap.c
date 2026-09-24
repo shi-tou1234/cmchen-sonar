@@ -127,8 +127,8 @@ Scanner *snap_load(const char *path_utf8, int *err)
     return s;
 }
 
-/* ---- diff：relpath 键值映射比对 ---- */
-typedef struct { char *path; uint64_t size; int used; } DEntry;
+/* ---- diff：两张"relpath → 大小"有序表，双指针归并一趟扫完（O(n+m)，不是每个节点二分 O(n log m)） ---- */
+typedef struct { char *path; uint64_t size; uint64_t prev; } DEntry;
 typedef struct { DEntry *v; int n, cap; } DArr;
 static int cmp_de(const void *a, const void *b)
 {
@@ -139,19 +139,8 @@ static void dpush(DArr *m, const char *p, uint64_t sz)
     if (m->n >= m->cap) { m->cap = m->cap ? m->cap * 2 : 512; m->v = (DEntry *)realloc(m->v, (size_t)m->cap * sizeof(DEntry)); }
     m->v[m->n].path = strdup(p);
     m->v[m->n].size = sz;
-    m->v[m->n].used = 0;
+    m->v[m->n].prev = 0;
     m->n++;
-}
-static DEntry *dfind(DArr *m, const char *p)
-{
-    int lo = 0, hi = m->n - 1;
-    while (lo <= hi) {
-        int mid = (lo + hi) / 2;
-        int c = strcmp(m->v[mid].path, p);
-        if (c == 0) return &m->v[mid];
-        if (c < 0) lo = mid + 1; else hi = mid - 1;
-    }
-    return NULL;
 }
 static void build_map(const Scanner *s, DArr *m)
 {
@@ -169,15 +158,12 @@ static void free_map(DArr *m)
     for (int i = 0; i < m->n; i++) free(m->v[i].path);
     free(m->v);
 }
-static void json_arr(FILE *f, const char *key, DEntry *items, int n, int delta_mode, DArr *other)
+static void json_arr(FILE *f, const char *key, const DEntry *items, int n, int delta_mode)
 {
     fprintf(f, "\"%s\":[", key);
     for (int i = 0; i < n; i++) {
         long long v = (long long)items[i].size;
-        if (delta_mode) {
-            DEntry *o = dfind(other, items[i].path);
-            v = (long long)items[i].size - (long long)(o ? o->size : 0);
-        }
+        if (delta_mode) v = (long long)items[i].size - (long long)items[i].prev;   /* 变化量＝新值－旧值 */
         fprintf(f, "%s{\"path\":\"", i ? "," : "");
         for (const char *p = items[i].path; *p; p++) { if (*p == '"' || *p == '\\') fputc('\\', f); fputc(*p, f); }
         fprintf(f, "\",\"%s\":%lld}", delta_mode ? "delta" : "size", v);
@@ -221,20 +207,25 @@ int snap_compare(const Scanner *a, const Scanner *b,
         return SNAP_IO;
     }
     int iad = 0, ich = 0, irm = 0;
-    for (int i = 0; i < B.n; i++) {
-        DEntry *o = dfind(&A, B.v[i].path);
-        if (!o) {
-            ad[iad].path = strdup(B.v[i].path); ad[iad].size = B.v[i].size; ad[iad].prev = 0; iad++;
-        } else if (o->size != B.v[i].size) {
-            ch[ich].path = strdup(B.v[i].path); ch[ich].size = B.v[i].size; ch[ich].prev = o->size; ich++;
-            o->used = 1;
-        } else o->used = 1;
-    }
-    for (int i = 0; i < A.n; i++) {
-        if (!A.v[i].used) {
+    /* 双指针归并：两张表都已按路径升序，谁小谁先走，一趟扫完 O(n+m) */
+    int i = 0, j = 0;
+    while (i < A.n && j < B.n) {
+        int c = strcmp(A.v[i].path, B.v[j].path);
+        if (c == 0) {
+            if (A.v[i].size != B.v[j].size) {
+                ch[ich].path = strdup(B.v[j].path); ch[ich].size = B.v[j].size; ch[ich].prev = A.v[i].size; ich++;
+            }
+            i++; j++;
+        } else if (c < 0) {
             rm[irm].path = strdup(A.v[i].path); rm[irm].size = 0; rm[irm].prev = A.v[i].size; irm++;
+            i++;
+        } else {
+            ad[iad].path = strdup(B.v[j].path); ad[iad].size = B.v[j].size; ad[iad].prev = 0; iad++;
+            j++;
         }
     }
+    while (i < A.n) { rm[irm].path = strdup(A.v[i].path); rm[irm].size = 0; rm[irm].prev = A.v[i].size; irm++; i++; }
+    while (j < B.n) { ad[iad].path = strdup(B.v[j].path); ad[iad].size = B.v[j].size; ad[iad].prev = 0; iad++; j++; }
     free_map(&A);
     free_map(&B);
     if (added) *added = ad; else { for (int i = 0; i < iad; i++) free(ad[i].path); free(ad); }
@@ -251,23 +242,35 @@ int snap_diff_json(const Scanner *a, const Scanner *b, const char *path_utf8)
     DArr A; A.v = NULL; A.n = A.cap = 0;
     DArr B; B.v = NULL; B.cap = 0; B.n = 0;
     build_map(a, &A); build_map(b, &B);
-    DEntry *added = (DEntry *)malloc((size_t)B.n * sizeof(DEntry));
+    DEntry *added = (DEntry *)malloc((size_t)(B.n ? B.n : 1) * sizeof(DEntry));
     DEntry *removed = (DEntry *)malloc((size_t)(A.n ? A.n : 1) * sizeof(DEntry));
     DEntry *changed = (DEntry *)malloc((size_t)(A.n ? A.n : 1) * sizeof(DEntry));
     int na = 0, nr = 0, nc = 0;
-    for (int i = 0; i < B.n; i++) {
-        DEntry *o = dfind(&A, B.v[i].path);
-        if (!o) { added[na++] = B.v[i]; }
-        else if (o->size != B.v[i].size) { changed[nc++] = B.v[i]; o->used = 1; }
-        else o->used = 1;
+    if (!added || !removed || !changed) {
+        free(added); free(removed); free(changed); free_map(&A); free_map(&B);
+        return SNAP_IO;
     }
-    for (int i = 0; i < A.n; i++) if (!A.v[i].used) removed[nr++] = A.v[i];
+    /* 双指针归并（同 snap_compare）：added/changed 按 B 的顺序、removed 按 A 的顺序落袋 */
+    int i = 0, j = 0;
+    while (i < A.n && j < B.n) {
+        int c = strcmp(A.v[i].path, B.v[j].path);
+        if (c == 0) {
+            if (A.v[i].size != B.v[j].size) { changed[nc] = B.v[j]; changed[nc].prev = A.v[i].size; nc++; }
+            i++; j++;
+        } else if (c < 0) {
+            removed[nr++] = A.v[i]; i++;
+        } else {
+            added[na] = B.v[j]; added[na].prev = 0; na++; j++;
+        }
+    }
+    while (i < A.n) removed[nr++] = A.v[i++];
+    while (j < B.n) { added[na] = B.v[j]; added[na].prev = 0; na++; j++; }
     FILE *f = xfile_fopen(path_utf8, "wb");
     if (!f) { free(added); free(removed); free(changed); free_map(&A); free_map(&B); return SNAP_IO; }
     fputs("{\"v\":1,", f);
-    json_arr(f, "added", added, na, 0, NULL); fputc(',', f);
-    json_arr(f, "changed", changed, nc, 1, &A); fputc(',', f);
-    json_arr(f, "removed", removed, nr, 0, NULL);
+    json_arr(f, "added", added, na, 0); fputc(',', f);
+    json_arr(f, "changed", changed, nc, 1); fputc(',', f);
+    json_arr(f, "removed", removed, nr, 0);
     fputs("}\n", f);
     fclose(f);
     free(added); free(removed); free(changed);

@@ -7,6 +7,7 @@
  *   ③ 界面上它是次级红色按钮，写着"不可恢复"，并且还要再点一次确认。
  *
  * 跨平台：递归删的算法不变（先清只读 → 递归清空 → 目录最后 rmdir），
+ * 链接（junction / 符号链接）只摘链接本身、绝不顺着它进目标——理由见 purge_walk。
  * 碰系统的三件事全走 xplat：xstat / xset_writable / xunlink / xrmdir。
  * 红线断言盯着调用点：原始物理删除 API 只许出现在平台层 xplat_*.c，
  * 业务侧删除原语只许出现在本文件（和 trash_posix.c 的"挪进回收站"里）。 */
@@ -31,8 +32,15 @@ static int purge_walk(const char *full, uint64_t *files, uint64_t *bytes, int de
     int is_dir = 0, is_link = 0;
     if (!xstat(full, &sz, &is_dir, &is_link)) return 1;   /* 已经不在了，也算干净 */
     xset_writable(full);                                  /* 只读先清掉（失败时删除基本必挂，清了才有一线生机） */
-    if (!is_dir) {
+    if (!is_dir || is_link) {
+        /* 链接当叶子删：只摘链接本身，一步都不进目标。
+         * 为什么必须拦住：junction / 目录符号链接在 xstat 眼里同样是"目录"，顺着它递归就会把
+         * 链接那头的真实数据一起永久删掉——那头可能是用户的项目目录，甚至指回扫描根本身。
+         * 摘链接的手法分平台：POSIX 上"删目录"的接口见到符号链接直接报 ENOTDIR，只能按删文件摘；
+         * Windows 上目录链接反过来——"删文件"的接口对目录一律失败，得走平台层删目录的那个接口。
+         * 两条路各试一次、哪条能成就成（多试的那一次失败无害）。 */
         int ok = xunlink(full);
+        if (!ok && is_dir) ok = xrmdir(full);
         if (ok) { if (files) (*files)++; if (bytes) *bytes += sz; }
         return ok;
     }

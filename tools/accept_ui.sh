@@ -33,10 +33,10 @@ if [ -n "$IS_WIN" ]; then taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
 else pkill -x cmchen-sonar >/dev/null 2>&1 || true; fi
 sleep 1
 rm -rf "$ROOT" "$PROFILE"
-mkdir -p "$ROOT/proj/cache/temp/sub/tempx"
+mkdir -p "$ROOT/proj/cache/temp/sub/temp"
 head -c 300000 /dev/urandom > "$ROOT/proj/cache/temp/big1.bin"
 head -c 120000 /dev/urandom > "$ROOT/proj/cache/temp/big2.bin"
-head -c  90000 /dev/urandom > "$ROOT/proj/cache/temp/sub/tempx/deep.bin"   # 嵌套：验证删父目录后子行联动
+head -c  90000 /dev/urandom > "$ROOT/proj/cache/temp/sub/temp/deep.bin"   # 嵌套：验证删父目录后子行联动
 echo "probe" > "$ROOT/proj/cache/temp/note.txt"
 
 DS_NO_OPEN=1 "$EXE" --serve --port 0 --root "$ROOT" > build/_ui.log 2>&1 &

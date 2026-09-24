@@ -26,16 +26,26 @@ PROBE2="tests/fixture_data/fixture/_idle_probe"
 rm -rf "$PROBE2"; mkdir -p "$PROBE2/sub"
 printf 'idle-a' > "$PROBE2/a.bin"
 printf 'idle-bb' > "$PROBE2/sub/b.bin"
-# 第三个探针：永久删除的白名单（绿灯放行 / 非绿灯必须被拒）
+# 第三个探针：永久删除的白名单（绿灯放行 / 非绿灯必须被拒），外加一个链接陷阱：
+# pip-cache 里放一个 junction/符号链接指向隔壁 safe_target——递归永久删必须"只摘链接、绝不进目标"。
+# 这曾经是个真 bug：链接在属性上就是"目录"，顺着递归就会把 safe_target 里的数据一起永久删掉。
 PROBE3="tests/fixture_data/fixture/_purge_probe"
-rm -rf "$PROBE3"; mkdir -p "$PROBE3/pip-cache" "$PROBE3/plain_dir"
+rm -rf "$PROBE3"; mkdir -p "$PROBE3/pip-cache" "$PROBE3/plain_dir" "$PROBE3/safe_target"
 printf 'purge-p' > "$PROBE3/pip-cache/a.tmp"
 printf 'purge-q' > "$PROBE3/plain_dir/b.bin"
+printf 'keep-me' > "$PROBE3/safe_target/keep.bin"
+if [ -n "$IS_WIN" ]; then
+  # 注意用 //J：单个 /J 会被 MSYS 当路径改写掉，mklink 收不到参数（踩过）
+  cmd //c mklink //J "$(cygpath -w "$PROBE3/pip-cache/jlink")" "$(cygpath -w "$PROBE3/safe_target")" >/dev/null 2>&1
+else
+  ln -s ../safe_target "$PROBE3/pip-cache/jlink" 2>/dev/null
+fi
+[ -e "$PROBE3/pip-cache/jlink/keep.bin" ] && ok purge_probe_link_ready || bad purge_probe_link_ready
 # 第四个探针：伪造一个回收站（里面放个名字带 Temp 的东西）。
 # 这曾经是个真 bug：回收站里的内容被重新归类进"临时文件"绿灯，用户看到"删了重扫还在"。
-# 第五个探针：规则是子串匹配，"temp" 会命中 "template" 的前 4 个字符。
-# 这曾导致聚合锚点被切到 .../temp —— 一个磁盘上根本不存在的路径：点删除说"已经不在了"、
-# 点永久删除说"不是绿灯"、点开还"下拉失败"。锚点必须对齐到整个路径段。
+# 第五个探针：名字里带 temp 但不是 temp 那一段（template）。
+# 规则表存的是段名，匹配必须卡住段边界："temp" 不许命中 "template"，否则用户自己的
+# template 目录会被误判成绿灯——而绿灯是唯一开放永久删除的一档。这里放一个专抓这条。
 PROBE5="tests/fixture_data/fixture/_phantom_probe"
 rm -rf "$PROBE5"; mkdir -p "$PROBE5/template"
 printf 'phantom' > "$PROBE5/template/x.bin"
@@ -249,15 +259,18 @@ for p in paths:
 assert not fail, "下钻失败的位置: %r" % fail[:5]
 print("  %d 个位置：存在 + 可下钻" % len(paths))
 PY2
-# 7f. 陷阱：.../template 的聚合锚点必须落在 template 上（不能被切成 .../temp）
-$PY - <<'PY2' && ok anchor_segment_aligned || bad anchor_segment_aligned
+# 7f. 陷阱：名字里带 temp 但不是 temp 那一段（.../template）绝不许被误判进灯。
+#     规则按"整个路径段"匹配：既不许把锚点切成不存在的 .../temp（段中间），
+#     也不许让 template 这类目录混进绿灯——绿灯是唯一开放永久删除的一档。
+$PY - <<'PY2' && ok no_substring_misjudge || bad no_substring_misjudge
 import json
 r = json.load(open("build/rt_web_report.json", encoding="utf-8"))
 paths = [s["path"] for k in ("green", "yellow", "red")
          for it in r["tiers"][k]["items"] for s in it.get("top", [])]
-hit = [p for p in paths if p.endswith("/_phantom_probe/template")]
-assert hit, "template 没被聚合到（拿到的路径里没有它）: %r" % [p for p in paths if "_phantom_probe" in p]
 assert not [p for p in paths if p.endswith("/_phantom_probe/temp")], "锚点被切成了不存在的 .../temp"
+assert not [p for p in paths if "_phantom_probe" in p], \
+    "template 被误判进灯了（子串匹配没卡段边界）: %r" % [p for p in paths if "_phantom_probe" in p]
+print("  template 未被误判进任何一档")
 PY2
 
 # 7. trash 探针：临时拷贝 → 移回收站 → 原位消失；越权路径被拒
@@ -380,6 +393,9 @@ P2=$(curl -s -o /dev/null -w "%{http_code}" -H "$AUTH" -X POST "$B/api/purge" -d
 PC=$(wait_job)
 [ "$PC" = "ok" ] && ok purge_green_ok || bad "purge_green_ok($PC)"
 [ ! -f "$PROBE3/pip-cache/a.tmp" ] && ok purge_files_gone || bad purge_files_gone
+# 链接必须"只摘自己"：目标目录里的 keep.bin 一根毫毛都不能少，链接本身要消失
+[ -f "$PROBE3/safe_target/keep.bin" ] && ok purge_link_not_followed || bad purge_link_not_followed
+[ ! -e "$PROBE3/pip-cache/jlink" ] && ok purge_link_gone || bad purge_link_gone
 rm -rf "$PROBE3" 2>/dev/null
 
 # 7d. 回收站里的内容不许再被归类成"可清理"（否则就是"删了重扫还在"那个 bug）

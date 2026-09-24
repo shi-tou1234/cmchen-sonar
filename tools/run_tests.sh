@@ -109,7 +109,7 @@ PYEOF
 rm -f tests/fixture_data/fixture/g/00/extra10m.bin
 
 say "T9 web accept"
-if bash tools/accept_web.sh > build/rt_web_accept.log 2>&1; then ok web_accept 57; else tail -60 build/rt_web_accept.log; bad web_accept; fi
+if bash tools/accept_web.sh > build/rt_web_accept.log 2>&1; then ok web_accept 60; else tail -60 build/rt_web_accept.log; bad web_accept; fi
 
 # T9c/T9d（应用窗口真开真点）是 Windows 专属：探针 app_probe.py 走 ctypes.windll，
 # CDP 连的是 WebView2 调试口。macOS/Linux 的窗口冒烟在 ci.yml 里另测（xvfb/日志断言）。

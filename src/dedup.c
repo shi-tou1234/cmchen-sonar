@@ -26,6 +26,7 @@ static void hm_init(HMap *m, unsigned cap)
     m->cap = 16;
     while (m->cap < cap) m->cap <<= 1;
     m->slots = (HK **)calloc(m->cap, sizeof(HK *));
+    if (!m->slots) m->cap = 0;   /* 内存不够：退化成空表，add/seen 都会安静跳过（见下） */
 }
 static void hm_free(HMap *m)
 {
@@ -43,6 +44,7 @@ static uint64_t mix64(uint64_t x)
 }
 static void hm_add(HMap *m, uint64_t key, int node)
 {
+    if (!m->slots) return;   /* 空表（初始化失败）：宁可不分组，也不能拿空指针去寻址 */
     unsigned i = (unsigned)(mix64(key) & (m->cap - 1));
     HK *k = (HK *)malloc(sizeof(HK));
     if (!k) return;
@@ -51,6 +53,7 @@ static void hm_add(HMap *m, uint64_t key, int node)
 }
 static int hm_seen(HMap *m, uint64_t key)
 {
+    if (!m->slots) return 0;
     unsigned i = (unsigned)(mix64(key) & (m->cap - 1));
     for (HK *k = m->slots[i]; k; k = k->next) if (k->key == key) return 1;
     return 0;
@@ -152,7 +155,9 @@ static void full_stage(const Scanner *s, const int *nodes, int cnt, uint64_t fil
             IArr mem; mem.v = NULL; mem.n = mem.cap = 0;
             slot_members(byFull.slots[b], k->key, &mem);
             if (mem.n >= 2) {
-                acc->groups = (DupGroup *)realloc(acc->groups, (size_t)(acc->n + 1) * sizeof(DupGroup));
+                DupGroup *ng = (DupGroup *)realloc(acc->groups, (size_t)(acc->n + 1) * sizeof(DupGroup));
+                if (!ng) { free(mem.v); continue; }   /* 内存不够：这一组不放，旧表原样留着 */
+                acc->groups = ng;
                 acc->groups[acc->n].size = file_size;
                 acc->groups[acc->n].hash = k->key; /* 槽键即全量 xxh64 */
                 qsort(mem.v, (size_t)mem.n, sizeof(int), cmp_int_asc);
@@ -235,9 +240,11 @@ int dup_report_json(const Scanner *s, const DupGroup *groups, int n, const char 
 {
     char **first = (char **)calloc((size_t)(n ? n : 1), sizeof(char *));
     int *order = (int *)malloc((size_t)(n ? n : 1) * sizeof(int));
+    if (!first || !order) { free(first); free(order); return -1; }
     for (int i = 0; i < n; i++) {
         const DupGroup *g = &groups[i];
         char **ps = (char **)malloc((size_t)g->n * sizeof(char *));
+        if (!ps) { for (int k = 0; k < i; k++) free(first[k]); free(first); free(order); return -1; }
         for (int j = 0; j < g->n; j++) ps[j] = scan_rel_path(s, g->members[j]);
         qsort(ps, (size_t)g->n, sizeof(char *), cmp_p);
         first[i] = ps[0];
@@ -260,6 +267,12 @@ int dup_report_json(const Scanner *s, const DupGroup *groups, int n, const char 
     for (int oi = 0; oi < n; oi++) {
         const DupGroup *g = &groups[order[oi]];
         char **ps = (char **)malloc((size_t)g->n * sizeof(char *));
+        if (!ps) {   /* 内存不够：报告写一半也只能收尾退出，交回 -1 让上层报错 */
+            fclose(f);
+            for (int i = 0; i < n; i++) free(first[i]);
+            free(first); free(order);
+            return -1;
+        }
         for (int j = 0; j < g->n; j++) ps[j] = scan_rel_path(s, g->members[j]);
         qsort(ps, (size_t)g->n, sizeof(char *), cmp_p);
         fprintf(f, "%s{\"size\":%llu,\"members\":[", oi ? "," : "", (unsigned long long)g->size);

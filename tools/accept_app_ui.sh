@@ -19,10 +19,10 @@ PROBE="$ROOT/proj/cache/temp"
 taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
 sleep 1
 rm -rf "$ROOT"; mkdir -p "$PROBE"
-mkdir -p "$PROBE/sub/tempx"
+mkdir -p "$PROBE/sub/temp"
 head -c 400000 /dev/urandom > "$PROBE/a.bin"
 head -c 200000 /dev/urandom > "$PROBE/b.bin"
-head -c  90000 /dev/urandom > "$PROBE/sub/tempx/deep.bin"   # 嵌套：验证删父目录后子行联动
+head -c  90000 /dev/urandom > "$PROBE/sub/temp/deep.bin"   # 嵌套：验证删父目录后子行联动
 
 # 用 DS_APP_ROOT 让应用启动时自动扫这个目录（省得脚本去点模式按钮）
 DS_WEBVIEW_DEBUG_PORT=9444 DS_APP_ROOT="$ROOT" ./build/cmchen-sonar.exe > build/_appui.log 2>&1 &
