@@ -236,6 +236,49 @@ static ULONG STDMETHODCALLTYPE nw_release(ICoreWebView2NewWindowRequestedEventHa
 { (void)t; return (ULONG)InterlockedDecrement(&g_ref); }
 
 /* ---------- 窗口 ---------- */
+
+/* 窗口尺寸换算用的 DPI：有窗口问窗口（跟随它所在屏），没窗口问主屏当前生效值。
+ * 逐级退回、全部动态取，老系统不拖累启动也不至于算崩：
+ *   ① GetDpiForWindow（Win10 1703+）——最准，问的就是这个窗口所在屏；
+ *   ② GetDpiForMonitor（shcore, Win8.1+）——建窗前没有窗口时的主路径。特意不用
+ *      GetDpiForSystem：那个拿的是"登录那一刻"的系统 DPI，用户登录后把缩放从 100%
+ *      拖到 150% 不注销就还是旧值，修复会失效；GetDpiForMonitor 返回主屏**当前**值；
+ *   ③ GetDpiForSystem（Win10 1607+）——shcore 都没有的老机器；
+ *   ④ GetDeviceCaps——最后兜底，都不行按 96（=不缩放，行为同修复前）。 */
+static int dpi_now(HWND h)
+{
+    typedef UINT (WINAPI *PfnGfw)(HWND);
+    typedef UINT (WINAPI *PfnGfs)(void);
+    typedef HRESULT (WINAPI *PfnGdm)(HMONITOR, int, UINT *, UINT *);
+    HMODULE u = GetModuleHandleW(L"user32.dll");
+    if (u && h) {
+        PfnGfw pfw = (PfnGfw)(void *)GetProcAddress(u, "GetDpiForWindow");
+        if (pfw) { UINT d = pfw(h); if (d > 0) return (int)d; }
+    }
+    HMODULE sc = LoadLibraryW(L"shcore.dll");
+    if (sc) {
+        PfnGdm pg = (PfnGdm)(void *)GetProcAddress(sc, "GetDpiForMonitor");
+        if (pg) {
+            POINT pt = { 0, 0 };
+            HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
+            UINT dx = 0, dy = 0;
+            if (mon && SUCCEEDED(pg(mon, 0 /* MDT_EFFECTIVE_DPI */, &dx, &dy)) && dx > 0) {
+                FreeLibrary(sc);
+                return (int)dx;
+            }
+        }
+        FreeLibrary(sc);
+    }
+    if (u) {
+        PfnGfs pfs = (PfnGfs)(void *)GetProcAddress(u, "GetDpiForSystem");
+        if (pfs) { UINT d = pfs(); if (d > 0) return (int)d; }
+    }
+    HDC dc = GetDC(h);                       /* h 为 NULL 时是屏幕 DC */
+    int d = 0;
+    if (dc) { d = GetDeviceCaps(dc, LOGPIXELSX); ReleaseDC(h, dc); }
+    return d > 0 ? d : 96;
+}
+
 static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
     switch (m) {
@@ -248,8 +291,18 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             return 0;
         case WM_GETMINMAXINFO: {
             MINMAXINFO *mm = (MINMAXINFO *)l;
-            mm->ptMinTrackSize.x = 900;
-            mm->ptMinTrackSize.y = 620;
+            /* 最小尺寸 900×620 同样是 96DPI 设计值，按 DPI 等比放大——
+             * 不放大的话 150% 机器上最小窗口只剩 ≈600 CSS px，比默认窗口还容易跌破 920 断点。
+             * 再钳到工作区：屏幕比最小值还小时（1024×768 @125% 就会）不许把窗口顶出屏幕。 */
+            int d = dpi_now(h);
+            int minw = MulDiv(900, d, 96), minh = MulDiv(620, d, 96);
+            RECT wa;
+            if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
+                if (minw > wa.right - wa.left) minw = wa.right - wa.left;
+                if (minh > wa.bottom - wa.top) minh = wa.bottom - wa.top;
+            }
+            mm->ptMinTrackSize.x = minw;
+            mm->ptMinTrackSize.y = minh;
             return 0;
         }
         case WM_CLOSE:
@@ -341,12 +394,20 @@ int app_run(void)
     wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1));
     wc.hIconSm = wc.hIcon;
     RegisterClassExW(&wc);
-    /* 居中显示：按工作区算，别盖住任务栏 */
+    /* 居中显示：按工作区算，别盖住任务栏。
+     * 1240×860 是 96DPI 的设计值，按主屏 DPI 换算成物理像素——高缩放机器（Win10 笔记本
+     * 常见 150%）若也开 1240 物理像素，页面视口只剩 ≈816 CSS px，跌破 style.css 的 920px
+     * 断点、目录栏翻成顶部横条。换算后各缩放档打开的页面宽度都和 100% 机器一致。
+     * 同时钳到工作区：屏幕装不下（1366×768 类小屏）就贴边居中，不许 y 算成负值顶出屏幕。 */
     RECT wa;
-    int w = 1240, h = 860;
+    int d = dpi_now(NULL);
+    int w = MulDiv(1240, d, 96), h = MulDiv(860, d, 96);
     if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
-        int x = wa.left + ((wa.right - wa.left) - w) / 2;
-        int y = wa.top + ((wa.bottom - wa.top) - h) / 2;
+        int ww = wa.right - wa.left, wh = wa.bottom - wa.top;
+        if (w > ww) w = ww;
+        if (h > wh) h = wh;
+        int x = wa.left + (ww - w) / 2;
+        int y = wa.top + (wh - h) / 2;
         g_hwnd = CreateWindowExW(0, L"SonarApp", L"cmchen Sonar", WS_OVERLAPPEDWINDOW,
                                  x, y, w, h, NULL, NULL, wc.hInstance, NULL);
     } else {
