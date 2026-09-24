@@ -161,6 +161,31 @@ for name, v in man.items():
 PYEOF
 then ok assets_roundtrip; else bad assets_roundtrip; fi
 
+# 版本号有三个手工维护的来源：resources.rc 的数字组/字符串组、app.js 的 UI_VERSION、
+# README 的"当前版本"。v2.0.2 发版时就漏改了（数字组还停在 2.0.0），PE 里两组互相
+# 矛盾——这断言就是那次的回归防线：漏改任何一处，这里直接红。
+say "T10b 版本号三处一致 (resources.rc 数字/字符串 + UI_VERSION + README)"
+if $PY - <<'PYEOF'
+import re
+rc = open("assets/resources.rc", encoding="utf-8").read()
+fnum = re.search(r'\bFILEVERSION\s+(\d+),(\d+),(\d+),(\d+)', rc)
+pnum = re.search(r'\bPRODUCTVERSION\s+(\d+),(\d+),(\d+),(\d+)', rc)
+assert fnum and pnum, "resources.rc 缺 FILEVERSION/PRODUCTVERSION"
+numeric = ".".join(fnum.groups())
+assert numeric == ".".join(pnum.groups()), ("FILEVERSION != PRODUCTVERSION", numeric)
+fv = re.search(r'VALUE "FileVersion",\s*"([^"]+)"', rc).group(1)
+pv = re.search(r'VALUE "ProductVersion",\s*"([^"]+)"', rc).group(1)
+assert numeric == fv == pv, ("resources.rc 数字组与字符串组矛盾", numeric, fv, pv)
+js = open("web/app.js", encoding="utf-8").read()
+ui = re.search(r'UI_VERSION\s*=\s*"([^"]+)"', js)
+assert ui, "web/app.js 缺 UI_VERSION"
+assert fv == ui.group(1) + ".0", ("界面 UI_VERSION 与 exe 版本不一致", ui.group(1), fv)
+rd = open("README.md", encoding="utf-8").read()
+m = re.search(r'当前版本\s+\*\*v([^*]+)\*\*', rd)
+assert m and m.group(1) == ui.group(1), ("README 当前版本过期", m.group(1) if m else None, ui.group(1))
+PYEOF
+then ok version_sync; else bad version_sync; fi
+
 # T11/T11b 扫的是 PE 字节与 UTF-16 版本串——只对 Windows 产物有意义。
 # POSIX 产物的等价物：编译期已无界面明文（源码侧同一套加密链），此处不重复断言。
 if [ -n "$IS_WIN" ]; then
