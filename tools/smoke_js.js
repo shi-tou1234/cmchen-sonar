@@ -43,8 +43,7 @@ for (const f of ["web/pure.js", "web/app.js"]) {
 }
 
 // ---------- 2. 元素 id 对账 ----------
-const htmlIds = new Set([...IDX.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
-// app.js 自己渲染出来的 id（模板串里的 id="x"）也算存在
+const htmlIds = new Set([...IDX.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));// app.js 自己渲染出来的 id（模板串里的 id="x"）也算存在
 const jsIds = new Set([...APP.matchAll(/\bid="([^"{$]+)"/g)].map((m) => m[1]));
 // 以及它运行时建出来的（el.id = "x" / .id = 'x'）
 for (const m of APP.matchAll(/\.id\s*=\s*["']([^"'{}$]+)["']/g)) jsIds.add(m[1]);
@@ -57,6 +56,22 @@ for (const re of [/\$\("([^"]+)"\)/g, /\bon\("([^"]+)"/g, /\bshow\("([^"]+)"/g,
 const missing = [...used].filter((id) => !htmlIds.has(id) && !jsIds.has(id));
 ok("ids_match", missing.length === 0,
    "app.js 用到但页面里没有（也不是它自己渲染的）：" + missing.join(", "));
+
+// ---------- 2.5 系统架构入口（死按钮防线） ----------
+// ids_match 只能抓"JS 找的 id 页面里没有"，抓不到反方向：页面按钮还在、
+// 接线却被删了（on() 对缺失元素静默跳过 = 用户点了没反应、还不报错）。
+// 这条把三件套钉死：按钮在、弹层在、app.js 真的接了线。
+// 接线检测前先剥注释：否则把 on(...) 注释掉文本还在，断言会假绿（负向测试实测抓到过这个漏）。
+const archSrc = APP
+  .replace(/\/\*[\s\S]*?\*\//g, "")            /* 块注释 */
+  .split("\n").map((l) => l.replace(/\/\/.*$/, "")).join("\n");   /* 行注释（URL 里的 // 无所谓：那几行不会含接线语句） */
+const archParts = {
+  btn: htmlIds.has("arch-btn"),
+  overlay: htmlIds.has("arch-overlay"),
+  wired: /\bon\("arch-btn"/.test(archSrc) && /\bon\("arch-close"/.test(archSrc) && /\bon\("arch-done"/.test(archSrc),
+};
+ok("arch_wired", Object.values(archParts).every(Boolean),
+   "系统架构入口缺一环（缺环即「点了没反应」）：" + JSON.stringify(archParts));
 
 // index.html 里引的脚本文件必须真的存在（漏打包 = 白屏）
 const scripts = [...IDX.matchAll(/<script src="\/([^"]+)"/g)].map((m) => m[1]);

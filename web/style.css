@@ -990,3 +990,78 @@ html.system-theme #theme-btn .ico.system { display: inline; }
   .tut-title { font-size: 18px; }
   .tut-emoji { font-size: 28px; }
 }
+
+/* ---------- 顶栏工具组（系统架构 + 明暗切换） ---------- */
+.topbar-tools { display: flex; align-items: center; gap: 10px; }
+#arch-btn { font-size: 13px; letter-spacing: .04em; white-space: nowrap; }
+#arch-btn:hover { border-color: var(--gold); background: rgba(169, 126, 36, .06); }
+
+/* ---------- 系统架构弹层（复用教程 overlay 的壳，卡片更宽、正文可滚） ---------- */
+.arch-card { width: min(760px, 100%); max-height: min(88vh, 780px); }
+.arch-body { font-size: 13.5px; line-height: 1.8; }
+.arch-body h4 {
+  font: 700 15px/1.5 var(--serif); color: var(--ink);
+  margin: 20px 0 8px; padding-top: 14px; border-top: 1px dashed var(--line-2);
+}
+.arch-body h4:first-of-type { margin-top: 14px; }
+.arch-src { font-size: 11.5px; letter-spacing: .04em; }
+
+/* 分层图：层卡 + 层间箭头标注（对应报告 3.1 那张 ASCII 图的可读版） */
+.arch-flow { display: flex; flex-direction: column; gap: 0; margin: 12px 0 4px; }
+.arch-layer {
+  background: var(--paper); border: 1px solid var(--line-2); border-radius: 12px;
+  padding: 10px 14px; box-shadow: var(--shadow-1);
+}
+.arch-layer b { display: block; font: 700 14.5px/1.5 var(--serif); color: var(--ink); }
+.arch-layer b i { font: 600 12.5px var(--mono); font-style: normal; color: var(--accent-deep); margin-left: 6px; }
+.arch-layer span { display: block; margin-top: 3px; font-size: 12.5px; line-height: 1.75; color: var(--ink-2); }
+.arch-arrow {
+  align-self: center; padding: 5px 0; font-size: 12px; color: var(--gold);
+  letter-spacing: .06em; text-align: center;
+}
+.arch-arrow em { font-style: normal; color: var(--ink-3); font-size: 11.5px; }
+
+/* 数据流步骤链：一行放不下就自然折行，箭头跟着走 */
+.arch-steps {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin: 8px 0; font-size: 12.5px; line-height: 1.7; color: var(--ink-2);
+}
+.arch-steps span {
+  background: var(--paper); border: 1px solid var(--line-2);
+  border-radius: 9px; padding: 5px 10px;
+}
+.arch-steps b { color: var(--accent-deep); font-family: var(--mono); font-size: 11.5px; font-weight: 600; }
+.arch-steps i { color: var(--gold); font-style: normal; font-weight: 700; }
+
+/* 线程表 + 铁律 */
+.arch-table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 12.5px; }
+.arch-table td { padding: 6px 9px; border-top: 1px solid var(--line); vertical-align: top; line-height: 1.7; }
+.arch-table td:first-child {
+  white-space: nowrap; font-weight: 600; color: var(--ink);
+  border-right: 1px solid var(--line); width: 1%;
+}
+.arch-rule {
+  margin: 10px 0; padding: 9px 13px; font-size: 12.5px; line-height: 1.8;
+  background: rgba(169, 126, 36, .07); border-left: 3px solid var(--gold);
+  border-radius: 0 9px 9px 0; color: var(--ink-2);
+}
+.arch-rule b { color: var(--accent-deep); }
+
+/* 数据结构卡：两列网格，窄屏收成一列 */
+.arch-chips { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 8px 0; }
+.arch-chip {
+  background: var(--paper); border: 1px solid var(--line-2); border-radius: 10px;
+  padding: 8px 11px; font-size: 12px; line-height: 1.7; color: var(--ink-2);
+}
+.arch-chip b { display: block; font-size: 12.5px; color: var(--ink); }
+.arch-chip em {
+  font: 600 11px var(--mono); font-style: normal; color: var(--gold);
+  margin-right: 7px; letter-spacing: .02em;
+}
+
+@media (max-width: 760px) {
+  .arch-card { padding: 18px 16px 14px; }
+  .arch-chips { grid-template-columns: 1fr; }
+  .topbar-tools { gap: 7px; }
+  #arch-btn { font-size: 12.5px; padding: 6px 12px; }
+}

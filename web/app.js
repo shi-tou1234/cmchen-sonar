@@ -1738,7 +1738,37 @@ on("tut-next", "onclick", () => {
 on("tut-prev", "onclick", () => { if (tutIdx > 0) { tutIdx -= 1; tutRender(); } });
 on("tut-close", "onclick", tutClose);
 on("tut-replay", "onclick", tutOpen);
-document.addEventListener("keydown", (e) => { if (e && e.key === "Escape") tutClose(); });
+
+/* ---------- 系统架构（顶栏按钮 → 全屏说明卡，Esc/✕/点空白都能关） ----------
+ * 不是栏目：不进目录栏、不写 hash、不参与单栏切换——它是一篇"随查随走"的说明，
+ * 关掉就回到进来之前那一栏（与「文件夹浏览」的按需面板同一套心智）。 */
+let archPrevFocus = null;
+function archOpen() {
+  const ov = $("arch-overlay");
+  if (!ov) return;
+  try { archPrevFocus = document.activeElement; } catch (e) { archPrevFocus = null; }
+  ov.classList.remove("hidden");
+  const cl = $("arch-close");
+  if (cl && cl.focus) cl.focus();   /* 焦点送进对话框：键盘用户不用摸回页面 */
+}
+function archClose() {
+  const ov = $("arch-overlay");
+  if (!ov || ov.classList.contains("hidden")) return false;
+  ov.classList.add("hidden");
+  if (archPrevFocus && archPrevFocus.focus) { try { archPrevFocus.focus(); } catch (e) { /* 元素可能已不在 */ } }
+  archPrevFocus = null;
+  return true;
+}
+on("arch-btn", "onclick", archOpen);
+on("arch-close", "onclick", archClose);
+on("arch-done", "onclick", archClose);
+on("arch-overlay", "onclick", (e) => { if (e && e.target === $("arch-overlay")) archClose(); });   /* 点空白处关，点卡片不关 */
+
+document.addEventListener("keydown", (e) => {
+  if (!e || e.key !== "Escape") return;
+  if (archClose()) return;   /* 两层叠着时（教程里再点架构）先关最上面这层 */
+  tutClose();
+});
 /* 首次打开直接弹——不走定时器：页面被系统压在后台时 setTimeout 会被节流到分钟级，
  * 教程就会"迟到"到没人等它（应用窗口验收真踩到过一次）。同步打开 = 第一帧就带着教程。 */
 if (!tutSeen()) { try { tutOpen(); } catch (e) { /* 教程坏了不能影响主流程 */ } }

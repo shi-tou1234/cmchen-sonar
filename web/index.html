@@ -18,7 +18,10 @@
       <span class="tagline">看看磁盘被什么吃掉了，哪些能放心删</span>
     </div>
   </div>
-  <button id="theme-btn" class="ghost-btn" title="切换明暗（Shift+点击＝跟随系统）"><span class="ico sun">☀️</span><span class="ico moon">🌙</span><span class="ico system">🌓</span></button>
+  <div class="topbar-tools">
+    <button id="arch-btn" class="ghost-btn" title="看懂这个程序：分层、数据流、线程与红线（Esc 关闭）">🏗️ 系统架构</button>
+    <button id="theme-btn" class="ghost-btn" title="切换明暗（Shift+点击＝跟随系统）"><span class="ico sun">☀️</span><span class="ico moon">🌙</span><span class="ico system">🌓</span></button>
+  </div>
 </header>
 
 <div class="shell">
@@ -187,6 +190,95 @@
         <button id="tut-prev" class="ghost-btn">上一步</button>
         <button id="tut-next" class="primary-btn">下一步</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- 系统架构：顶栏「🏗️ 系统架构」打开的一页说明（分层/数据流/线程/红线）。
+     内容与 docs/课程设计报告.md 第三章同步维护；不是栏目（不进目录栏、不占 hash）。 -->
+<div id="arch-overlay" class="tut-overlay arch-overlay hidden" role="dialog" aria-modal="true" aria-label="系统架构">
+  <div class="tut-card arch-card">
+    <div class="tut-head">
+      <span class="tut-emoji" aria-hidden="true">🏗️</span>
+      <div class="tut-headtx">
+        <div class="tut-kicker">系统架构 <span>出自课程设计报告第三章</span></div>
+        <h3 class="tut-title">这个程序是怎么搭起来的？</h3>
+      </div>
+      <button id="arch-close" class="ghost-btn mini" aria-label="关闭系统架构" title="关闭（Esc 也行）">✕</button>
+    </div>
+    <div class="tut-body arch-body">
+
+      <p>四层各管一段，谁也不越界：<b>界面只显示、服务只传话、内核只算数</b>——每个数字的出生地都在内核层。</p>
+
+      <div class="arch-flow">
+        <div class="arch-layer">
+          <b>界面层 · <i>web/</i></b>
+          <span>index.html + style.css + app.js + pure.js，原生三件套，无框架无 CDN。目录栏点哪栏看哪栏，它只负责显示和收点击，自己不算任何数。</span>
+        </div>
+        <div class="arch-arrow">↕ <em>19 个 JSON 接口 · 本机回环 + 一次性令牌</em></div>
+        <div class="arch-layer">
+          <b>服务层 · <i>src/webserver.c</i></b>
+          <span>手写 HTTP/1.1：路由、令牌、Host 白名单、CSP、加密内嵌资源。扫描 / 删除 / 弹窗三条作业线程都在这层起，报告缓存也挂在这儿。</span>
+        </div>
+        <div class="arch-arrow">↕ <em>纯 C 调用，结果打包成 JSON 递回</em></div>
+        <div class="arch-layer">
+          <b>内核层 · <i>src/scan.c 等</i></b>
+          <span>扫描建树、三盏灯规则、Top-K、三级去重、树图布局、删除流水线——全是纯计算，不碰界面，所以能单独跑单测。</span>
+        </div>
+        <div class="arch-arrow">↑ <em>宿主（application 模式）</em></div>
+        <div class="arch-layer">
+          <b>宿主 · <i>src/appwin.c</i></b>
+          <span>原生窗口 + 系统自带 WebView2 当画板渲染界面；这台机器没有 WebView2 就自动退回「起服务 + 开浏览器」，一个功能不少。</span>
+        </div>
+      </div>
+
+      <h4>数据怎么流</h4>
+      <div class="arch-steps">
+        <span>① 点扫描 → <b>POST /api/scan</b> 提交计划</span><i>→</i>
+        <span>② 扫描线程<b>分帧推进</b>（每帧最多干 40ms）建树累加</span><i>→</i>
+        <span>③ 页面<b>轮询 /api/status</b> 拿百分比与文件流</span><i>→</i>
+        <span>④ 扫完拉 <b>/api/report</b> 整份报告，各栏目照数渲染</span>
+      </div>
+      <div class="arch-steps">
+        <span>① 删除 → <b>POST /api/trash</b> 立刻回 202（取餐号）</span><i>→</i>
+        <span>② 删除作业线程走流水线：规整路径 → 只读清理 → 挪回收站 → 错误码翻译</span><i>→</i>
+        <span>③ 页面<b>轮询 /api/trash-status</b>，结果行内就地反馈</span>
+      </div>
+
+      <h4>四条线程与一条铁律</h4>
+      <table class="arch-table">
+        <tr><td>服务线程</td><td>accept 连接、处理请求（应用窗口模式下，主线程留给界面消息循环）</td></tr>
+        <tr><td>扫描线程</td><td>分帧推进扫描，<b>批间隙</b>短暂持锁发布进度，绝不拿着锁扫盘</td></tr>
+        <tr><td>删除作业线程</td><td>回收站搬移 / 只清空闲；关窗口先等它收尾再退出</td></tr>
+        <tr><td>弹窗线程</td><td>弹 Windows 文件夹选择框（系统限制：弹窗必须自己开线程）</td></tr>
+      </table>
+      <div class="arch-rule"><b>铁律：耗时的活绝不拿着锁干。</b>锁只护「改数据」的一瞬间——谁拿着锁聊天，整个界面就跟着卡（这条是真踩过坑换来的）。</div>
+
+      <h4>关键数据结构与算法</h4>
+      <div class="arch-chips">
+        <div class="arch-chip"><b>arena 数组 + 孩子-兄弟索引树</b><em>scan.c</em>几十万节点的目录树不靠指针，可整体落盘</div>
+        <div class="arch-chip"><b>显式栈 + 分帧推进</b><em>scan.c</em>不递归深目录，每帧到点就交还控制权</div>
+        <div class="arch-chip"><b>定长小顶堆 Top-K</b><em>topk.c</em>百万文件只留最大的前 20，内存 O(K)</div>
+        <div class="arch-chip"><b>三级去重流水线</b><em>dedup.c</em>大小分桶 → 头尾 4KB xxh64 抽样 → 全量哈希，越贵的比对越靠后</div>
+        <div class="arch-chip"><b>squarified 矩形树图</b><em>treemap.c</em>面积＝占用，整数精确铺满一个像素不差</div>
+        <div class="arch-chip"><b>规则表整段匹配</b><em>rules.c</em>三盏灯的判定，temp 不误伤 template</div>
+        <div class="arch-chip"><b>删除状态机</b><em>trash.c</em>六类诊断：删不掉也告诉你为什么、下一步干嘛</div>
+        <div class="arch-chip"><b>AES-256 加密内嵌</b><em>webcrypt.c</em>gzip → 掩码流 → AES，界面源码藏进 exe，每请求现解现擦</div>
+      </div>
+
+      <h4>安全红线（断言盯着，越线测试当场变红）</h4>
+      <p>· 删除<b>只进回收站</b>；调系统物理删除 API 的代码只许出现在平台层 <b>xplat_*.c</b>，业务侧唯一调用点是 <b>src/purge.c</b>，且只对绿灯项开放。<br>
+         · 19 个接口<b>个个要令牌</b>、只绑 127.0.0.1，再过 Host 白名单 + CSP。<br>
+         · 界面源码加密内嵌：没令牌，连 app.js 都拿不到。</p>
+
+      <h4>构建与验收</h4>
+      <p><b>make</b>（Windows 是 forge.bat 转发）一份事实源出三平台产物；推 GitHub 由 Actions 在 Win / mac / Linux 各编各测一遍。
+         <b>bash tools/run_tests.sh</b> 全量断言 + 反向验证（故意喂坏的数据必须变红）+ 应用窗口里真点一遍。</p>
+
+    </div>
+    <div class="tut-foot">
+      <span class="muted arch-src">内容随代码维护：docs/课程设计报告.md 第三章</span>
+      <div class="tut-btns"><button id="arch-done" class="primary-btn">返回界面</button></div>
     </div>
   </div>
 </div>
