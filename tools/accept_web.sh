@@ -61,7 +61,7 @@ else
 fi
 
 # 1. 起服务（端口自动挑空闲；DS_NO_OPEN 防弹浏览器）
-DS_NO_OPEN=1 DS_SNAP_DIR=build/snap_test "$EXE" --serve --port 0 > build/rt_serve.log 2>&1 &
+DS_NO_OPEN=1 "$EXE" --serve --port 0 > build/rt_serve.log 2>&1 &
 SRV=$!
 trap 'kill $SRV 2>/dev/null' EXIT
 PORT=""
@@ -110,7 +110,7 @@ h = open("build/rt_idx.html", encoding="utf-8").read()
 navs = re.findall(r'data-panel="([^"]+)"', h)
 ids = set(re.findall(r'id="([^"]+)"', h))
 assert 'id="nav"' in h and 'class="side"' in h, "目录栏容器没了"
-assert len(navs) >= 8, "目录栏项数不对：%d" % len(navs)
+assert len(navs) >= 7, "目录栏项数不对：%d（应为 7：00/LIVE/01-05；「跟上次比」v2.2.0 裁撤后从 8 减到 7）" % len(navs)
 assert len(set(navs)) == len(navs), "有重复的导航项：%r" % navs
 missing = [n for n in navs if n not in ids]
 assert not missing, "导航项指向不存在的栏目：%r" % missing
@@ -322,55 +322,6 @@ PYX
 rm -rf "$HOLDDIR" 2>/dev/null
 fi
 
-# 7g. 快照对比（"跟上一次比"）：先扫一次当基线 → 造一处变化 → 再扫，必须报出来。
-#     DS_SNAP_DIR 把快照关在 build/snap_test 里（不碰用户的 %LOCALAPPDATA%）。
-SNAPD="build/snap_test"
-rm -rf "$SNAPD"
-scan_fixture() {
-  # 提交必须先看到 started:1 回执：上一次还在跑时接口回 409，
-  # 盲目轮询会读到上一次的 ready 而误判这次扫完了（实测这么错过一次，diff 说没得比）。
-  local ok=0 r=""
-  for attempt in $(seq 1 6); do
-    r=$(curl -s -H "$AUTH" -X POST "$B/api/scan" -d '{"mode":"custom","root":"tests/fixture_data/fixture"}')
-    case "$r" in *started*) ok=1; break;; esac
-    sleep 1
-  done
-  [ "$ok" = "1" ] || { echo "  submit failed: $r" >&2; return 1; }
-  local ph=""
-  for i in $(seq 1 120); do
-    ph=$(curl -s -H "$AUTH" "$B/api/status" | $PY -c "import json,sys;print(json.load(sys.stdin)['phase'])" 2>/dev/null)
-    [ "$ph" = "ready" ] && break
-    sleep 0.5
-  done
-  [ "$ph" = "ready" ]
-}
-scan_fixture
-DIFF0=$(curl -s -H "$AUTH" "$B/api/snap-diff")
-echo "$DIFF0" | grep -q '"ready":0' && ok snap_baseline || bad "snap_baseline($DIFF0)"
-PROBE7="tests/fixture_data/fixture/_snap_probe"
-rm -rf "$PROBE7"; mkdir -p "$PROBE7"
-printf 'snap probe a' > "$PROBE7/a.bin"
-printf 'snap probe b' > "$PROBE7/b.bin"
-head -c 4096 /dev/urandom >> tests/fixture_data/fixture/g/00/f00.dat
-scan_fixture
-curl -s -H "$AUTH" "$B/api/snap-diff" -o build/rt_snapdiff.json
-$PY - <<'PYX' && ok snap_diff || bad snap_diff
-import json
-d = json.load(open("build/rt_snapdiff.json", encoding="utf-8"))
-assert d.get("ready") == 1, d
-assert d["totals"]["delta"] > 0, d["totals"]
-assert d["counts"]["added"] >= 2, d["counts"]                    # 新造的两个文件
-paths = [it["path"] for it in d["items"]]
-assert any("_snap_probe" in p for p in paths), paths             # 新增的要上绑
-assert any("f00.dat" in p for p in paths), paths                 # 变大的也要上绑
-root = paths[0].split("/tests/fixture_data/fixture")[0] + "/tests/fixture_data/fixture"
-assert not any(p.rstrip("/") == root for p in paths), "根本身不该进榜（总量另说）"
-for p in paths:                                                  # 祖先/后代不许重复列
-    for q in paths:
-        if p != q and q.startswith(p.rstrip("/") + "/"): raise AssertionError("榜单里 %s 与 %s 重叠" % (p, q))
-print("  比上次多了 %d 字节；新增 %d 项；榜上 %d 项" % (d["totals"]["delta"], d["counts"]["added"], len(paths)))
-PYX
-rm -rf "$PROBE7" "$SNAPD"
 IDLECODE=$(curl -s -H "$AUTH" -o /dev/null -w "%{http_code}" -X POST "$B/api/trash-idle" -d "{\"path\":\"$PROBE2\"}")
 [ "$IDLECODE" = "202" ] && ok idle_api_202 || bad "idle_api_202($IDLECODE)"
 IC=$(wait_job)
@@ -599,13 +550,22 @@ code, _d = api("/api/pick-folder", {"start": START})
 assert code == 202, code
 hits = wait_dialog(30)
 assert hits, "请求返回 202 但 30 秒内没有任何可见对话框冒出来"
+# ②/③ 共用的收尾循环：发消息 → 等 busy 翻转；迟迟不翻就重发——runner 上对话框可能被
+# 系统悄悄重建过（句柄变了，老句柄上的消息石沉大海，实测撞过一次：状态卡在 waiting）。
+# 每几拍重新枚举一次可见 #32770 再投，直到状态离开 busy 或预算用完。
+def settle(msg, wparam, st_before, tries):
+    st = st_before
+    for i in range(tries):
+        if i % 8 == 0:
+            for h in dialogs():
+                user32.PostMessageW(h, msg, wparam, 0)
+        time.sleep(0.5)
+        _s, st = api("/api/pick-folder-status")
+        if not st["busy"]: break
+    return st
 # ② 模拟点"确认" → 必须把当前目录的路径交回来
 user32.PostMessageW(hits[0], 0x0111, 1, 0)      # WM_COMMAND / IDOK
-st = None
-for _ in range(60):
-    time.sleep(0.5)
-    _s, st = api("/api/pick-folder-status")
-    if not st["busy"]: break
+st = settle(0x0111, 1, None, 60)
 assert st and st["result"] == "picked", st
 assert st["path"].replace("/", chr(92)).lower().rstrip(chr(92)) == START.replace("/", chr(92)).lower().rstrip(chr(92)), st["path"]
 # ③ 再开一次 → 关掉 → 必须是"取消"而不是卡在 waiting（同样轮询等窗口，最多 30 秒）
@@ -613,10 +573,7 @@ api("/api/pick-folder", {"start": ""})
 hits = wait_dialog(30)
 if hits:
     user32.PostMessageW(hits[0], 0x0010, 0, 0)   # WM_CLOSE
-for _ in range(60):
-    time.sleep(0.5)
-    _s, st = api("/api/pick-folder-status")
-    if not st["busy"]: break
+st = settle(0x0010, 0, st, 60)
 assert st["result"] == "cancelled", st
 print("  弹窗/选中/取消 三条都通，拿回的路径 =", st_result if False else "OK")
 PY2
@@ -671,6 +628,9 @@ if $PY tools/test_treemap_api.py --selftest >/dev/null 2>&1; then ok treemap_sel
 kill $SRV 2>/dev/null
 sleep 1
 echo
+# 如实报账给 run_tests.sh：断言条数跟着脚本内容走（快照对比裁撤后从 60 降到实数），
+# 以后增删检查这里自动跟着变——run_tests 不再记死数，避免"账面 60 实际 58"的假绿。
+echo "WEB_CREDITS=$PASS"
 if [ "$FAIL" = "0" ]; then
   echo "WEB ACCEPT PASS ($PASS)"
 else

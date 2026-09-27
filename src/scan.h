@@ -38,7 +38,7 @@ void scan_progress(const Scanner *s, uint64_t *files, uint64_t *dirs, uint64_t *
 void scan_recent(const Scanner *s, char *out, size_t outsz);
 /* 预测量：只枚举指定范围的大小（不建树、不占内存），返回总字节数。
  * 曾经用作网页百分比的分母——后来改成"盘根用卷已用、自定义根用上次快照的根大小"，
- * 因为这趟完整枚举等于把树扫两遍（见 snap_prev_denom）。保留给 CLI/教学参考。 */
+ * 因为这趟完整枚举等于把树扫两遍。保留给 CLI/教学参考。 */
 typedef void (*scan_measure_cb)(void *ctx, uint64_t total_so_far);
 uint64_t scan_measure_root(const char *root_path_utf8, const char *const *excludes_utf8, int n,
                            scan_measure_cb cb, void *cb_ctx);
@@ -62,17 +62,7 @@ int scan_dump_json(const Scanner *s, const char *path_utf8,
                    const DSPair *top_files, int ntf,
                    const DSPair *top_dirs, int ntd,
                    const char *tree_digest);
-/* 快照桥接口（供 snap.c 用，不依赖内部布局） */
 /* 树摘要：DFS 子节点按名升序，每行 "relpath\tsize\n" 的 sha256 hex（malloc） */
 char *scan_tree_digest_hex(const Scanner *s);
-typedef struct {
-    uint64_t size, self;
-    int parent, first_child, next_sib, nchild;
-    unsigned flags; /* 1=dir 2=denied 4=trunc */
-} SnapNode;
-Scanner *scan_build(int n, const SnapNode *nodes, const char *const *names, int root,
-                    uint64_t files, uint64_t dirs, uint64_t denied, uint64_t truncated);
-int scan_export(const Scanner *s, SnapNode **out_nodes, char ***out_names, int *out_root,
-                uint64_t out_stats[4]); /* 返回节点数；两个数组 malloc，free 责任在调用方 */
 
 #endif

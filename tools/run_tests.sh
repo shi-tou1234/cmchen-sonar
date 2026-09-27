@@ -106,24 +106,13 @@ PYEOF
 then ok purge_confined; else bad purge_confined; fi
 if grep -qE "DeleteFileW|RemoveDirectoryW" src/trash.c; then bad trash_only_recycles; else ok trash_only_recycles; fi
 
-say "T7 snapshot diff"
-"$EXE" --snap-save "tests/fixture_data/fixture" build/rtA.dsnk >/dev/null || bad snapA
-$PY - <<'PYEOF' || bad extra_write
-open('tests/fixture_data/fixture/g/00/extra10m.bin','wb').write(b'E'*(10*1024*1024))
-PYEOF
-"$EXE" --snap-save "tests/fixture_data/fixture" build/rtB.dsnk >/dev/null || bad snapB
-"$EXE" --snap-diff build/rtA.dsnk build/rtB.dsnk build/rt_diff.json >/dev/null || bad snap_diff
-if $PY tests/test_snap_check.py build/rt_diff.json >/dev/null 2>&1; then ok snap_check 4; else bad snap_check; fi
-cp build/rtA.dsnk build/rtCorrupt.dsnk
-$PY - <<'PYEOF'
-d=bytearray(open('build/rtCorrupt.dsnk','rb').read()); d[len(d)//2]^=1; open('build/rtCorrupt.dsnk','wb').write(d)
-PYEOF
-"$EXE" --snap-info build/rtCorrupt.dsnk >/dev/null 2>&1
-[ $? -eq 5 ] && ok snap_crc_reject || bad snap_crc_reject
-rm -f tests/fixture_data/fixture/g/00/extra10m.bin
-
 say "T9 web accept"
-if bash tools/accept_web.sh > build/rt_web_accept.log 2>&1; then ok web_accept 60; else tail -60 build/rt_web_accept.log; bad web_accept; fi
+if bash tools/accept_web.sh > build/rt_web_accept.log 2>&1; then
+  N=$(grep -o "WEB_CREDITS=[0-9]*" build/rt_web_accept.log | tail -1 | cut -d= -f2)
+  if [ -n "$N" ] && [ "$N" -gt 0 ]; then ok web_accept "$N"; else bad "web_accept(credits missing)"; fi
+else
+  tail -60 build/rt_web_accept.log; bad web_accept
+fi
 
 # T9c/T9d（应用窗口真开真点）是 Windows 专属：探针 app_probe.py 走 ctypes.windll，
 # CDP 连的是 WebView2 调试口。macOS/Linux 的窗口冒烟在 ci.yml 里另测（xvfb/日志断言）。

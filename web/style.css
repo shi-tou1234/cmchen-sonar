@@ -915,20 +915,6 @@ html.ds-vt-panel .tm-cell rect.tm-f { animation: none !important; }
 /* 总览里的导出按钮（数字仍来自内核 JSON，这里只排版） */
 .ov-tools { display: flex; gap: 8px; margin: 10px 0 0; }
 
-/* ---------- 「跟上次比」表格 ----------
-   别把 seg-g/seg-r（那是分段条的底色）当单元格填充用：画出来是一大块色条，很难看。
-   变化量只用文字颜色表示；长路径允许折行，别截成"D:/项…"；标签列给够宽度免得竖排。 */
-.snap-table td.rk { width: 50px; white-space: nowrap; }
-.snap-table td.pt {
-  /* 覆盖 td.pt 的 max-width:0 + 省略号：那一套是为了排行表单行不换行，
-     但"跟上次比"必须看得见完整路径（用户要照着去处理），所以这里允许折行。 */
-  max-width: none; width: 100%; white-space: normal; overflow: visible; text-overflow: clip;
-  word-break: break-all; font-size: 12.5px; line-height: 1.55;
-}
-.snap-table .d-up { color: var(--green); font-weight: 600; }
-.snap-table .d-down { color: var(--red); font-weight: 600; }
-.snap-table .d-zero { color: var(--ink-3); }
-
 /* ---------- 按需面板（文件夹浏览）：不进目录栏，从空间地图/清单点进来 ---------- */
 .panel-ctx { border-left: 3px solid color-mix(in srgb, var(--gold) 55%, transparent); }
 .panel-ctx .kicker { color: var(--ink-3); letter-spacing: .06em; }

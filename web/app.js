@@ -28,7 +28,13 @@ const TOKEN = (() => {
 const api = (p, opt) => {
   const o = opt ? Object.assign({}, opt) : {};
   o.headers = Object.assign({}, o.headers || {}, TOKEN ? { "X-Ds-Token": TOKEN } : {});
-  return fetch(p, o).then(async (r) => [r, await r.text()]);
+  /* 网络错误就地兜底：fetch 的 TypeError 没人接住会顶到 window.onunhandledrejection，
+   * 把窗口标题改成 ERR:（CI 真点验收实测撞过：高负载 runner 上一个轮询被重置，
+   * 删除全部成功却因为标题带 ERR 被判失败）。转成 ok:0 + "{}"，各调用点走自己
+   * 的"服务没响应"分支；轮询类调用下一拍自然重试。 */
+  return fetch(p, o)
+    .then(async (r) => [r, await r.text()])
+    .catch(() => [{ ok: false, status: 0 }, "{}"]);
 };
 
 function esc(s) {
@@ -51,7 +57,7 @@ function countup(el, target, fmt) {
 
 /* 界面版本：页脚会印出来。用户报问题时让 TA 念一下这行，
  * 就能立刻判断"是不是旧页面 / 旧 exe"——省掉一轮猜谜。 */
-const UI_VERSION = "2.1.0";
+const UI_VERSION = "2.2.0";
 
 /* 醒目横幅：页面和程序对不上（令牌失效 / 旧页面）时必须一眼看见下一步怎么办 */
 function showTopAlert(text) {
@@ -281,7 +287,7 @@ $("custom-pick").onclick = async () => {
  * 点了会说明为什么并把入口指给你——不做"点了没反应"这种死状态。 */
 let curPanel = "scan-entry", prevPanel = "scan-entry";
 /* 目录顺序：判断"往上还是往下走"，栏目切换的进退方向照它来 */
-const PANEL_ORDER = ["scan-entry", "progress-card", "overview", "snap", "tiers", "treemap", "browser", "dups", "recycle"];
+const PANEL_ORDER = ["scan-entry", "progress-card", "overview", "tiers", "treemap", "browser", "dups", "recycle"];
 /* 支持 View Transitions 就交给浏览器做交叉淡入（比手写 CSS 顺），不支持再退回关键帧 */
 const HAS_VT = typeof document.startViewTransition === "function" && !REDUCED;
 if (HAS_VT) document.documentElement.classList.add("ds-vt-ok");
@@ -417,7 +423,7 @@ async function startScan(mode, root) {
   $("prog-stop").disabled = false;
   $("prog-stop").textContent = "停止扫描";
   /* 报告栏目先撤下来（新扫描的数字没出来之前不能看旧的），只留"扫描进行中" */
-  ["overview", "snap", "tiers", "treemap", "dups", "recycle"].forEach((id) => $(id).classList.add("hidden"));
+  ["overview", "tiers", "treemap", "dups", "recycle"].forEach((id) => $(id).classList.add("hidden"));
   $("progress-card").classList.remove("hidden");
   showPanel("progress-card");
   pollStatus();
@@ -547,12 +553,11 @@ async function loadReport() {
   renderOverview(rep, disks);
   renderRecycle(rep);
   renderTreemap(rep);
-  renderSnap();          /* 对比是异步的（要读上次的快照），不挡别的栏目 */
   renderDup(rep);
   renderAdvice(rep);
   renderTiers(rep);
   /* 阅读流顺序：总览 → 清理建议 → 执行建议 → 空间地图 → (下钻/清单) → 重复文件 → 回收站 → 长期 */
-  ["overview", "snap", "tiers", "treemap", "dups", "recycle"].forEach((id) => $(id).classList.remove("hidden"));
+  ["overview", "tiers", "treemap", "dups", "recycle"].forEach((id) => $(id).classList.remove("hidden"));
   $("dups").classList.toggle("hidden", !!rep.skip_dup);   /* 用户选了不找重复 → 本栏不出现 */
   if (lastScan) show("rescan", true);
   /* 目录栏的计数徽标：数字全部来自接口（可清理量 = 三盏灯三档之和） */
@@ -653,63 +658,6 @@ function renderOverview(rep, disks) {
     (rep.stats.truncated ? ` · ${rep.stats.truncated} 个联接/快捷方式已停步` : "") +
     (rep.stats.excluded ? ` · ${rep.stats.excluded} 个系统目录按规则跳过` : "") + `</div>`;
   $("overview-extra").innerHTML = extra;
-}
-
-/* ---------- 跟上次比（这周谁吃掉了 30GB）----------
- * 每次扫描完成后 C 侧自动存一份快照；这里拿"这次 vs 上次"的变化清单。
- * 榜单是 C 侧算的（含"祖先已在榜上就不重复列"的取舍），前端只负责排版。 */
-async function renderSnap() {
-  const lead = $("snap-lead"), body = $("snap-body");
-  const badge = document.querySelector('[data-field="snapcount"]');
-  let d = null;
-  try {
-    const [r, t] = await api("/api/snap-diff");
-    if (!r.ok) throw new Error("接口没通");
-    d = JSON.parse(t);
-  } catch (e) { d = null; }
-  if (!d) {
-    if (lead) lead.textContent = "对比暂时取不到（程序没响应）。";
-    if (body) body.innerHTML = "";
-    return;
-  }
-  if (!d.ready) {
-    if (badge) badge.textContent = "";
-    setBadge("snap", "");
-    if (lead) {
-      lead.textContent = d.reason === "too_big"
-        ? "这次扫描范围太大（节点超过 30 万），为了不往你机器上写一个巨大的快照文件，这次没存。"
-        : "这是第一次扫描——再扫一次（或改天再扫）就能跟这一次比了。";
-    }
-    if (body) body.innerHTML = `<p class="muted" style="font-size:13px;margin:2px 0">每次扫描完成后会自动存一份快照，下一次扫描就能看到「这周谁吃掉了空间」。</p>`;
-    return;
-  }
-  const dlt = d.totals.delta;
-  const txt = dlt === 0 ? "没变" : (dlt > 0 ? "+" : "−") + human(Math.abs(dlt));
-  if (badge) badge.textContent = txt;
-  setBadge("snap", txt);
-  if (lead) {
-    lead.textContent = `跟 ${d.prev_time} 那次比：总量${dlt > 0 ? "多了" : dlt < 0 ? "少了" : "没变"} ${human(Math.abs(dlt))}` +
-      `；新增 ${d.counts.added} 项、变大变小 ${d.counts.changed} 项、消失 ${d.counts.removed} 项。` +
-      "下面只列变化最大的几项（同一个祖先下的不重复列出，免得整榜都是一个文件夹）。";
-  }
-  const kindTag = { added: "新增", removed: "消失", grown: "变大", shrunk: "变小" };
-  let html = `<table class="top-table snap-table"><tr><td class="rk"></td><td class="sz">变化</td><td class="pt">路径</td><td class="sz" style="text-align:right">上次 → 现在</td></tr>`;
-  (d.items || []).forEach((it) => {
-    const cls = it.delta > 0 ? "d-up" : it.delta < 0 ? "d-down" : "d-zero";
-    html += `<tr class="rowlink" data-path="${esc(it.path)}"><td class="rk">${kindTag[it.kind] || ""}</td>` +
-      `<td class="sz ${cls}">${it.delta > 0 ? "+" : it.delta < 0 ? "−" : ""}${human(Math.abs(it.delta))}</td>` +
-      `<td class="pt" title="${esc(it.path)}">${esc(it.path)}</td>` +
-      `<td class="sz" style="text-align:right;white-space:nowrap">${it.prev ? human(it.prev) : "—"} → ${it.now ? human(it.now) : "—"}</td></tr>`;
-  });
-  html += `</table>`;
-  if (!(d.items || []).length) html = `<p class="muted" style="font-size:13px">两次扫描之间没看出变化（大小一模一样）。</p>`;
-  if (d.total_items > (d.shown || 0)) {
-    html += `<p class="muted" style="font-size:12px;margin:6px 0 0">只列了变化最大的 ${d.shown} 项（一共 ${d.total_items} 项有变化）。</p>`;
-  }
-  body.innerHTML = html;
-  body.querySelectorAll("tr.rowlink").forEach((tr) => {
-    tr.onclick = () => browse(tr.dataset.path);
-  });
 }
 
 /* 回收站卡：Shell 查询的系统当前占用 + 本次扫描内看到的 $RECYCLE.BIN 内容 */
@@ -1723,11 +1671,10 @@ const TUT_STEPS = [
     "<p>全程不用懂电脑，拿不准的地方下面几屏逐个讲。</p>" },
   { ico: "📖", title: "报告从左边目录栏读", html:
     "<p>左边那一条<b>目录栏</b>就像书的目录，点哪项只看哪项，不用把整页滚到底：</p>" +
-    "<ol><li><b>01 磁盘总览</b>——三个大数字先看个总；</li>" +
-    "<li><b>02 跟上次比</b>——这周谁吃掉了空间；</li>" +
-    "<li><b>03 清理建议</b>——先清什么、能不能删；</li>" +
-    "<li><b>04 空间地图</b>——谁最占地方，点方块钻进去；</li>" +
-    "<li><b>05 重复文件 / 06 回收站</b>——同一份存了几遍、删掉的东西在哪。</li></ol>" },
+    "<ol><li><b>01 磁盘总览</b>——三个大数字先看个总，想留档就点「导出」；</li>" +
+    "<li><b>02 清理建议</b>——先清什么、能不能删；</li>" +
+    "<li><b>03 空间地图</b>——谁最占地方，点方块钻进去；</li>" +
+    "<li><b>04 重复文件 / 05 回收站</b>——同一份存了几遍、删掉的东西在哪。</li></ol>" },
   { ico: "🚦", title: "记住三盏灯就够了", html:
     "<p><b>🟢 可自动清理</b>：缓存、临时文件，删了能再生——<b>放心删</b>；</p>" +
     "<p><b>🟡 需人工判断</b>：可能是你要的东西——先点「打开位置」<b>亲眼看一眼</b>再定；</p>" +
@@ -1739,7 +1686,7 @@ const TUT_STEPS = [
     "<p>方块太小放不下名字的，点「看这一层的清单」有完整列表。</p>" },
   { ico: "✅", title: "最后一句叮嘱", html:
     "<p>删完的文件都在<b>回收站</b>里——<b>清空回收站才真正释放空间</b>。</p>" +
-    "<p>「跟上次比」每次扫完自动记账，不用你自己记。</p>" +
+    "<p>「01 磁盘总览」的导出里带着这次扫描的<b>用时和速度</b>，想留档就点它。</p>" +
     "<p>以后想再看这套教程：<b>「00 开始体检」→「📖 新手教程」</b>。</p>" },
 ];
 let tutIdx = 0, tutPrevFocus = null;

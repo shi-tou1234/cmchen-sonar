@@ -12,7 +12,6 @@
 #include "rules.h"
 #include "topk.h"
 #include "dedup.h"
-#include "snap.h"
 #include "trash.h"
 #include "purge.h"
 #include "pickdir.h"
@@ -270,6 +269,8 @@ typedef struct {
     char cur[500];
     char recent[1600];             /* 最近条目名（'\n' 分隔），扫描文件流动画用 */
     char *report_cache;            /* 扫描完成后预构建的报告 JSON（/api/report 直接吐它） */
+    volatile int32_t scan_t0_ms;   /* 本次扫描起点（xtick32；导出的"体检数据"用） */
+    volatile uint32_t scan_ms;     /* 目录树扫描段耗时（不含去重） */
     volatile int32_t bye_requested;   /* 页面关闭告别信 → 主循环收到后清理退出 */
     volatile int32_t last_seen;       /* 最近一次页面心跳（epoch 秒；0=尚无页面连过） */
     int roots_total, roots_done;
@@ -689,108 +690,9 @@ static void free_results_locked(void)
     g_srv.report_cache = NULL;
 }
 
-/* ---------- 快照：每次扫完自动存一份，"跟上一次比"就靠它 ----------
- * 存两个文件（每个扫描根一组）：<i>.dsnk 是这次、<i>.prev.dsnk 是上一次；
- * 目录默认在 %LOCALAPPDATA%\cmchen-sonar\snap（验收时用 DS_SNAP_DIR 指到 build/，别碰用户目录）。
- * 为什么有节点上限：DSNK 大小跟节点数成正比，百万文件的盘能写出上百 MB —— 太大就不存，
- * 并在接口里明说这次没存，绝不偷偷写一个巨大的文件到用户机器上。 */
-#define SNAP_MAX_NODES 300000
-
-static void snap_dir(char *out, size_t outsz)
-{
-    char raw[1000];
-    const char *env = getenv("DS_SNAP_DIR");
-    if (env && env[0]) snprintf(raw, sizeof raw, "%s", env);
-    else {
-        const char *la = getenv("LOCALAPPDATA");
-        if (la && la[0]) snprintf(raw, sizeof raw, "%s/cmchen-sonar/snap", la);
-        else snprintf(raw, sizeof raw, "cmchen-sonar-snap");
-    }
-    /* 统一成绝对路径：无论给的是相对还是绝对写法，建目录与存文件都走同一条路 */
-    char *a = abs_path(raw);
-    snprintf(out, outsz, "%s", a ? a : raw);
-    free(a);
-}
-
-/* 扫描线程调（scanning 仍为 1、结果集没人动，所以不用持锁） */
-static void snap_save_all(void)
-{
-    char dir[1100];
-    snap_dir(dir, sizeof dir);
-    int made = xmkdir_p(dir);
-    if (!made) return;   /* 目录建不出来就不写：宁可这次没有快照，也不把文件散到别处 */
-    for (int i = 0; i < g_srv.nscanners && i < 16; i++) {
-        const Scanner *s = g_srv.scanners[i];
-        if (!s || scan_node_count(s) > SNAP_MAX_NODES) continue;
-        char cur[1400], prev[1400], curroot[1400], prevroot[1400];
-        snprintf(cur, sizeof cur, "%s/%d.dsnk", dir, i);
-        snprintf(prev, sizeof prev, "%s/%d.prev.dsnk", dir, i);
-        snprintf(curroot, sizeof curroot, "%s/%d.root", dir, i);
-        snprintf(prevroot, sizeof prevroot, "%s/%d.prev.root", dir, i);
-        if (xstat(cur, NULL, NULL, NULL))
-            xrename_replace(cur, prev);                        /* 上次那份留成 prev */
-        if (xstat(curroot, NULL, NULL, NULL))
-            xrename_replace(curroot, prevroot);                /* 连同"上一份属于哪个根"一起留 */
-        if (snap_save(s, cur) == SNAP_OK) {
-            /* 快照重建出来的树不带根路径（scan_build 没这个字段），所以把"这份快照是哪个根"
-             * 单独写一个旁挂文件——对比时要靠它确认"上次扫的是不是同一个地方"。 */
-            char rootf[1400];
-            snprintf(rootf, sizeof rootf, "%s/%d.root", dir, i);
-            FILE *rf = xfile_fopen(rootf, "wb");
-            if (rf) {
-                const char *ra = scan_abspath(s);
-                if (ra) fputs(ra, rf);
-                fclose(rf);
-            }
-        }
-    }
-    /* 陈旧高索引自清：先扫过三个盘（0/1/2）再只扫一个自定义目录时，1.*、2.* 既没人轮转
-     * 也没人读——"每根最多两份"的承诺只覆盖了当前根数以内，这里把多出来的索引删干净，
-     * 不给用户机器留一份永远滞留的旧快照。 */
-    for (int i = g_srv.nscanners; i < 16; i++) {
-        static const char *SUF[4] = { ".dsnk", ".prev.dsnk", ".root", ".prev.root" };
-        for (int k = 0; k < 4; k++) {
-            char p[1400];
-            snprintf(p, sizeof p, "%s/%d%s", dir, i, SUF[k]);
-            purge_housekeeping_delete(p);
-        }
-    }
-}
-
 static void report_build_locked(SB *out);   /* 定义在下方：扫描线程发布 ready 前预构建 */
 
 /* 后文才定义、扫描线程就要用的两个路径工具：先声明 */
-static char *abs_disp(const char *p);
-static int same_path_ci(const char *a, const char *b);
-
-/* 自定义根的进度分母：拿"上一次完成的这份快照"（<idx>.dsnk + <idx>.root）的根大小当估计。
- * 没有可比快照（第一次扫 / 换了地方 / 节点超限没存）就返回 0——前端退化成
- * "已看 X 字节 + 速度"的不定进度。为什么不再跑 scan_measure_root：那是把整棵目录树
- * 完整枚举第二遍（只为给百分比配个分母），比建树遍本身还重，冷盘上等于耗时翻倍；
- * 一个"上次扫过的估计值"足够撑起百分比，且首次扫描如实说"估不了"而不编数字。 */
-static uint64_t snap_prev_denom(const char *root_utf8, int idx)
-{
-    char dir[1100], rootf[1400], dsnkf[1400];
-    snap_dir(dir, sizeof dir);
-    snprintf(rootf, sizeof rootf, "%s/%d.root", dir, idx);
-    snprintf(dsnkf, sizeof dsnkf, "%s/%d.dsnk", dir, idx);
-    char ro[1400];
-    ro[0] = 0;
-    FILE *rf = xfile_fopen(rootf, "rb");
-    if (rf) { size_t got = fread(ro, 1, sizeof ro - 1, rf); ro[got] = 0; fclose(rf); }
-    if (!ro[0]) return 0;
-    char *rn = abs_disp(root_utf8);
-    int same = rn && same_path_ci(ro, rn);
-    free(rn);
-    if (!same) return 0;                       /* 上次扫的不是这个地方：没有可比的分母 */
-    int err = 0;
-    Scanner *s = snap_load(dsnkf, &err);
-    if (!s) return 0;
-    const Node *rn2 = scan_node(s, scan_root(s));
-    uint64_t v = rn2 ? rn2->size : 0;
-    scan_free(s);
-    return v;
-}
 
 /* 页面关闭后的自动清理：释放全部运行态 + 移除约定的临时目录（本程序平时零临时文件，
  * 此处是保险丝）。返回后主循环 break，进程正常退出。 */
@@ -867,6 +769,8 @@ static void *scan_thread(void *arg)
     g_srv.roots_done = 0;
     g_srv.files = g_srv.bytes = 0;
     g_srv.bytes_total = 0;
+    g_srv.scan_t0_ms = (int32_t)xtick32_ms();
+    g_srv.scan_ms = 0;
     xmutex_unlock(&g_srv.lock);
     dup_set_cancel(&g_srv.stop_req);  /* 去重阶段也认停止要求（它才是最慢的一步） */
 
@@ -883,10 +787,10 @@ static void *scan_thread(void *arg)
             if (rl == 2 || (rl == 3 && (rp[2] == '/' || rp[2] == 92)))
                 if ((rp[0] >= 'A' && rp[0] <= 'Z') || (rp[0] >= 'a' && rp[0] <= 'z'))
                     if (rp[1] == ':') is_drive_root = 1;
+            /* 02 跟上次比裁撤后没有"上次快照"可当估计：自定义根的分母取 0，
+             * 前端退化成"已看 X 字节 + 速度"的不定进度（盘根仍用卷已用字节）。 */
             if (is_drive_root) {
                 xvolume_used(plan->roots[i], &denom);   /* 拿不到就 0 → 前端退化，同旧行为 */
-            } else {
-                denom = snap_prev_denom(plan->roots[i], i);
             }
         }
         xmutex_lock(&g_srv.lock);
@@ -949,6 +853,7 @@ static void *scan_thread(void *arg)
             prev_bytes += b;
         }
     }
+    g_srv.scan_ms = (uint32_t)(xtick32_ms() - (uint32_t)g_srv.scan_t0_ms);
     status_set("dedup", NULL);
     /* 可选跳过去重（整盘时最慢的一步，勾选后直接出报告） */
     {
@@ -959,8 +864,7 @@ static void *scan_thread(void *arg)
         if (skip) {
             SB cache; cache.buf = NULL; cache.len = cache.cap = 0;
             report_build_locked(&cache);
-            snap_save_all();                     /* 顺手存快照：下次扫描就能"跟上一次比" */
-            publish_finish(&cache);
+                publish_finish(&cache);
             return NULL;
         }
     }
@@ -981,7 +885,6 @@ static void *scan_thread(void *arg)
     {
         SB cache; cache.buf = NULL; cache.len = cache.cap = 0;
         report_build_locked(&cache);
-        snap_save_all();                     /* 顺手存快照：下次扫描就能"跟上一次比" */
         publish_finish(&cache);
     }
     return NULL;
@@ -1399,194 +1302,6 @@ static void fill_holders(const char *path_abs, char *out, size_t outsz)
     }
 }
 
-/* GET /api/snap-diff：跟"上一次扫描"比。
- * 每个扫描根一组快照文件；这里逐个和上一次的快照对比，合并成一张"变化最大的 N 项"清单。
- * 榜单规则：按 |变化量| 从大到小，并且**祖先已经在榜上的项不再单列**
- * （否则 C:\ 和 C:\Users 会把整张榜占满，用户什么也看不出来）。 */
-static int same_path_ci(const char *a, const char *b)
-{
-    if (!a || !b) return 0;
-    while (*a && *b) {
-        char ca = (*a == '\\') ? '/' : *a;
-        char cb = (*b == '\\') ? '/' : *b;
-        if (ca >= 'A' && ca <= 'Z') ca += 32;
-        if (cb >= 'A' && cb <= 'Z') cb += 32;
-        if (ca != cb) return 0;
-        a++; b++;
-    }
-    return *a == 0 && *b == 0;
-}
-
-/* 展示用绝对路径：快照里存的是"启动时给的那个写法"，可能是相对路径；
- * 统一成绝对路径再比较/展示，顺带把 E:、e:/、E:\ 这类写法差异也容掉。 */
-static char *abs_disp(const char *p)
-{
-    char *a = abs_path(p);
-    if (!a) return NULL;
-    for (char *q = a; *q; q++) { if (*q == '\\') *q = '/'; }
-    return a;
-}
-
-typedef struct { char *path; uint64_t now, prev; } DiffIt;
-
-static int cmp_diffit(const void *x, const void *y)
-{
-    const DiffIt *a = (const DiffIt *)x, *b = (const DiffIt *)y;
-    uint64_t da = a->now > a->prev ? a->now - a->prev : a->prev - a->now;
-    uint64_t db = b->now > b->prev ? b->now - b->prev : b->prev - b->now;
-    if (da != db) return da > db ? -1 : 1;
-    size_t la = strlen(a->path), lb = strlen(b->path);
-    if (la != lb) return la > lb ? -1 : 1;      /* 同票：更深（更具体）的排前面 */
-    return strcmp(a->path, b->path);
-}
-
-static void diffit_push(DiffIt **v, int *n, int *cap, char *path, uint64_t now, uint64_t prev)
-{
-    if (*n >= *cap) {
-        int nc = *cap ? *cap * 2 : 256;
-        DiffIt *p = (DiffIt *)realloc(*v, (size_t)nc * sizeof(DiffIt));
-        if (!p) { free(path); return; }
-        *v = p; *cap = nc;
-    }
-    (*v)[*n].path = path;
-    (*v)[*n].now = now;
-    (*v)[*n].prev = prev;
-    (*n)++;
-}
-
-static void emit_snap_diff(SB *out)
-{
-    char dir[1100];
-    snap_dir(dir, sizeof dir);
-    DiffIt *its = NULL;
-    int nit = 0, icap = 0, nroots = 0, nskip = 0, nloadfail = 0, nmismatch = 0;
-    int cnt_add = 0, cnt_chg = 0, cnt_rm = 0;
-    uint64_t tot_now = 0, tot_prev = 0;
-    char prev_time[64] = "";
-    for (int i = 0; i < g_srv.nscanners && i < 16; i++) {
-        const Scanner *now = g_srv.scanners[i];
-        if (!now) continue;
-        if (scan_node_count(now) > SNAP_MAX_NODES) { nskip++; continue; }
-        char prevf[1400];
-        snprintf(prevf, sizeof prevf, "%s/%d.prev.dsnk", dir, i);
-        /* 上一次的根跟这次不一样（比如上次扫的是别的盘）就不比，免得报一堆假"新增"；
-         * 为什么没得比会如实写进结果里——用户看到空榜时至少知道原因。 */
-        int err = 0;
-        Scanner *old = snap_load(prevf, &err);
-        if (!old) {
-            if (err == SNAP_CRC || err == SNAP_FORMAT) {
-                /* 半截/损坏的快照（写到一半被强杀）：就地自愈删掉——留着它每轮都报
-                 * loadfail，下一轮存快照时还会被轮转成"上一份"继续传染。
-                 * 物理删除统一走 purge.c 的内部清理入口（全工程的物理删除 API 只许在那一个文件里）。 */
-                char rootf[1400];
-                snprintf(rootf, sizeof rootf, "%s/%d.prev.root", dir, i);
-                purge_housekeeping_delete(prevf);
-                purge_housekeeping_delete(rootf);
-            }
-            nloadfail++;
-            continue;
-        }
-        /* 根不一样（比如上次扫的是别的盘）就别比，免得报一堆假"新增" */
-        {
-            char rootf[1400], ro[1400];
-            snprintf(rootf, sizeof rootf, "%s/%d.prev.root", dir, i);
-            ro[0] = 0;
-            FILE *rf = xfile_fopen(rootf, "rb");
-            if (rf) { size_t got = fread(ro, 1, sizeof ro - 1, rf); ro[got] = 0; fclose(rf); }
-            char *rn2 = abs_disp(scan_abspath(now));
-            int same = ro[0] && same_path_ci(ro, rn2);
-            free(rn2);
-            if (!same) { nmismatch++; scan_free(old); continue; }
-        }
-        if (!prev_time[0]) {
-            struct tm mt;
-            if (xfile_mtime(prevf, &mt)) {
-                snprintf(prev_time, sizeof prev_time, "%04d-%02d-%02d %02d:%02d",
-                         mt.tm_year + 1900, mt.tm_mon + 1, mt.tm_mday, mt.tm_hour, mt.tm_min);
-            }
-        }
-        SnapChange *ad = NULL, *ch = NULL, *rm = NULL;
-        int na = 0, nc = 0, nr = 0;
-        if (snap_compare(old, now, &ad, &na, &ch, &nc, &rm, &nr) == SNAP_OK) {
-            nroots++;
-            cnt_add += na; cnt_chg += nc; cnt_rm += nr;
-            char *root = abs_disp(scan_abspath(now));   /* 展示统一绝对路径 */
-            const char *fmt[3] = { "ch", "ad", "rm" };
-            (void)fmt;
-            /* 根本身不进榜：它的变化量就是总量变化，已经在 totals 里说过了 */
-            for (int k = 0; k < nc; k++) {
-                if (!ch[k].path[0]) continue;
-                diffit_push(&its, &nit, &icap, fs_path_join(root, ch[k].path), ch[k].size, ch[k].prev);
-            }
-            for (int k = 0; k < na; k++) {
-                if (!ad[k].path[0]) continue;
-                diffit_push(&its, &nit, &icap, fs_path_join(root, ad[k].path), ad[k].size, 0);
-            }
-            for (int k = 0; k < nr; k++) {
-                if (!rm[k].path[0]) continue;
-                diffit_push(&its, &nit, &icap, fs_path_join(root, rm[k].path), 0, rm[k].prev);
-            }
-            free(root);
-            int rn = scan_root(now), ro = scan_root(old);
-            tot_now += scan_node(now, rn) ? scan_node(now, rn)->size : 0;
-            tot_prev += scan_node(old, ro) ? scan_node(old, ro)->size : 0;
-        }
-        for (int k = 0; k < na; k++) free(ad[k].path);
-        for (int k = 0; k < nc; k++) free(ch[k].path);
-        for (int k = 0; k < nr; k++) free(rm[k].path);
-        free(ad); free(ch); free(rm);
-        scan_free(old);
-    }
-    char num[320];
-    if (!nroots) {
-        sb_add(out, "{\"ready\":0,\"reason\":");
-        sb_json_str(out, nskip ? "too_big" : "first");
-        snprintf(num, sizeof num, ",\"skipped\":%d,\"noscanners\":%d,\"mismatch\":%d,\"loadfail\":%d}",
-                 nskip, g_srv.nscanners, nmismatch, nloadfail);
-        sb_add(out, num);
-        free(its);
-        return;
-    }
-    qsort(its, (size_t)nit, sizeof(DiffIt), cmp_diffit);
-    /* 榜单：祖先已经在榜上就跳过（C:\ 与 C:\Users 不该同时出现） */
-    int shown = 0, maxshow = 12;
-    char *kept[64];
-    int nkept = 0;
-    sb_add(out, "{\"ready\":1,\"prev_time\":");
-    sb_json_str(out, prev_time);
-    snprintf(num, sizeof num,
-             ",\"totals\":{\"now\":%llu,\"prev\":%llu,\"delta\":%lld},\"counts\":{\"added\":%d,\"changed\":%d,\"removed\":%d},\"roots\":%d,\"items\":[",
-             (unsigned long long)tot_now, (unsigned long long)tot_prev,
-             (long long)((int64_t)tot_now - (int64_t)tot_prev), cnt_add, cnt_chg, cnt_rm, nroots);
-    sb_add(out, num);
-    for (int i = 0; i < nit && shown < maxshow; i++) {
-        size_t li = strlen(its[i].path);
-        if (its[i].path[0] == 0) continue;                 /* 根本身不列（总量在 totals 里） */
-        int covered = 0;
-        for (int k = 0; k < nkept && !covered; k++) {
-            size_t lk = strlen(kept[k]);
-            if (lk == li && _stricmp(its[i].path, kept[k]) == 0) covered = 1;                  /* 同一个 */
-            else if (lk < li && its[i].path[lk] == '/' && _strnicmp(its[i].path, kept[k], lk) == 0) covered = 1; /* 祖先在榜 */
-            else if (li < lk && kept[k][li] == '/' && _strnicmp(kept[k], its[i].path, li) == 0) covered = 1;     /* 后代在榜 */
-        }
-        if (covered || nkept >= 64) continue;
-        kept[nkept++] = its[i].path;
-        if (shown) sb_add(out, ",");
-        sb_add(out, "{\"path\":");
-        sb_json_str(out, its[i].path);
-        int64_t d = (int64_t)its[i].now - (int64_t)its[i].prev;
-        snprintf(num, sizeof num, ",\"now\":%llu,\"prev\":%llu,\"delta\":%lld,\"kind\":\"%s\"}",
-                 (unsigned long long)its[i].now, (unsigned long long)its[i].prev, (long long)d,
-                 its[i].prev == 0 ? "added" : (its[i].now == 0 ? "removed" : (d > 0 ? "grown" : "shrunk")));
-        sb_add(out, num);
-        shown++;
-    }
-    snprintf(num, sizeof num, "],\"shown\":%d,\"total_items\":%d}", shown, nit);
-    sb_add(out, num);
-    for (int i = 0; i < nit; i++) free(its[i].path);
-    free(its);
-}
-
 /* 文件夹的灯：走一遍它内部的文件，按大小累计三档的占比，取最大的那一档（预算内）。
  * 为什么这么做：一次扫描的根下面几乎全是文件夹——如果文件夹一律中性色，地图上就完全
  * 看不到"能不能删"这件事（用户看到的只是一片灰）。给文件夹标出"里面主要是什么"，地图
@@ -1937,6 +1652,14 @@ static void report_build_locked(SB *out)
              (unsigned long long)denied, (unsigned long long)truncated, (unsigned long long)excluded,
              (unsigned long long)total);
     sb_add(out, num);
+    /* 体检数据：本次扫描用时（目录树段 / 含去重的总时长）。导出的 Markdown/CSV 里
+     * 会带上这一节——"这次扫了多少、多快"是内核算的，前端只排版。 */
+    {
+        uint32_t total_ms = (uint32_t)(xtick32_ms() - (uint32_t)g_srv.scan_t0_ms);
+        snprintf(num, sizeof num, ",\"scan\":{\"ms\":%u,\"total_ms\":%u}",
+                 (unsigned)g_srv.scan_ms, (unsigned)total_ms);
+        sb_add(out, num);
+    }
 
     /* Top-K：每根取 20，合并排序取 20 */
     TopEnt *tf = (TopEnt *)malloc((size_t)g_srv.nscanners * TOPK * sizeof(TopEnt));
@@ -2552,15 +2275,6 @@ int web_serve(int port, const char *autostart_root_utf8)
                     handle_list(cs, query);
                 } else if (!strcmp(path, "/api/treemap") && is_get) {
                     handle_treemap(cs, query);
-                } else if (!strcmp(path, "/api/snap-diff") && is_get) {
-                    SB out; out.buf = NULL; out.len = out.cap = 0;
-                    if (strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0) {
-                        sb_add(&out, "{\"ready\":0,\"reason\":\"noready\"}");
-                        send_json_sb(cs, 200, &out);
-                    } else {
-                        emit_snap_diff(&out);
-                        send_json_sb(cs, 200, &out);
-                    }
                 } else if (!strcmp(path, "/api/recycle") && is_get) {
                     SB out; out.buf = NULL; out.len = out.cap = 0;
                     emit_recycle(&out);

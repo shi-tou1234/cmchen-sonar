@@ -147,11 +147,6 @@ NAV_JS = r"""
   // 计数徽标：报告出来之后目录栏上应该有几项带着数（徽标空了不会影响别的功能，所以必须专门盯）
   out.badges = items.filter(b => ((b.querySelector(".badge") || {}).textContent || "").trim()).length;
   if (out.badges < 4) out.sweep.push("目录栏徽标几乎全是空的（只有 " + out.badges + " 项有数）");
-  // "跟上次比"这一栏：必须有话说——要么给出对比结果，要么说清为什么还没有（空白=用户看不懂）
-  for (let i = 0; i < 30 && !((document.querySelector("#snap-lead") || {}).textContent || "").trim(); i++) await sleep(200);
-  const snapLead = document.querySelector("#snap-lead");
-  out.snapLead = snapLead ? snapLead.textContent.trim().slice(0, 36) : null;
-  if (!snapLead || !snapLead.textContent.trim()) out.sweep.push("「跟上次比」这一栏一个字都没有（用户不知道有没有得比）");
 
   // 扫描结语：总览顶上那句"本次可清…"必须有内容（它是用户最先看到的一句结论）
   const concl = document.querySelector("#ov-conclusion");
@@ -164,7 +159,7 @@ NAV_JS = r"""
     const md = (typeof exportMd === "function" && typeof lastReport === "object" && lastReport) ? exportMd(lastReport) : "";
     const csv = (typeof exportCsv === "function" && lastReport) ? exportCsv(lastReport) : "";
     const mdOK = md.length > 200 && md.indexOf("cmchen Sonar 扫描报告") >= 0 && md.indexOf("三盏灯") >= 0
-      && md.indexOf("重复文件") >= 0 && md.indexOf("占地方最大的") >= 0;
+      && md.indexOf("重复文件") >= 0 && md.indexOf("占地方最大的") >= 0 && md.indexOf("体检数据") >= 0;
     const csvOK = csv.length > 100 && csv.indexOf("区段,项目") >= 0 && csv.split("\n").length >= 5;
     out.exportBytes = [md.length, csv.length];
     if (!mdOK) out.sweep.push("导出的 Markdown 内容不对（缺段落）");

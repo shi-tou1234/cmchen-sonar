@@ -67,6 +67,24 @@
     return s;
   }
 
+  /* 扫描体检数据段（导出用）：用时、整体速度、文件/文件夹规模。
+   * 数字全部来自内核 JSON（rep.scan.ms/total_ms + rep.stats）；缺字段就如实说"未记录"。
+   * total_ms 含找重复文件的时间（勾了"同时找重复文件"才有），速度按总时长算，不掺水分。 */
+  function scanStats(rep) {
+    const sc = rep.scan || {};
+    const st = rep.stats || {};
+    /* 计时器精度约 15ms：小目录可能取到 0，如实写"不到 1 秒"而不是"0 毫秒" */
+    const fmtMs = (ms) => (ms >= 1000 ? (ms / 1000).toFixed(1) + " 秒" : (ms > 0 ? ms + " 毫秒" : "不到 1 秒"));
+    const speed = (sc.total_ms > 0 && st.total_size > 0) ? st.total_size / (sc.total_ms / 1000) : 0;
+    return {
+      used: sc.total_ms != null ? fmtMs(sc.total_ms) : "未记录",
+      scanUsed: sc.ms != null ? fmtMs(sc.ms) : "未记录",
+      speedText: speed > 0 ? speedLine(speed) : "未记录",
+      files: st.files != null ? st.files.toLocaleString() : "未记录",
+      dirs: st.dirs != null ? st.dirs.toLocaleString() : "未记录",
+    };
+  }
+
   /* ---------- 导出扫描结果（Markdown / CSV）----------
    * 数字全部来自 C 内核算出的报告 JSON（这里只做排版，不编任何数字）。
    * 为什么要它：写报告、交给别人看、留档——截图不如一份能粘进文档的表。 */
@@ -80,6 +98,17 @@
     if (rep.stats.denied || rep.stats.truncated || rep.stats.excluded) {
       L.push(`- 跳过的：${rep.stats.denied} 处无权限 · ${rep.stats.truncated} 个联接/快捷方式 · ${rep.stats.excluded} 个系统目录按规则跳过`);
     }
+    const stx = scanStats(rep);
+    L.push(`- 本次扫描用时：${stx.scanUsed}（含找重复：${stx.used}） · 整体速度：约 ${stx.speedText}`);
+    L.push("", "## 体检数据（这次扫描本身跑得怎么样）", "");
+    L.push("| 指标 | 数值 |");
+    L.push("|---|---|");
+    L.push(`| 扫描用时（目录树） | ${stx.scanUsed} |`);
+    L.push(`| 总用时（含找重复） | ${stx.used} |`);
+    L.push(`| 整体速度 | 约 ${stx.speedText} |`);
+    L.push(`| 文件数 | ${stx.files} |`);
+    L.push(`| 文件夹数 | ${stx.dirs} |`);
+    L.push(`| 扫描合计 | ${human(rep.stats.total_size)} |`);
     L.push("", "## 结论", "");
     L.push(ovConclusion(g.total, y.total, r.total, rep.dup_waste || 0).replace(/<\/?b>/g, ""));
     L.push("", "## 三盏灯（能不能删）", "");
@@ -117,6 +146,13 @@
     const esc2 = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
     const L = ["区段,项目,大小(字节),大小,位置数,备注"];
     L.push(["总览", "扫描合计", rep.stats.total_size, human(rep.stats.total_size), "", rep.roots.join(" ")].map(esc2).join(","));
+    {
+      const stx = scanStats(rep);
+      const sp = (stx.speedText === "未记录") ? "" : stx.speedText;
+      L.push(["体检数据", "扫描用时（目录树）", "", stx.scanUsed, "", ""].map(esc2).join(","));
+      L.push(["体检数据", "总用时（含找重复）", "", stx.used, "", ""].map(esc2).join(","));
+      L.push(["体检数据", "整体速度", "", sp, "", "按总时长折算"].map(esc2).join(","));
+    }
     const tiers = [["🟢 可自动清理", rep.tiers.green], ["🟡 需人工判断", rep.tiers.yellow], ["🔴 谨慎清理", rep.tiers.red]];
     tiers.forEach(([nm, t]) => {
       L.push(["三盏灯", nm, t.total, human(t.total), (t.items || []).length, ""].map(esc2).join(","));
@@ -142,6 +178,7 @@
     etaText: etaText,
     speedText: speedText,
     ovConclusion: ovConclusion,
+    scanStats: scanStats,
     exportMd: exportMd,
     exportCsv: exportCsv,
   };

@@ -10,7 +10,6 @@
 #include "dedup.h"
 #include "rules.h"
 #include "trash.h"
-#include "snap.h"
 #include "plan.h"
 #include "webserver.h"
 #include "webassets.h"
@@ -118,36 +117,6 @@ int main(int argc, char **argv)
             }
             scan_free(s);
         }
-    } else if (a.argc >= 4 && strcmp(a.argv[1], "--snap-save") == 0) {
-        Scanner *s = scan_begin(a.argv[2]);
-        if (!s) { printf("SCAN_FAIL oom\n"); rc = 1; }
-        else {
-            while (!scan_done(s)) scan_step_ms(s, 5000);
-            rc = snap_save(s, a.argv[3]) == SNAP_OK ? 0 : 1;
-            printf("%s\n", rc ? "SNAP_SAVE_FAIL" : "SNAP_SAVE_OK");
-            scan_free(s);
-        }
-    } else if (a.argc >= 3 && strcmp(a.argv[1], "--snap-info") == 0) {
-        int err = 0;
-        Scanner *s = snap_load(a.argv[2], &err);
-        if (!s) {
-            printf("SNAP_LOAD_FAIL err=%d (%s)\n", err, err == SNAP_CRC ? "CRC" : err == SNAP_FORMAT ? "FORMAT" : "IO");
-            rc = 5;
-        } else {
-            printf("SNAP_OK nodes=%d files=%llu total=%llu\n", scan_node_count(s),
-                   (unsigned long long)0, (unsigned long long)scan_node(s, scan_root(s))->size);
-            scan_free(s);
-        }
-    } else if (a.argc >= 5 && strcmp(a.argv[1], "--snap-diff") == 0) {
-        int e1 = 0, e2 = 0;
-        Scanner *s1 = snap_load(a.argv[2], &e1);
-        Scanner *s2 = s1 ? snap_load(a.argv[3], &e2) : NULL;
-        if (!s1 || !s2) { printf("SNAP_LOAD_FAIL %d %d\n", e1, e2); rc = 5; }
-        else {
-            rc = snap_diff_json(s1, s2, a.argv[4]) == SNAP_OK ? 0 : 1;
-            printf("%s\n", rc ? "DIFF_FAIL" : "DIFF_OK");
-            scan_free(s1); scan_free(s2);
-        }
     } else if (a.argc >= 3 && strcmp(a.argv[1], "--trash") == 0) {
         char msg[300];
         int r = ds_trash_ex(a.argv[2], msg, sizeof msg);
@@ -197,7 +166,7 @@ int main(int argc, char **argv)
             scan_free(s);
         }
     } else {
-        printf("usage: --dump-json|--dup-json <root> <out> | --plan <full|quick|custom> [--root PATH] | --serve [--port N] [--root PATH] | --tiers-json|--snap-*|--trash <path>|--assets-info\n");
+        printf("usage: --dump-json|--dup-json <root> <out> | --plan <full|quick|custom> [--root PATH] | --serve [--port N] [--root PATH] | --tiers-json|--trash <path>|--assets-info\n");
         rc = 2;
     }
     fflush(stdout);
