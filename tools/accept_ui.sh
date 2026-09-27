@@ -63,8 +63,9 @@ if [ -n "$IS_WIN" ]; then UDD="$(cygpath -w "$PWD/$PROFILE")"; else UDD="$PWD/$P
   --user-data-dir="$UDD" about:blank >/dev/null 2>&1 &
 sleep 3
 
-$PY tools/uitest_cdp.py "$PORT" "$TOKEN" "$CDP"
+$PY tools/uitest_cdp.py "$PORT" "$TOKEN" "$CDP" > build/_ui_cdp.log 2>&1
 RC=$?
+cat build/_ui_cdp.log
 
 echo "--- 磁盘复核 ---"
 GONE=1
@@ -72,7 +73,11 @@ GONE=1
 [ "$GONE" = "1" ] && echo "temp 目录已消失 ✓" || echo "temp 目录还在 ✗"
 if [ -n "$IS_WIN" ]; then taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
 else kill $SRV 2>/dev/null; pkill -x cmchen-sonar >/dev/null 2>&1 || true; fi
+# 如实报账给 run_tests.sh：磁盘复核 1 项 + uitest 实报的叶子判据数（11）。
+# 旧口径记死 13，和判据实际条数对不上；条数变了这里自动跟着走。
+UA=$(grep -o "UITEST_ASSERTIONS=[0-9]*" build/_ui_cdp.log | tail -1 | cut -d= -f2)
 if [ "$RC" = "0" ] && [ "$GONE" = "1" ]; then
+  echo "UIC_CREDITS=$((1 + ${UA:-0}))"
   echo "UI ACCEPT PASS"
   exit 0
 fi

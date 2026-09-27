@@ -586,29 +586,35 @@ def dialogs():
     user32.EnumWindows(P(cb), 0)
     return out
 
-# ① 提交 → 窗口必须真的出现
+# ① 提交 → 窗口必须真的出现（CI 虚拟机慢：固定 sleep 2.5s 在 runner 上等到过一次红灯
+#    ——202 收了但对话框还没冒头。改成轮询等它出现，最多 30 秒）
+def wait_dialog(deadline_s):
+    end = time.time() + deadline_s
+    while time.time() < end:
+        hits = dialogs()
+        if hits: return hits
+        time.sleep(0.4)
+    return []
 code, _d = api("/api/pick-folder", {"start": START})
 assert code == 202, code
-time.sleep(2.5)
-hits = dialogs()
-assert hits, "请求返回 202 但没有任何可见对话框冒出来"
+hits = wait_dialog(30)
+assert hits, "请求返回 202 但 30 秒内没有任何可见对话框冒出来"
 # ② 模拟点"确认" → 必须把当前目录的路径交回来
 user32.PostMessageW(hits[0], 0x0111, 1, 0)      # WM_COMMAND / IDOK
 st = None
-for _ in range(30):
-    time.sleep(0.4)
+for _ in range(60):
+    time.sleep(0.5)
     _s, st = api("/api/pick-folder-status")
     if not st["busy"]: break
 assert st and st["result"] == "picked", st
 assert st["path"].replace("/", chr(92)).lower().rstrip(chr(92)) == START.replace("/", chr(92)).lower().rstrip(chr(92)), st["path"]
-# ③ 再开一次 → 关掉 → 必须是"取消"而不是卡在 waiting
+# ③ 再开一次 → 关掉 → 必须是"取消"而不是卡在 waiting（同样轮询等窗口，最多 30 秒）
 api("/api/pick-folder", {"start": ""})
-time.sleep(2.0)
-hits = dialogs()
+hits = wait_dialog(30)
 if hits:
     user32.PostMessageW(hits[0], 0x0010, 0, 0)   # WM_CLOSE
-for _ in range(30):
-    time.sleep(0.4)
+for _ in range(60):
+    time.sleep(0.5)
     _s, st = api("/api/pick-folder-status")
     if not st["busy"]: break
 assert st["result"] == "cancelled", st

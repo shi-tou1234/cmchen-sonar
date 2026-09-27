@@ -45,7 +45,14 @@ if echo "$OUT" | grep -q '"app_window": true'; then
   echo "$OUT" | grep -q '"painted": true' && ok app_ui_painted || bad app_ui_painted
   echo "$OUT" | grep -q '"console_visible": false' && ok console_hidden || bad console_hidden
   sleep 2
-  if kill -0 "$APP" 2>/dev/null; then bad app_exits_on_close; else ok app_exits_on_close; fi
+  # CI 虚拟机慢：关窗消息送达、进程退场都可能晚于本地好几秒——固定 sleep 后一锤定音
+  # 在 runner 上等到过一次红灯。改成轮询：最多再等 15 秒，退干净了算过，等满还在才 FAIL。
+  GONE=0
+  for i in $(seq 1 50); do
+    if ! kill -0 "$APP" 2>/dev/null; then GONE=1; break; fi
+    sleep 0.3
+  done
+  if [ "$GONE" = "1" ]; then ok app_exits_on_close; else bad app_exits_on_close; fi
 elif grep -q "APP_FALLBACK" build/_app.log; then
   ok app_window_up   # 这台机器没有 WebView2 内核：按设计回退到浏览器，不算失败
   echo "      （本机没有 WebView2 内核，已按设计回退到浏览器打开）"
@@ -55,5 +62,8 @@ else
 fi
 
 taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
+# 如实报账给 run_tests.sh：满跑 5 项；本机没有 WebView2 内核走浏览器回退时只有
+# app_window_up 那 1 项——回退机器不再冒领没跑过的 4 项（旧口径记死 5，同类假绿）。
+echo "APPC_CREDITS=$PASS"
 echo
 if [ "$FAIL" = "0" ]; then echo "APP ACCEPT PASS ($PASS)"; else echo "APP ACCEPT FAILED: $FAIL (pass=$PASS)"; exit 1; fi

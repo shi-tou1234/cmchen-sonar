@@ -67,28 +67,49 @@ try:
 except Exception as e:
     print("DIAG ps failed:", repr(e))
 PYDIAG
-[ -n "$PORT" ] && ok debug_port_on || bad debug_port_on
-sleep 2
-UIOUT=build/_appui_result.json
-$PY tools/uitest_cdp.py 0 "" "$PORT" --app-mode > "$UIOUT" 2>&1
-RC=$?
-tail -20 "$UIOUT"
-CDP_SKIP=0
-if [ "$RC" != "0" ] && grep -q "连不上调试端口" "$UIOUT"; then
+# 调试口"真开没开"不再看日志自述——直接探：/json/list 里得真的有页面。
+# 旧判据（日志里出现了端口号）是"意图"，和后面"真点"一强一弱，出过假绿：
+# 口没开、日志照写、debug_port_on 照 PASS、点击段全没验成就收工。
+# 现在 debug_port_on PASS = 口真的开着、页面真的在；探不通就走降级，不矛盾。
+CAP=$($PY - "$PORT" <<'PYCAP'
+import json, sys, time, urllib.request
+for _ in range(6):          # 页面注册有先后：探 6 次 × 1s
+    try:
+        lst = json.load(urllib.request.urlopen("http://localhost:%s/json/list" % sys.argv[1], timeout=3))
+        if [t for t in lst if t.get("type") == "page"]:
+            print("OK"); sys.exit(0)
+    except Exception:
+        pass
+    time.sleep(1)
+print("DOWN")
+PYCAP
+)
+if [ "$CAP" = "OK" ]; then
+  ok debug_port_on
+  UIOUT=build/_appui_result.json
+  $PY tools/uitest_cdp.py 0 "" "$PORT" --app-mode > "$UIOUT" 2>&1
+  RC=$?
+  tail -20 "$UIOUT"
+  # 能力已证实：这一段挂了就是功能故障，没有降级可言
+  [ "$RC" = "0" ] && ok app_ui_clicked || bad "app_ui_clicked(rc=$RC)"
+  [ ! -d "$PROBE" ] && ok app_delete_worked || bad app_delete_worked
+  UA=$(grep -o "UITEST_ASSERTIONS=[0-9]*" "$UIOUT" | tail -1 | cut -d= -f2)
+else
   # 实测结论：本机 WebView2 153 会带上 --remote-debugging-port，CI runner 的 152 会吃掉它
   # （命令行里根本没有这个参数，证据在上方 DIAG/APP_WV2_ARGS）。端口不开就点不进去——
   # 这是环境差异不是功能故障：窗口/标题/画面探测已 PASS，「窗口内真点」这一段降级跳过，
   # 同一套 CDP 脚本在 accept_ui（headless Edge）里照跑，本地 WebView2 正常时也全量跑。
   echo "APP_UI_SKIP_CDP: 此环境的 WebView2 未开放调试口，跳过「窗口内真点」段（证据见上方 DIAG/APP_WV2_ARGS）"
-  echo "SKIP app_ui_clicked（环境无调试口，降级）"
+  echo "SKIP debug_port_on（口没开：环境无此能力）"
+  echo "SKIP app_ui_clicked（随上一条跳过）"
   echo "SKIP app_delete_worked（随上一条跳过）"
-  CDP_SKIP=1
-  RC=0
 fi
-if [ "$CDP_SKIP" = "0" ]; then
-  [ "$RC" = "0" ] && ok app_ui_clicked || bad "app_ui_clicked(rc=$RC)"
-  [ ! -d "$PROBE" ] && ok app_delete_worked || bad app_delete_worked
-fi
+# 如实报账给 run_tests.sh：满跑 = 脚本级 4 项 + uitest 实报的叶子判据数（app 模式 11）；
+# 降级 = 只有 app_window_ok 那 1 项。skip 场景不再冒领没跑过的断言——
+# 旧口径给 T9d 记死 13 条，口没开时 11 条一条没验也算全过，就是那次假绿的源头。
+CREDITS=$PASS
+[ "$CAP" = "OK" ] && CREDITS=$((PASS + ${UA:-0}))
+echo "APPUI_CREDITS=$CREDITS"
 
 taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
 rm -rf "$ROOT"

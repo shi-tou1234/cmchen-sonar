@@ -718,7 +718,11 @@ html.ds-anim body { animation: ds-settle 0.36s ease-out both; }
 #tm-svg {
   width: 100%; aspect-ratio: 5 / 3; display: block; border-radius: 14px;
   background: var(--paper-2); box-shadow: var(--shadow-1); overflow: hidden;
+  transition: transform .34s var(--ex), opacity .34s var(--eq);
 }
+/* 反向运镜的起始帧：加类瞬间就位（transition:none），摘类走基态过渡——"镜头拉出"那一下。
+   只在回上层（tm-back）时挂；平时 svg 不带任何 transform，这条不参与别的重绘。 */
+#tm-svg.tm-back { transform: scale(1.5); opacity: .35; transition: none; }
 .tm-cell {
   cursor: pointer; --tm-hue: var(--ink-3);
   transition: transform .3s var(--ex), opacity .26s var(--eq);
@@ -844,12 +848,13 @@ html.ds-anim body { animation: ds-settle 0.36s ease-out both; }
 @keyframes panel-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
 /* 栏目切换的过渡：用 View Transitions 做交叉淡入 + 方向感——
-   往下走（按目录顺序）新的一栏从下方淡入、旧的上移淡出，往上走反过来。
-   比"旧内容一下消失、新内容硬顶上来"顺得多。不支持的环境退化成上面的 panel-in。
+   往下走（按目录顺序）新的一栏从下方淡入，往上走反过来；旧的只原地淡出。
+   旧帧不位移是刻意的：新旧两帧都动会叠出文字重影（实测翻过车），只让新的一侧动。
+   不支持的环境退化成上面的 panel-in。
    （主题切换那套用的是 html.ds-vt，这里另起 ds-vt-panel，两套互不干扰。） */
 html.ds-vt-ok .panel.active:not(.hidden) { animation: none; }
 /* 给「内容区」和「目录栏」各一个快照名：
-   · 内容区 fade-slot：旧的淡出并朝来路退开、新的从对应方向淡入（方向感）
+   · 内容区 fade-slot：新的从对应方向淡入、旧的原地淡出（方向感在新的那一侧）
    · 目录栏 side-slot：动画关掉 —— 侧栏钉住不动，只让当前项的底色随快照切换。
      原来整个 root 一起位移 14px，连侧栏都跟着跳一下，看着就是一顿一顿的。 */
 main.page { view-transition-name: fade-slot; }
@@ -858,9 +863,22 @@ html.ds-vt-panel::view-transition-old(fade-slot) { animation: vt-panel-out .16s 
 html.ds-vt-panel::view-transition-new(fade-slot) { animation: vt-panel-in .22s var(--ex) both; }
 html.ds-vt-panel::view-transition-old(side-slot),
 html.ds-vt-panel::view-transition-new(side-slot) { animation: none; }
+/* 衔接层（一镜到底式的 carry）：目录项的编号牌长成栏目眉标编号的那段连续运动。
+   带的只是 .no 这一小块（JS 侧约定）：两块 10px/12px 的数字牌形状几乎一致，morph 干净；
+   大块面对大块面的 morph 会被浏览器拉伸成文字虚影。
+   时长压到 .24s——比内容过渡(.22s)略长一丁点，落点稳又不掉队；曲线用 quint。 */
+html.ds-vt-panel::view-transition-group(ds-carry) {
+  animation-duration: .24s;
+  animation-timing-function: var(--eq5);
+}
+/* 衔接层不做整块交叉淡化：新旧两帧叠在一起会重影，
+   让新帧盖上来、旧帧直接退场，位置与大小的连续变化由 group 动画负责。 */
+html.ds-vt-panel::view-transition-old(ds-carry) { animation: none; }
+html.ds-vt-panel::view-transition-new(ds-carry) { animation: vt-carry-in .24s var(--eq5) both; }
+@keyframes vt-carry-in { from { opacity: 0; } to { opacity: 1; } }
 html.ds-vt-panel::view-transition-old(root),
 html.ds-vt-panel::view-transition-new(root) { animation: none; }
-@keyframes vt-panel-out { to { opacity: 0; transform: translateY(calc(var(--vt-shift, 10px) * -1)); } }
+@keyframes vt-panel-out { to { opacity: 0; } }
 @keyframes vt-panel-in { from { opacity: 0; transform: translateY(var(--vt-shift, 10px)); } }
 html.ds-vt-panel *, html.ds-vt-panel *::before, html.ds-vt-panel *::after { transition: none !important; }
 html.ds-vt-panel .tm-cell rect.tm-f { animation: none !important; }

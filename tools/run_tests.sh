@@ -50,6 +50,20 @@ TF=$("$TMEXE" | grep -c '^TT_FAIL')
 if [ "$TP" -ge 9 ] && [ "$TF" = "0" ]; then ok treemap_normal "$TP"; else bad "treemap_normal(pass=$TP fail=$TF)"; fi
 "$TMEXE" --bad >/dev/null 2>&1 && ok treemap_bad_mode || bad treemap_bad_mode
 
+say "T2.5 topk unit (定长 K 小顶堆：边界 + 契约 + 反向验证)"
+if [ -n "$IS_WIN" ]; then
+  TKFLAGS="-std=c99 -O2 -Wall -Wextra -D__USE_MINGW_ANSI_STDIO=1"
+  TKEXE=build/test_topk.exe
+else
+  TKFLAGS="-std=gnu99 -O2 -Wall -Wextra"
+  TKEXE=build/test_topk
+fi
+gcc $TKFLAGS -Isrc tests/test_topk.c src/topk.c -o "$TKEXE" 2>/dev/null || bad topk_build
+KP=$("$TKEXE" | grep -c '^TK_PASS')
+KF=$("$TKEXE" | grep -c '^TK_FAIL')
+if [ "$KP" -ge 24 ] && [ "$KF" = "0" ]; then ok topk_unit "$KP"; else bad "topk_unit(pass=$KP fail=$KF)"; fi
+"$TKEXE" --bad >/dev/null 2>&1 && ok topk_bad_mode || bad topk_bad_mode
+
 say "T3 top-k"
 TD=$($PY tools/fixture_check.py build/rt_dump.json 2>/dev/null | grep -cE '^PASS top_(files|dirs)')
 if [ "$TD" = "2" ]; then ok topk_lists; else bad topk_lists; fi
@@ -115,15 +129,34 @@ if bash tools/accept_web.sh > build/rt_web_accept.log 2>&1; then ok web_accept 6
 # CDP 连的是 WebView2 调试口。macOS/Linux 的窗口冒烟在 ci.yml 里另测（xvfb/日志断言）。
 if [ -n "$IS_WIN" ]; then
 say "T9c app mode (无参数启动 = 应用窗口，不再开浏览器)"
-if bash tools/accept_app.sh > build/rt_app_accept.log 2>&1; then ok app_accept 5; else tail -40 build/rt_app_accept.log; bad app_accept; fi
+# 记账口径：验收脚本自己报 APPC_CREDITS（满跑 5 项；WebView2 回退机器只有 1 项），
+# 按实数记——回退场景不再冒领没跑过的断言
+if bash tools/accept_app.sh > build/rt_app_accept.log 2>&1; then
+  N=$(grep -o "APPC_CREDITS=[0-9]*" build/rt_app_accept.log | tail -1 | cut -d= -f2)
+  if [ -n "$N" ] && [ "$N" -gt 0 ]; then ok app_accept "$N"; else bad "app_accept(credits missing)"; fi
+else
+  tail -40 build/rt_app_accept.log; bad app_accept
+fi
 
 say "T9d app-window UI accept (在应用窗口里真点一遍)"
-if bash tools/accept_app_ui.sh > build/rt_app_ui_accept.log 2>&1; then ok app_ui_accept 13
-else tail -60 build/rt_app_ui_accept.log; [ -f build/_appui_result.json ] && tail -30 build/_appui_result.json; bad app_ui_accept; fi
+# 记账口径：accept_app_ui.sh 自己报 APPUI_CREDITS——满跑 = 脚本级 4 项 + uitest 实报叶子数；
+# 这台机器的 WebView2 不开调试口时降级为 1 项（SKIP 场景如实记账，不冒领）
+if bash tools/accept_app_ui.sh > build/rt_app_ui_accept.log 2>&1; then
+  N=$(grep -o "APPUI_CREDITS=[0-9]*" build/rt_app_ui_accept.log | tail -1 | cut -d= -f2)
+  if [ -n "$N" ] && [ "$N" -gt 0 ]; then ok app_ui_accept "$N"; else bad "app_ui_accept(credits missing)"; fi
+else
+  tail -60 build/rt_app_ui_accept.log; [ -f build/_appui_result.json ] && tail -30 build/_appui_result.json; bad app_ui_accept
+fi
 fi
 
 say "T9b real click accept (真点一遍删除按钮)"
-if bash tools/accept_ui.sh > build/rt_ui_accept.log 2>&1; then ok ui_accept 13; else tail -40 build/rt_ui_accept.log; bad ui_accept; fi
+# 记账口径：accept_ui.sh 自己报 UIC_CREDITS（磁盘复核 1 项 + uitest 实报叶子数）
+if bash tools/accept_ui.sh > build/rt_ui_accept.log 2>&1; then
+  N=$(grep -o "UIC_CREDITS=[0-9]*" build/rt_ui_accept.log | tail -1 | cut -d= -f2)
+  if [ -n "$N" ] && [ "$N" -gt 0 ]; then ok ui_accept "$N"; else bad "ui_accept(credits missing)"; fi
+else
+  tail -40 build/rt_ui_accept.log; bad ui_accept
+fi
 
 say "T9e 空间地图接口 (面积诚实/铺满/看得见/守卫三连)"
 $PY tools/test_treemap_api.py > build/rt_treemap_api.txt 2>&1

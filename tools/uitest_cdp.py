@@ -464,8 +464,29 @@ def main():
     else:
         print("UITEST_FAIL 连不上调试端口 port=%s last_err=%r" % (cdp_port, last_err))
         return 1
-    ws = WS(targets[0]["webSocketDebuggerUrl"])
-    ws.cmd("Runtime.enable")
+    # HTTP 通了不等于稳了：浏览器进程可能在 /json/list 和 WebSocket 之间重启过一次
+    # （全套验收连跑时实测撞到过：HTTP OK、WS ConnectionRefused）。重连时重新拉一遍
+    # 页面清单再连，10 次 × 1s；始终连不上按"调试口不可用"报，带同一个可判别的短语。
+    ws = None
+    for attempt in range(10):
+        try:
+            ws = WS(targets[0]["webSocketDebuggerUrl"])
+            ws.cmd("Runtime.enable")
+            break
+        except Exception as e:
+            last_err = e
+            ws = None
+            time.sleep(1)
+            try:
+                lst = json.load(urllib.request.urlopen("http://localhost:%s/json/list" % cdp_port, timeout=2))
+                targets = [t for t in lst if t.get("type") == "page"]
+                if not targets:
+                    break
+            except Exception as e2:
+                last_err = e2
+    if ws is None:
+        print("UITEST_FAIL 连不上调试端口(WS) port=%s last_err=%r" % (cdp_port, last_err))
+        return 1
     ws.cmd("Page.enable")
     ws.cmd("Emulation.setDeviceMetricsOverride", {"width": 1180, "height": 900, "deviceScaleFactor": 1, "mobile": False})
     if "--dup-check" in sys.argv:
@@ -573,12 +594,19 @@ def main():
         return 1
     data = json.loads(val)
     print(json.dumps(data, ensure_ascii=False, indent=2))
-    ok = (data.get("armedLabel") == "再点一次确认" and data.get("armedClass") is True
-          and data.get("rowDone") is True and data.get("chip")
-          and any(t.startswith("ok") for t in data.get("toasts", []))
-          and data.get("swept")
-          and not str(data.get("title", "")).startswith("ERR:")
-          and tm_ok and nav_ok and scan_ok and tut_ok)
+    # 叶子判据逐条列出来，条数跟着列表走（上层脚本按这个数如实记账，不再拍脑袋写死）
+    conds = [
+        data.get("armedLabel") == "再点一次确认",
+        data.get("armedClass") is True,
+        data.get("rowDone") is True,
+        bool(data.get("chip")),
+        any(t.startswith("ok") for t in data.get("toasts", [])),
+        bool(data.get("swept")),
+        not str(data.get("title", "")).startswith("ERR:"),
+        tm_ok, nav_ok, scan_ok, tut_ok,
+    ]
+    ok = all(conds)
+    print("UITEST_ASSERTIONS=%d" % len(conds))
     try:
         shot = ws.cmd("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": False})
         b64 = shot.get("result", {}).get("data")

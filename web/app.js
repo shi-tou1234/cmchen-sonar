@@ -51,7 +51,7 @@ function countup(el, target, fmt) {
 
 /* 界面版本：页脚会印出来。用户报问题时让 TA 念一下这行，
  * 就能立刻判断"是不是旧页面 / 旧 exe"——省掉一轮猜谜。 */
-const UI_VERSION = "2.0.2";
+const UI_VERSION = "2.1.0";
 
 /* 醒目横幅：页面和程序对不上（令牌失效 / 旧页面）时必须一眼看见下一步怎么办 */
 function showTopAlert(text) {
@@ -327,14 +327,39 @@ function showPanel(id, opt) {
     document.documentElement.style.setProperty("--vt-shift", (dir * 10) + "px");
     document.documentElement.classList.add("ds-vt-panel");
     vtBusy = true;
+    /* 衔接（一镜到底式的 carry）：被点目录项的编号牌活过边界，长成新栏目的眉标编号——
+     * 旧快照抓目录项的 .no、新快照抓眉标的 .no，同名让浏览器把它们接成一段连续运动。
+     * 只带 .no 这一小块是刻意的：整颗按钮(约 186×54)去 morph 眉标(约 110×20)长宽比差太远，
+     * 浏览器会把快照拉伸填充中间尺寸，文字被扯成巨大的虚影（实测翻过车）；
+     * 两块 10px/12px 的数字牌形状几乎一致，morph 才干净。
+     * 同一个名字同一时刻只许一个元素占用：swap 里先从目录项摘掉再翻面板，
+     * 收尾把眉标摘掉——漏了任何一步，重名会让整个过渡被浏览器拒绝执行。 */
+    const navNo = document.querySelector(`#nav .nav-item[data-panel="${to}"] .no`);
+    const kickNo = el.querySelector(".kicker .no");
+    const carried = !!(navNo && kickNo);
+    if (carried) navNo.style.viewTransitionName = "ds-carry";
+    const dropCarry = () => {
+      if (carried) {
+        navNo.style.viewTransitionName = "";
+        kickNo.style.viewTransitionName = "";
+      }
+    };
     try {
-      const vt = document.startViewTransition(swap);
+      const vt = document.startViewTransition(() => {
+        if (carried) {
+          navNo.style.viewTransitionName = "";
+          kickNo.style.viewTransitionName = "ds-carry";
+        }
+        swap();
+      });
       vt.finished.catch(() => {}).finally(() => {
+        dropCarry();
         document.documentElement.classList.remove("ds-vt-panel");
         vtBusy = false;
       });
     } catch (e) {
       /* 上一个过渡还没收、浏览器拒绝新的：这一个静态换掉，错误不外冒 */
+      dropCarry();
       document.documentElement.classList.remove("ds-vt-panel");
       vtBusy = false;
       swap();
@@ -773,7 +798,7 @@ function tmZoom(g, it, done) {
   setTimeout(() => { done(); }, 300);
 }
 
-async function tmDraw(path) {
+async function tmDraw(path, opt) {
   const [r, t] = await api("/api/treemap?path=" + encodeURIComponent(path));
   const svg = $("tm-svg");
   svg.classList.remove("tm-zoom");   /* 新内容到了（或失败了）才解除放大态，见 tmZoom 注释 */
@@ -814,7 +839,7 @@ async function tmDraw(path) {
   });
   crumbs += ` <button class="ghost-btn mini" id="tm-list">看这一层的清单</button>`;
   $("tm-crumbs").innerHTML = crumbs;
-  $("tm-crumbs").querySelectorAll(".crumb:not(.cur)").forEach((el) => { el.onclick = () => tmDraw(el.dataset.p); });
+  $("tm-crumbs").querySelectorAll(".crumb:not(.cur)").forEach((el) => { el.onclick = () => tmDraw(el.dataset.p, { back: true }); });
   $("tm-list").onclick = () => browse(d.path);
 
   /* 画方块：退化矩形（宽或高为 0，0 字节项）不画也不报错 */
@@ -880,6 +905,15 @@ async function tmDraw(path) {
     `<span class="lg lg-r">谨慎清理</span><span class="lg lg-n">其他文件</span>` +
     `<span class="lg lg-dir">没什么可清的文件夹</span>` +
     `<span class="lg-more">这一层共 ${human(d.total || 0)} · 文件夹的颜色＝里面最主要的档</span>`;
+
+  /* 反向运镜（与 tmZoom 的"放大镜推进"成对）：下钻是镜头推进，回上层就该是镜头拉出——
+   * 新内容先摆到放大 1.5 倍的起始帧，强排一次让起始态生效，再摘类让它过渡回原位。
+   * transition 只在基态声明：加 tm-back 时 transition:none 直接就位，摘掉时才走过渡。 */
+  if (opt && opt.back && !REDUCED) {
+    svg.classList.add("tm-back");
+    void svg.getBoundingClientRect();
+    svg.classList.remove("tm-back");
+  }
 }
 
 /* ---------- 文件夹浏览（下钻） ---------- */
