@@ -24,6 +24,17 @@ static unsigned fnv1a32(const unsigned char *d, size_t n)
     return h;
 }
 
+/* CLI 输出路径守卫：写目标不允许是目录或（POSIX）符号链接——少一个"被包装脚本
+ * 指向敏感文件"的口子；已存在的普通文件允许覆盖（验收脚本依赖覆盖写同一路径）。 */
+static int out_path_refuse(const char *path)
+{
+    int isdir = 0, islink = 0;
+    if (xstat(path, NULL, &isdir, &islink)) {
+        if (isdir || islink) return 1;
+    }
+    return 0;
+}
+
 /* 定长 K 堆收集 Top-K：want_dir=0 只文件；=1 只目录（排除根与 trunc）。
  * 选择算法=src/topk.c 自建小顶堆；输出排序用 tk_sorted（堆排+小规模稳定 tie 排序）。 */
 static int collect_top(const Scanner *s, int want_dir, int K, DSPair **out)
@@ -88,6 +99,7 @@ int main(int argc, char **argv)
             int ntd = collect_top(s, 1, 20, &td);
             char *dig = scan_tree_digest_hex(s);
             if (ntf < 0 || ntd < 0 || !dig) { rc = 1; printf("OOM\n"); }
+            else if (out_path_refuse(a.argv[3])) { rc = 1; printf("OUT_REFUSE %s\n", a.argv[3]); }
             else {
                 if (scan_dump_json(s, a.argv[3], tf, ntf, td, ntd, dig) != 0) { rc = 1; printf("DUMP_WRITE_FAIL\n"); }
                 else printf("DUMP_OK %llu bytes total\n", (unsigned long long)(scan_node(s, scan_root(s))->size));
@@ -103,8 +115,13 @@ int main(int argc, char **argv)
         else {
             while (!scan_done(s)) scan_step_ms(s, 5000);
             TierTotals t = rules_scan_totals(s);
-            FILE *f = xfile_fopen(a.argv[3], "wb");
-            if (!f) { rc = 1; printf("TIERS_WRITE_FAIL\n"); }
+            int refuse = out_path_refuse(a.argv[3]);
+            FILE *f = refuse ? NULL : xfile_fopen(a.argv[3], "wb");
+            if (!f) {
+                rc = 1;
+                if (refuse) printf("OUT_REFUSE %s\n", a.argv[3]);
+                else printf("TIERS_WRITE_FAIL\n");
+            }
             else {
                 fprintf(f, "{\"v\":1,\"green\":%llu,\"yellow\":%llu,\"red\":%llu,\"other\":%llu,\"total\":%llu}\n",
                         (unsigned long long)t.green, (unsigned long long)t.yellow,
@@ -160,7 +177,8 @@ int main(int argc, char **argv)
             while (!scan_done(s)) scan_step_ms(s, 5000);
             DupGroup *gs = NULL;
             int ng = dup_run(s, &gs);
-            rc = dup_report_json(s, gs, ng, a.argv[3]) == 0 ? 0 : 1;
+            rc = (out_path_refuse(a.argv[3]) || dup_report_json(s, gs, ng, a.argv[3]) != 0) ? 1 : 0;
+            if (rc) printf("OUT_REFUSE_OR_WRITE_FAIL\n");
             printf("DUP_OK groups=%d\n", ng);
             dup_free(gs, ng);
             scan_free(s);

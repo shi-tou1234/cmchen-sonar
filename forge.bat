@@ -9,6 +9,11 @@ rem The PE fingerprint stripping (objcopy .comment) lives in the Makefile now.
 rem NOTE: keep this file pure ASCII -- cmd.exe reads .bat in the OEM codepage, and UTF-8
 rem Chinese comments shift bytes badly enough to break line parsing (hit for real).
 setlocal
+rem only [cli|clean] (empty = cli): keep an untrusted argument from becoming a cmd fragment
+if not "%~1"=="" if /i not "%~1"=="cli" if /i not "%~1"=="clean" (
+  echo BUILD_FAILED: unknown argument "%~1" ^(usage: forge.bat [cli^|clean]^)
+  exit /b 2
+)
 tasklist /FI "IMAGENAME eq cmchen-sonar.exe" 2>nul | find /i "cmchen-sonar.exe" >nul
 if not errorlevel 1 (
   echo BUILD_FAILED: cmchen-sonar.exe is running - close its window, then build again.

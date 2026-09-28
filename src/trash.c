@@ -87,6 +87,7 @@ static void clear_readonly_walk(const wchar_t *full, int depth, long *budget, ui
     if (depth > 64 || *budget <= 0 || GetTickCount64() > deadline) return;
     DWORD a = attrs_ext(full);
     if (a == INVALID_FILE_ATTRIBUTES) return;
+    if (a & FILE_ATTRIBUTE_REPARSE_POINT) return;   /* 重解析点（junction/符号链接）：绝不顺进目标改属性 */
     if (a & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(full, a & ~(DWORD)FILE_ATTRIBUTE_READONLY);
     if (!(a & FILE_ATTRIBUTE_DIRECTORY)) return;
     /* 一律 wcscpy/wcscat 拼路径，不用 swprintf：MinGW 的 swprintf 按 MSVCRT 语义把 %s

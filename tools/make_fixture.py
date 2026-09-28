@@ -40,8 +40,33 @@ def content(seed: int, size: int) -> bytes:
     return bytes(out)
 
 
+def _is_reparse(p: Path) -> bool:
+    """fixture 树里的东西只该是真实目录/文件：符号链接/junction 一律认出来。
+    清理时绝不顺着链接去改目标的 ACL/权限（icacls /T、chmod 都会跟进去）。"""
+    try:
+        if p.is_symlink():
+            return True
+    except OSError:
+        return False
+    isjunction = getattr(os.path, "isjunction", None)
+    if isjunction is not None:
+        try:
+            if isjunction(p):   # py3.12+：Windows junction 单判
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def chmod_retry(func, path, exc):
     try:
+        p = Path(path)
+        if _is_reparse(p):      # 链接本身删掉即可，绝不改目标
+            try:
+                os.rmdir(p)
+            except OSError:
+                os.unlink(p)
+            return
         if IS_WIN:
             subprocess.run(["icacls", path, "/reset", "/Q"], capture_output=True)
         os.chmod(path, 0o777)
@@ -53,11 +78,19 @@ def chmod_retry(func, path, exc):
 def cleanup():
     if ROOT.exists():
         lk = ROOT / "locked"
-        if lk.exists():
+        if lk.exists() and not _is_reparse(lk):
             if IS_WIN:
                 subprocess.run(["icacls", str(lk), "/reset", "/T", "/Q"], capture_output=True)
             else:
                 os.chmod(lk, 0o777)   # locked 目录是 chmod 000：先还权限再删
+        if lk.exists() and _is_reparse(lk):
+            try:
+                os.rmdir(lk)          # junction/符号链接：只摘链接本身
+            except OSError:
+                try:
+                    os.unlink(lk)
+                except OSError:
+                    pass
         shutil.rmtree(ROOT, onexc=chmod_retry)
 
 

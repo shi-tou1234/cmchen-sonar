@@ -27,14 +27,23 @@ CDP=9335
 PROFILE="build/_edgeprofile_dup"
 GRP="tests/fixture_data/fixture/dup"
 
-if [ -n "$IS_WIN" ]; then taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
-else pkill -x cmchen-sonar >/dev/null 2>&1 || true; fi
+# 不按镜像名强杀全部实例（用户开着的窗口可能在跑删除作业）：先等自家上一轮退场，等不到就明说
+for i in $(seq 1 20); do
+  if [ -n "$IS_WIN" ]; then tasklist //FI "IMAGENAME eq cmchen-sonar.exe" 2>/dev/null | grep -qi "cmchen-sonar.exe" || break
+  else pgrep -x cmchen-sonar >/dev/null 2>&1 || break; fi
+  sleep 0.5
+done
+if [ -n "$IS_WIN" ]; then
+  tasklist //FI "IMAGENAME eq cmchen-sonar.exe" 2>/dev/null | grep -qi "cmchen-sonar.exe" && { echo "DUP ACCEPT FAILED: 检测到正在运行的 cmchen-sonar.exe——请先关掉它再跑（脚本不替用户强杀）"; exit 1; }
+else
+  pgrep -x cmchen-sonar >/dev/null 2>&1 && { echo "DUP ACCEPT FAILED: 检测到正在运行的 cmchen-sonar 进程——请先关掉它再跑（脚本不替用户强杀）"; exit 1; }
+fi
 sleep 1
 $PY tools/make_fixture.py >/dev/null 2>&1   # 每次都从干净的 fixture 开始
 rm -rf "$PROFILE"
 BEFORE=$(ls "$GRP"/d*.bin 2>/dev/null | wc -l | tr -d ' 	')
 
-DS_NO_OPEN=1 "$EXE" --serve --port 0 > build/_dup.log 2>&1 &
+DS_NO_OPEN=1 DS_SERVE_PRINT_TOKEN=1 "$EXE" --serve --port 0 > build/_dup.log 2>&1 &
 SRV=$!
 trap 'kill $SRV 2>/dev/null' EXIT
 PORT=""
@@ -68,8 +77,8 @@ AFTER=$(ls "$GRP"/d*.bin 2>/dev/null | wc -l | tr -d ' 	')
 $PY tools/make_fixture.py >/dev/null 2>&1   # 跑完把 fixture 复原：别让后面的验收看到一个"少了几份"的树
 echo "--- 磁盘复核 ---"
 echo "同内容的副本：原来 $BEFORE 份，现在 $AFTER 份"
-if [ -n "$IS_WIN" ]; then taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
-else kill $SRV 2>/dev/null; pkill -x cmchen-sonar >/dev/null 2>&1 || true; fi
+if [ -n "$IS_WIN" ]; then kill $SRV 2>/dev/null; taskkill //F //PID "$SRV" >/dev/null 2>&1
+else kill $SRV 2>/dev/null; fi
 if [ "$RC" = "0" ] && [ "$BEFORE" -gt 1 ] && [ "$AFTER" = "1" ]; then
   echo "DUP ACCEPT PASS"
   exit 0

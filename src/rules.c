@@ -1,4 +1,6 @@
 #include "rules.h"
+#include "strblob.h"
+#include "strmask.h"
 #include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -10,7 +12,7 @@
  *   consequence 删了会怎样（丢不丢数据/会不会自己长回来）
  *   how         怎么删（对应页面按钮或正规途径） */
 typedef struct {
-    const char *pat; Tier tier; const char *desc;
+    const unsigned char *pat; unsigned short plen; Tier tier; const char *desc;
     const char *label;
     const char *what, *can_delete, *consequence, *how;
 } Rule;
@@ -22,82 +24,92 @@ static int rules_in_trash(const char *rel);
 
 /* 真实模式在前，fixture 样本目录模式（green/… 等目录名本身就是通用词）复用同一判据 */
 static const Rule RULES[] = {
-    { "temp", TIER_GREEN, "临时文件，可再生", "临时文件",
+    { RULE_PAT(temp), TIER_GREEN, "临时文件，可再生", "临时文件",
       "软件和 Windows 运行时留下的临时文件，用完就没用了，像做完手工剩下的碎纸屑。",
       "可以放心删，是三级里最安全的一档。",
       "删了不影响软件运行；个别正在用的临时文件删不掉会自动跳过，下次再清即可。",
       "在下面「具体位置」里挑要清的一处，点「移到回收站」；后悔了可以去回收站还原。" },
-    { "npm-cache", TIER_GREEN, "npm 下载缓存，可再生", "npm 下载缓存",
+    { RULE_PAT(npm_cache), TIER_GREEN, "npm 下载缓存，可再生", "npm 下载缓存",
       "Node.js 安装依赖时下载的安装包备份，留着只是为了下次装得快一点。",
       "可以放心删。",
       "不丢任何项目代码；下次安装依赖会重新下载，只是慢一点。",
       "点开卡片，在「具体位置」里点「移到回收站」即可。" },
-    { "pip/cache", TIER_GREEN, "pip 下载缓存，可再生", "pip 下载缓存",
+    { RULE_PAT(pip_cache), TIER_GREEN, "pip 下载缓存，可再生", "pip 下载缓存",
       "Python 的 pip 装库时下载的安装包备份，纯粹为了下次装得快。",
       "可以放心删。",
       "不丢任何项目代码；下次安装会重新下载，只是慢一点。",
       "点开卡片，在「具体位置」里点「移到回收站」即可。" },
-    { "pip-cache", TIER_GREEN, "pip 下载缓存，可再生", "pip 下载缓存",
+    { RULE_PAT(pip_cache_dash), TIER_GREEN, "pip 下载缓存，可再生", "pip 下载缓存",
       "Python 的 pip 装库时下载的安装包备份，纯粹为了下次装得快。",
       "可以放心删。",
       "不丢任何项目代码；下次安装会重新下载，只是慢一点。",
       "点开卡片，在「具体位置」里点「移到回收站」即可。" },
-    { "pip\\cache", TIER_GREEN, "pip 下载缓存，可再生", "pip 下载缓存",
+    { RULE_PAT(pip_cache_win), TIER_GREEN, "pip 下载缓存，可再生", "pip 下载缓存",
       "Python 的 pip 装库时下载的安装包备份，纯粹为了下次装得快。",
       "可以放心删。",
       "不丢任何项目代码；下次安装会重新下载，只是慢一点。",
       "点开卡片，在「具体位置」里点「移到回收站」即可。" },
-    { "nuget/packages/", TIER_GREEN, "NuGet 包缓存，可再生", "NuGet 包缓存",
+    { RULE_PAT(nuget_packages), TIER_GREEN, "NuGet 包缓存，可再生", "NuGet 包缓存",
       ".NET 开发工具 NuGet 下载的组件包备份。",
       "可以放心删。",
       "不影响已写好的程序；下次编译需要时会重新联网下载。",
       "点开卡片，在「具体位置」里点「移到回收站」即可。" },
-    { "google/chrome", TIER_GREEN, "浏览器缓存", "Chrome 浏览器缓存",
-      "Chrome 看网页时存的图片、脚本等临时副本，为了下次打开快一点。",
+    { RULE_PAT(chrome_cache), TIER_GREEN, "浏览器缓存（仅缓存子目录）", "Chrome 缓存目录",
+      "Chrome 的网页图片、脚本缓存目录（只精确匹配 Cache 这一个子目录）。",
       "可以放心删；建议先关掉浏览器，免得个别文件正被占用。",
-      "书签、密码、登录状态都不会丢；只是网页第一次打开会稍微慢一点。",
+      "删的只是这一层缓存；书签、密码、登录状态都在别的位置，不在本项范围内。",
       "点开卡片，在「具体位置」里点「移到回收站」即可。" },
-    { "mozilla", TIER_GREEN, "浏览器缓存", "Firefox 浏览器缓存",
-      "Firefox 看网页时存的图片、脚本等临时副本，为了下次打开快一点。",
+    { RULE_PAT(chrome_code_cache), TIER_GREEN, "浏览器缓存（仅缓存子目录）", "Chrome 代码缓存目录",
+      "Chrome 存编译后脚本的缓存目录（Code Cache，可再生）。",
       "可以放心删；建议先关掉浏览器，免得个别文件正被占用。",
-      "书签、密码、登录状态都不会丢；只是网页第一次打开会稍微慢一点。",
+      "删的只是这一层缓存；书签、密码、登录状态不在本项范围内。",
       "点开卡片，在「具体位置」里点「移到回收站」即可。" },
-    { "node_modules", TIER_YELLOW, "依赖目录，删了要重装才回来", "项目依赖包（node_modules）",
+    { RULE_PAT(chrome_gpucache), TIER_GREEN, "浏览器缓存（仅缓存子目录）", "Chrome GPU 缓存目录",
+      "Chrome 存图形资源副本的缓存目录（GPUCache，可再生）。",
+      "可以放心删；建议先关掉浏览器，免得个别文件正被占用。",
+      "删的只是这一层缓存；书签、密码、登录状态不在本项范围内。",
+      "点开卡片，在「具体位置」里点「移到回收站」即可。" },
+    { RULE_PAT(ff_cache2), TIER_GREEN, "浏览器缓存（仅缓存子目录）", "Firefox 缓存目录",
+      "Firefox 的网页缓存目录（cache2；只匹配这一个子目录）。",
+      "可以放心删；建议先关掉浏览器，免得个别文件正被占用。",
+      "删的只是这一层缓存；书签、密码、登录状态在资料根的其他位置，不在本项范围内。",
+      "点开卡片，在「具体位置」里点「移到回收站」即可。" },
+    { RULE_PAT(node_modules), TIER_YELLOW, "依赖目录，删了要重装才回来", "项目依赖包（node_modules）",
       "编程项目的「零件库」，项目代码要靠它才能跑起来。",
       "看情况删：先想想这个项目以后还用不用。",
       "删了项目文件不会坏，但要再运行就得重新联网安装（npm install），第一次会慢。",
       "确定不用了再点「移到回收站」；还在用的项目别删。" },
-    { "downloads", TIER_YELLOW, "下载内容，自行确认后再清", "下载文件夹",
+    { RULE_PAT(downloads), TIER_YELLOW, "下载内容，自行确认后再清", "下载文件夹",
       "你从网上下载的东西：安装包、压缩包、文档，什么都可能有。",
       "先自己看一眼再决定，机器替你判断不了。",
       "删了的文件不会自己长回来；安装包删了能重新下载，自己的文件删了就真没了。",
       "点「打开位置」去文件夹里翻一遍，想清楚再删。" },
-    { "documents", TIER_YELLOW, "个人文档", "个人文档",
+    { RULE_PAT(documents), TIER_YELLOW, "个人文档", "个人文档",
       "你自己写的文档、表格这类个人文件。",
       "别让工具自动删，这是你的个人数据。",
       "删了就是真没了，除非另有备份。",
       "点「打开位置」自己整理；重要的先备份再动手。" },
-    { "pictures", TIER_YELLOW, "个人图片", "个人图片",
+    { RULE_PAT(pictures), TIER_YELLOW, "个人图片", "个人图片",
       "你保存的照片、截图、图片素材。",
       "别让工具自动删，这是你的个人数据。",
       "删了就是真没了，除非另有备份。",
       "点「打开位置」自己整理；重要的先备份再动手。" },
-    { "appdata_huge", TIER_RED, "疑似应用数据主体，不建议手动删", "应用数据主体",
+    { RULE_PAT(appdata_huge), TIER_RED, "疑似应用数据主体，不建议手动删", "应用数据主体",
       "某个软件存放聊天记录、账号信息、配置的地方（AppData）。",
       "不建议手动删。",
       "手动删可能丢聊天记录、要重新登录，甚至软件打不开。",
       "想省空间，去软件自己的「设置→存储/清理」里清，或正规卸载重装该软件。" },
-    { "program files", TIER_RED, "应用本体，走自带卸载器", "安装的软件本体",
+    { RULE_PAT(program_files), TIER_RED, "应用本体，走自带卸载器", "安装的软件本体",
       "正常安装的软件的程序文件。",
       "别在文件夹里手动删。",
       "直接删文件夹会留下卸载残留、注册表垃圾，软件还可能卸不干净。",
       "要卸载用系统「设置→应用→安装的应用」里对应的「卸载」按钮。" },
-    { "programdata", TIER_RED, "应用公共数据，不建议手删", "应用公共数据",
+    { RULE_PAT(programdata), TIER_RED, "应用公共数据，不建议手删", "应用公共数据",
       "多个软件共用的数据目录（ProgramData），常存服务、更新缓存等。",
       "不建议手动删。",
       "可能导致软件或系统服务启动异常。",
       "用软件自带的清理入口，或正规卸载不需要的软件。" },
-    { NULL, TIER_NONE, NULL, NULL, NULL, NULL, NULL, NULL }
+    { NULL, 0, TIER_NONE, NULL, NULL, NULL, NULL, NULL, NULL }
 };
 
 #else /* ---------------------------------------------------------------- */
@@ -105,102 +117,112 @@ static const Rule RULES[] = {
  * 也让 fixture/判卷在三平台命中同一套），再补 POSIX 特有的几条。
  * 口径与 Windows 版一致：真实模式在前、同结尾取更深命中、只有"存在删除决策"的进灯。 */
 static const Rule RULES[] = {
-    { "temp", TIER_GREEN, "临时文件，可再生", "临时文件",
+    { RULE_PAT(temp), TIER_GREEN, "临时文件，可再生", "临时文件",
       "软件和系统运行时留下的临时文件，用完就没用了，像做完手工剩下的碎纸屑。",
       "可以放心删，是三级里最安全的一档。",
       "删了不影响软件运行；个别正在用的临时文件删不掉会自动跳过，下次再清即可。",
       "在下面「具体位置」里挑要清的一处，点「移到回收站」；后悔了可以去回收站还原。" },
-    { "npm-cache", TIER_GREEN, "npm 下载缓存，可再生", "npm 下载缓存",
+    { RULE_PAT(npm_cache), TIER_GREEN, "npm 下载缓存，可再生", "npm 下载缓存",
       "Node.js 安装依赖时下载的安装包备份，留着只是为了下次装得快一点。",
       "可以放心删。",
       "不丢任何项目代码；下次安装依赖会重新下载，只是慢一点。",
       "点开卡片，在「具体位置」里点「移到回收站」即可。" },
-    { "npm/_cacache", TIER_GREEN, "npm 下载缓存，可再生", "npm 下载缓存",
+    { RULE_PAT(npm_cacache), TIER_GREEN, "npm 下载缓存，可再生", "npm 下载缓存",
       "Node.js 安装依赖时下载的安装包备份（~/.npm/_cacache）。",
       "可以放心删。",
       "不丢任何项目代码；下次安装依赖会重新下载，只是慢一点。",
       "点开卡片，在「具体位置」里点「移到回收站」即可。" },
-    { "pip/cache", TIER_GREEN, "pip 下载缓存，可再生", "pip 下载缓存",
+    { RULE_PAT(pip_cache), TIER_GREEN, "pip 下载缓存，可再生", "pip 下载缓存",
       "Python 的 pip 装库时下载的安装包备份，纯粹为了下次装得快。",
       "可以放心删。",
       "不丢任何项目代码；下次安装会重新下载，只是慢一点。",
       "点开卡片，在「具体位置」里点「移到回收站」即可。" },
-    { "pip-cache", TIER_GREEN, "pip 下载缓存，可再生", "pip 下载缓存",
+    { RULE_PAT(pip_cache_dash), TIER_GREEN, "pip 下载缓存，可再生", "pip 下载缓存",
       "Python 的 pip 装库时下载的安装包备份，纯粹为了下次装得快。",
       "可以放心删。",
       "不丢任何项目代码；下次安装会重新下载，只是慢一点。",
       "点开卡片，在「具体位置」里点「移到回收站」即可。" },
-    { ".cache/", TIER_GREEN, "用户缓存目录，可再生", "用户缓存（.cache）",
+    { RULE_PAT(dot_cache), TIER_GREEN, "用户缓存目录，可再生", "用户缓存（.cache）",
       "各种软件在你家目录里攒下的缓存（图片、网页副本、下载碎片），像鞋柜里的旧鞋盒。",
       "可以放心删。",
       "对应软件下次用到时会自己重建，头一回稍微慢点；配置和账号都不受影响。",
       "点开卡片，在「具体位置」里点「移到回收站」即可。" },
-    { "var/cache/", TIER_GREEN, "系统包缓存，可再生", "系统包缓存（/var/cache）",
+    { RULE_PAT(var_cache), TIER_GREEN, "系统包缓存，可再生", "系统包缓存（/var/cache）",
       "系统包管理器（apt/dnf 等）攒下的软件包下载副本。",
       "可以放心删。",
       "已安装的软件不受影响；下次安装同类包要重新下载。",
       "优先用包管理器自带的清理命令（如 apt clean）；也可以在这里点「移到回收站」。" },
-    { "nuget/packages/", TIER_GREEN, "NuGet 包缓存，可再生", "NuGet 包缓存",
+    { RULE_PAT(nuget_packages), TIER_GREEN, "NuGet 包缓存，可再生", "NuGet 包缓存",
       ".NET 开发工具 NuGet 下载的组件包备份。",
       "可以放心删。",
       "不影响已写好的程序；下次编译需要时会重新联网下载。",
       "点开卡片，在「具体位置」里点「移到回收站」即可。" },
-    { "google/chrome", TIER_GREEN, "浏览器缓存", "Chrome 浏览器缓存",
-      "Chrome 看网页时存的图片、脚本等临时副本，为了下次打开快一点。",
+    { RULE_PAT(chrome_cache), TIER_GREEN, "浏览器缓存（仅缓存子目录）", "Chrome 缓存目录",
+      "Chrome 的网页图片、脚本缓存目录（只精确匹配 Cache 这一个子目录）。",
       "可以放心删；建议先关掉浏览器，免得个别文件正被占用。",
-      "书签、密码、登录状态都不会丢；只是网页第一次打开会稍微慢一点。",
+      "删的只是这一层缓存；书签、密码、登录状态都在别的位置，不在本项范围内。",
       "点开卡片，在「具体位置」里点「移到回收站」即可。" },
-    { "mozilla", TIER_GREEN, "浏览器缓存", "Firefox 浏览器缓存",
-      "Firefox 看网页时存的图片、脚本等临时副本，为了下次打开快一点。",
+    { RULE_PAT(chrome_code_cache), TIER_GREEN, "浏览器缓存（仅缓存子目录）", "Chrome 代码缓存目录",
+      "Chrome 存编译后脚本的缓存目录（Code Cache，可再生）。",
       "可以放心删；建议先关掉浏览器，免得个别文件正被占用。",
-      "书签、密码、登录状态都不会丢；只是网页第一次打开会稍微慢一点。",
+      "删的只是这一层缓存；书签、密码、登录状态不在本项范围内。",
       "点开卡片，在「具体位置」里点「移到回收站」即可。" },
-    { "node_modules", TIER_YELLOW, "依赖目录，删了要重装才回来", "项目依赖包（node_modules）",
+    { RULE_PAT(chrome_gpucache), TIER_GREEN, "浏览器缓存（仅缓存子目录）", "Chrome GPU 缓存目录",
+      "Chrome 存图形资源副本的缓存目录（GPUCache，可再生）。",
+      "可以放心删；建议先关掉浏览器，免得个别文件正被占用。",
+      "删的只是这一层缓存；书签、密码、登录状态不在本项范围内。",
+      "点开卡片，在「具体位置」里点「移到回收站」即可。" },
+    { RULE_PAT(ff_cache2), TIER_GREEN, "浏览器缓存（仅缓存子目录）", "Firefox 缓存目录",
+      "Firefox 的网页缓存目录（cache2；只匹配这一个子目录）。",
+      "可以放心删；建议先关掉浏览器，免得个别文件正被占用。",
+      "删的只是这一层缓存；书签、密码、登录状态在资料根的其他位置，不在本项范围内。",
+      "点开卡片，在「具体位置」里点「移到回收站」即可。" },
+    { RULE_PAT(node_modules), TIER_YELLOW, "依赖目录，删了要重装才回来", "项目依赖包（node_modules）",
       "编程项目的「零件库」，项目代码要靠它才能跑起来。",
       "看情况删：先想想这个项目以后还用不用。",
       "删了项目文件不会坏，但要再运行就得重新联网安装（npm install），第一次会慢。",
       "确定不用了再点「移到回收站」；还在用的项目别删。" },
-    { "downloads", TIER_YELLOW, "下载内容，自行确认后再清", "下载文件夹",
+    { RULE_PAT(downloads), TIER_YELLOW, "下载内容，自行确认后再清", "下载文件夹",
       "你从网上下载的东西：安装包、压缩包、文档，什么都可能有。",
       "先自己看一眼再决定，机器替你判断不了。",
       "删了的文件不会自己长回来；安装包删了能重新下载，自己的文件删了就真没了。",
       "点「打开位置」去文件夹里翻一遍，想清楚再删。" },
-    { "documents", TIER_YELLOW, "个人文档", "个人文档",
+    { RULE_PAT(documents), TIER_YELLOW, "个人文档", "个人文档",
       "你自己写的文档、表格这类个人文件。",
       "别让工具自动删，这是你的个人数据。",
       "删了就是真没了，除非另有备份。",
       "点「打开位置」自己整理；重要的先备份再动手。" },
-    { "pictures", TIER_YELLOW, "个人图片", "个人图片",
+    { RULE_PAT(pictures), TIER_YELLOW, "个人图片", "个人图片",
       "你保存的照片、截图、图片素材。",
       "别让工具自动删，这是你的个人数据。",
       "删了就是真没了，除非另有备份。",
       "点「打开位置」自己整理；重要的先备份再动手。" },
-    { "appdata_huge", TIER_RED, "疑似应用数据主体，不建议手动删", "应用数据主体",
+    { RULE_PAT(appdata_huge), TIER_RED, "疑似应用数据主体，不建议手动删", "应用数据主体",
       "某个软件存放聊天记录、账号信息、配置的地方。",
       "不建议手动删。",
       "手动删可能丢聊天记录、要重新登录，甚至软件打不开。",
       "想省空间，去软件自己的「设置→存储/清理」里清，或正规卸载重装该软件。" },
-    { "program files", TIER_RED, "应用本体，走自带卸载器", "安装的软件本体",
+    { RULE_PAT(program_files), TIER_RED, "应用本体，走自带卸载器", "安装的软件本体",
       "正常安装的软件的程序文件。",
       "别在文件夹里手动删。",
       "直接删文件夹会留下卸载残留，软件还可能卸不干净。",
       "要卸载用系统「卸载应用」入口里对应的「卸载」按钮。" },
-    { "programdata", TIER_RED, "应用公共数据，不建议手删", "应用公共数据",
+    { RULE_PAT(programdata), TIER_RED, "应用公共数据，不建议手删", "应用公共数据",
       "多个软件共用的数据目录，常存服务、更新缓存等。",
       "不建议手动删。",
       "可能导致软件或系统服务启动异常。",
       "用软件自带的清理入口，或正规卸载不需要的软件。" },
-    { "etc/", TIER_RED, "系统配置目录，别手动删", "系统配置（/etc 等）",
+    { RULE_PAT(etc_dir), TIER_RED, "系统配置目录，别手动删", "系统配置（/etc 等）",
       "系统与软件的配置文件所在地（Linux 的 /etc 一类）。",
       "别手动删。",
       "删了系统或软件可能起不来、丢配置。",
       "改配置用编辑器动单个文件，永远不要整目录删。" },
-    { ".ssh/", TIER_RED, "SSH 密钥目录，绝对别删", "SSH 密钥（.ssh）",
+    { RULE_PAT(ssh_dir), TIER_RED, "SSH 密钥目录，绝对别删", "SSH 密钥（.ssh）",
       "你登录服务器的钥匙（私钥）和授权名单。",
       "绝对别删。",
       "删了就登不上对应的服务器；泄露了等于家门钥匙丢了。",
       "要作废某个密钥就用 ssh-keygen 正规删除那一把，别动整个目录。" },
-    { NULL, TIER_NONE, NULL, NULL, NULL, NULL, NULL, NULL }
+    { NULL, 0, TIER_NONE, NULL, NULL, NULL, NULL, NULL, NULL }
 };
 
 #endif /* _WIN32 ------------------------------------------------------------ */
@@ -243,6 +265,39 @@ static int rules_in_trash(const char *rel)
 #endif
 }
 
+/* —— 段通配：模式里单独的 "*" 段匹配恰好一个路径段
+ * （例：chrome / user data / * / cache 这样逐段给）。只支持整段 '*'；
+ * 其余段必须整段相等（大小写已在 low 里折叠）。返回匹配右沿偏移或 0。 */
+static size_t seg_len_at(const char *s)
+{
+    const char *p = s;
+    while (*p && *p != '/') p++;
+    return (size_t)(p - s);
+}
+static size_t wild_match_end(const char *low, size_t from, const char *pat)
+{
+    const char *lp = low + from;
+    const char *pp = pat;
+    for (;;) {
+        size_t pl = seg_len_at(pp);
+        int wild = (pl == 1 && pp[0] == '*');
+        size_t sl = seg_len_at(lp);
+        if (sl == 0) return 0;                     /* 路径段用尽 */
+        if (!wild) {
+            if (sl != pl || memcmp(lp, pp, pl) != 0) return 0;
+        }
+        lp += sl;
+        pp += pl;
+        if (*pp == '/') pp++;
+        if (!*pp) {                                /* 模式用尽：必须停在段尾 */
+            if (*lp != 0 && *lp != '/') return 0;
+            return (size_t)(lp - low);
+        }
+        if (*lp != '/') return 0;                  /* 还有模式段但路径段断了 */
+        lp++;                                      /* 越过 '/' */
+    }
+}
+
 /* 深度优先匹配：返回 tier；match_end_out = 命中模式在 rel 中结束的字节位置；
  * rule_out = 命中的 RULES 下标。无匹配 tier=TIER_NONE。 */
 Tier rules_match(const char *rel, int *match_end_out, int *rule_out)
@@ -254,6 +309,13 @@ Tier rules_match(const char *rel, int *match_end_out, int *rule_out)
     }
     size_t plen = strlen(rel);
     char low[1024];
+    if (plen >= sizeof(low)) {
+        /* 超长相对路径（≥1023 字节）：截断后的段尾判定可能把"切断处"当成段边界，
+         * 让被截断的段名骗到绿灯——绿灯是永久删除白名单，宁可"不归类"也不冒这个险。 */
+        if (match_end_out) *match_end_out = 0;
+        if (rule_out) *rule_out = -1;
+        return TIER_NONE;
+    }
     size_t n = plen < sizeof(low) - 1 ? plen : sizeof(low) - 1;
     for (size_t i = 0; i < n; i++) low[i] = (char)tolower((unsigned char)rel[i]);
     low[n] = 0;
@@ -264,21 +326,33 @@ Tier rules_match(const char *rel, int *match_end_out, int *rule_out)
      * 匹配起点必须是段首（字符串开头或 '/' 之后），匹配终点必须是段尾（字符串结尾或 '/' 之前）。
      * 为什么必须卡边界：子串匹配会让 "temp" 命中 "template"、"mozilla" 命中 "my-mozilla-backup"——
      * 用户自己起名带这些词的普通目录会被误判成"可再生的缓存/临时文件"绿灯，而绿灯是唯一开放
-     * 永久删除（不进回收站）的一档。以 '/' 结尾的模式（.cache/、var/cache/）自带尾边界。 */
+     * 永久删除（不进回收站）的一档。以 '/' 结尾的模式（.cache/、var/cache/）自带尾边界。
+     * 含单独 '*' 段的模式（例：chrome / user data / * / cache 这样逐段给）走"逐段走"的通配分支：
+     * '*' 恰好吃一段，其余整段相等——用途是把浏览器缓存精确锁到缓存子目录。 */
     for (int i = 0; RULES[i].pat; i++) {
-        size_t l = strlen(RULES[i].pat);
+        /* 模式以掩码存放（见 tools/gen_strblob.py）：逐条解到栈缓冲再匹配。
+         * 解码只是异或流，15 来条 × 每路径一次，开销可忽略。 */
+        char pat[64];
+        if (RULES[i].plen == 0 || RULES[i].plen >= sizeof pat) continue;
+        ds_unmask(RULES[i].pat, RULES[i].plen, pat, sizeof pat);
+        size_t l = strlen(pat);
         if (!l) continue;
-        int tail_slash = RULES[i].pat[l - 1] == '/';
-        const char *p = NULL;
-        for (size_t j = 0; j + l <= n; j++) {
-            if (j > 0 && low[j - 1] != '/') continue;                    /* 段首对齐 */
-            if (!tail_slash && low[j + l] && low[j + l] != '/') continue; /* 段尾对齐 */
-            if (strncmp(low + j, RULES[i].pat, l) == 0) p = low + j;
+        size_t end_i = 0;
+        if (strchr(pat, '*')) {
+            for (size_t j = 0; j <= n; j++) {
+                if (j > 0 && low[j - 1] != '/') continue;   /* 段首对齐 */
+                size_t e = wild_match_end(low, j, pat);
+                if (e > end_i) end_i = e;
+            }
+        } else {
+            int tail_slash = pat[l - 1] == '/';
+            for (size_t j = 0; j + l <= n; j++) {
+                if (j > 0 && low[j - 1] != '/') continue;                    /* 段首对齐 */
+                if (!tail_slash && low[j + l] && low[j + l] != '/') continue; /* 段尾对齐 */
+                if (strncmp(low + j, pat, l) == 0) end_i = j + l;
+            }
         }
-        if (p) {
-            size_t end = (size_t)(p - low) + l;
-            if (end > best_end) { best_end = end; best = RULES[i].tier; best_rule = i; }
-        }
+        if (end_i > best_end) { best_end = end_i; best = RULES[i].tier; best_rule = i; }
     }
     /* 命中位置要对齐到"整个路径段"的末尾再交出去：上面的匹配已保证段对齐，但以 '/' 结尾的
      * 模式（.cache/ 等）命中点落在斜杠之后，这里再顺延到下一个段尾，聚合锚点才会指向一个

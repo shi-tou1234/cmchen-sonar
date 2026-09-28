@@ -61,7 +61,7 @@ else
 fi
 
 # 1. 起服务（端口自动挑空闲；DS_NO_OPEN 防弹浏览器）
-DS_NO_OPEN=1 "$EXE" --serve --port 0 > build/rt_serve.log 2>&1 &
+DS_NO_OPEN=1 DS_SERVE_PRINT_TOKEN=1 "$EXE" --serve --port 0 > build/rt_serve.log 2>&1 &
 SRV=$!
 trap 'kill $SRV 2>/dev/null' EXIT
 PORT=""
@@ -232,6 +232,18 @@ for k in ("green", "yellow", "red"):
             assert it[f].strip(), (k, f, it["label"])
         n += 1
 assert n >= 3
+PYEOF
+
+# 6b. 云文件跳过计数：报告与状态各带一份 dup_offline（去重跳过云占位符的如实留痕，
+#     fixture 没有云文件所以恒为 0——字段在不在就是这条断言盯的）。
+curl -sf -H "$AUTH" "$B/api/status" -o build/rt_web_status.json
+$PY - <<'PYEOF' && ok dup_offline_field || bad dup_offline_field
+import json
+r = json.load(open("build/rt_web_report.json", encoding="utf-8"))
+s = json.load(open("build/rt_web_status.json", encoding="utf-8"))
+assert isinstance(r.get("dup_offline"), int), "报告缺 dup_offline"
+assert isinstance(s.get("dup_offline"), int), "状态缺 dup_offline"
+assert r["dup_offline"] == 0, ("fixture 无云文件，应为 0", r["dup_offline"])
 PYEOF
 
 # 7e. 三灯里每个"位置"都必须真实存在，而且必须能下钻。
@@ -463,10 +475,10 @@ rm -f "$ISO/iso.log"
 # 注意：这里不能写成 `exec env ...` —— 子 shell 里 exec 换进程在 Git Bash 下起不来（实测空日志）。
 # 代价是 $! 拿到的是外壳 PID，所以收尾按端口找真身杀（netstat → PID → taskkill）。
 if [ -n "$IS_WIN" ]; then
-  ( cd "$ISO" && DS_NO_OPEN=1 ./"$ISOBIN" --serve --port 0 > iso.log 2>&1 ) &
+  ( cd "$ISO" && DS_NO_OPEN=1 DS_SERVE_PRINT_TOKEN=1 ./"$ISOBIN" --serve --port 0 > iso.log 2>&1 ) &
 else
   # POSIX：exec 让子 shell 变成本体，收尾 kill $ISRV 就是杀服务（Git Bash 下 exec+env 有过坑，只在 POSIX 用）
-  ( cd "$ISO" && exec env DS_NO_OPEN=1 ./"$ISOBIN" --serve --port 0 > iso.log 2>&1 ) &
+  ( cd "$ISO" && exec env DS_NO_OPEN=1 DS_SERVE_PRINT_TOKEN=1 ./"$ISOBIN" --serve --port 0 > iso.log 2>&1 ) &
 fi
 ISRV=$!
 IPORT=""
@@ -485,8 +497,14 @@ if [ -n "$IPORT" ] && [ -n "$ITOK" ]; then
     && cmp -s build/rt_iso_style.css web/style.css && ok iso_style_roundtrip || bad iso_style_roundtrip
   curl -sf --compressed -H "$IAUTH" "$IB/app.js" -o build/rt_iso_app.js \
     && cmp -s build/rt_iso_app.js web/app.js && ok iso_app_roundtrip || bad iso_app_roundtrip
+  # pure.js 也必须是"盘上源码 == 跑起来那份"：它是纯函数层（速率/剩余时间/导出排版），
+  # 漏对比曾让"exe 里的 pure.js 与源码不一致"没有判据会红（审计发现）。
+  curl -sf --compressed -H "$IAUTH" "$IB/pure.js" -o build/rt_iso_pure.js \
+    && cmp -s build/rt_iso_pure.js web/pure.js && ok iso_pure_roundtrip || bad iso_pure_roundtrip
   curl -sf --compressed -H "$IAUTH" "$IB/brand.png" -o build/rt_iso_brand.png \
     && cmp -s build/rt_iso_brand.png web/brand.png && ok iso_brand_roundtrip || bad iso_brand_roundtrip
+  curl -sf --compressed -H "$IAUTH" "$IB/favicon.png" -o build/rt_iso_favicon.png \
+    && cmp -s build/rt_iso_favicon.png web/favicon.png && ok iso_favicon_roundtrip || bad iso_favicon_roundtrip
   # 11j. 令牌 cookie 在"内嵌资源"这条路上也必须发出来。
   #      漏发一次就够致命：首页拿不到 cookie，后续每个 /api 请求全 403，
   #      用户看到的是"报告出不来 / 点删除没反应"——单 exe 分发走的全是这条路。

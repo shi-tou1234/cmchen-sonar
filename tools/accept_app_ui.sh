@@ -16,7 +16,12 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL $1"; }
 
 ROOT=build/appui
 PROBE="$ROOT/proj/cache/temp"
-taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
+# 不替用户强杀所有同名实例（用户开着的窗口可能在跑删除作业）：等上一轮退场，等不到就明说
+for i in $(seq 1 20); do
+  tasklist //FI "IMAGENAME eq cmchen-sonar.exe" 2>/dev/null | grep -qi "cmchen-sonar.exe" || break
+  sleep 0.5
+done
+tasklist //FI "IMAGENAME eq cmchen-sonar.exe" 2>/dev/null | grep -qi "cmchen-sonar.exe" && { echo "APP UI ACCEPT FAILED: 检测到正在运行的 cmchen-sonar.exe——请先关掉它再跑（脚本不替用户强杀）"; exit 1; }
 sleep 1
 rm -rf "$ROOT"; mkdir -p "$PROBE"
 mkdir -p "$PROBE/sub/temp"
@@ -111,7 +116,8 @@ CREDITS=$PASS
 [ "$CAP" = "OK" ] && CREDITS=$((PASS + ${UA:-0}))
 echo "APPUI_CREDITS=$CREDITS"
 
-taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
+# 只收自己那份：$PID 是探到的本体进程号
+[ -n "$PID" ] && taskkill //F //PID "$PID" >/dev/null 2>&1
 rm -rf "$ROOT"
 echo
 if [ "$FAIL" = "0" ]; then echo "APP UI ACCEPT PASS ($PASS)"; else echo "APP UI ACCEPT FAILED: $FAIL (pass=$PASS)"; exit 1; fi

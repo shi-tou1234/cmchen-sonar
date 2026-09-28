@@ -207,10 +207,18 @@ int xset_writable(const char *u8)
 {
     struct stat st;
     if (lstat(u8, &st) != 0) return 0;
+    if (S_ISLNK(st.st_mode)) return 1;   /* 符号链接：不跟随改目标；删链接本身不需要写权限 */
     if (!(st.st_mode & S_IWUSR)) {
         if (chmod(u8, st.st_mode | S_IWUSR) != 0) return 0;
     }
     return 1;
+}
+
+/* 见 xplat.h：自管目录痕迹清理用；失败=0。 */
+int xremove_quiet(const char *u8)
+{
+    if (unlink(u8) == 0) return 1;
+    return rmdir(u8) == 0;
 }
 
 int xunlink(const char *u8) { return unlink(u8) == 0; }
@@ -271,6 +279,14 @@ int xfile_ident(XFile *f, uint64_t *id)
     *id = ((uint64_t)st.st_dev * 0x9E3779B97F4A7C15ULL) ^ (uint64_t)st.st_ino
         ^ ((uint64_t)st.st_ino << 17);
     return 1;
+}
+
+int xfile_is_offline(XFile *f)
+{
+    /* 见 xplat.h。POSIX 没有云占位符这套语义：open() 已跟随符号链接，
+     * 句柄指向的就是目标本体；FUSE 类"读了才拉取"的挂载极罕见，如实返回 0 不特殊处理。 */
+    (void)f;
+    return 0;
 }
 
 void xfile_close(XFile *f)

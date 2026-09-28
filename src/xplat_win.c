@@ -60,14 +60,31 @@ struct XDir {
     char name[1024];      /* 当前条目的 UTF-8 名（out->name 指向它） */
 };
 
+static wchar_t *dir_pattern(const char *u8path)
+{
+    /* 目录枚举模式串 "\\?\<abs>\*"：一次分配、一次转换。
+     * 旧路是 fs_to_extended + realloc + wcscpy——每开一个目录 3 次 malloc / 2 次 free；
+     * Windows 有八万多个目录，这就在枚举热路径上。实测（对照 exe 同参数、输出逐字节一致）：
+     * System32 23k 项 -8.6%、Program Files 32k 项 -3.8%、Windows 246k 项 -1.0%。
+     * 幅度不大，因为枚举本身就贴近系统调用上限（同机 Python 最简 scandir 在 Windows 上
+     * 反而比本扫描器慢 18%）——省下的是"我们自己能省的那部分"。 */
+    int n = (int)strlen(u8path);
+    if (n <= 0) return NULL;
+    int wn = MultiByteToWideChar(CP_UTF8, 0, u8path, n, NULL, 0);
+    if (wn <= 0) return NULL;
+    wchar_t *out = (wchar_t *)malloc((size_t)(wn + 7) * sizeof(wchar_t));
+    if (!out) return NULL;
+    out[0] = L'\\'; out[1] = L'\\'; out[2] = L'?'; out[3] = L'\\';
+    if (MultiByteToWideChar(CP_UTF8, 0, u8path, n, out + 4, wn) <= 0) { free(out); return NULL; }
+    for (int i = 0; i < wn; i++) if (out[4 + i] == L'/') out[4 + i] = L'\\';
+    out[4 + wn] = L'\\'; out[4 + wn + 1] = L'*'; out[4 + wn + 2] = 0;
+    return out;
+}
+
 XDir *xdir_open(const char *u8path)
 {
-    wchar_t *pat = fs_to_extended(u8path);
-    if (!pat) return NULL;
-    size_t l = wcslen(pat);
-    wchar_t *with = (wchar_t *)realloc(pat, (l + 3) * sizeof(wchar_t));
-    if (!with) { free(pat); return NULL; }
-    wcscpy(with + l, L"\\*");
+    wchar_t *with = dir_pattern(u8path);
+    if (!with) return NULL;
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileExW(with, FindExInfoBasic, &fd, FindExSearchNameMatch,
                                  NULL, FIND_FIRST_EX_LARGE_FETCH);
@@ -75,18 +92,22 @@ XDir *xdir_open(const char *u8path)
     if (h == INVALID_HANDLE_VALUE) return NULL;
     XDir *d = (XDir *)calloc(1, sizeof(XDir));
     if (!d) { FindClose(h); return NULL; }
-    d->h = h;
-    d->fd = fd;
-    d->has_pending = 1;
+    d->h = h; d->fd = fd; d->has_pending = 1;
     return d;
 }
 
 static int xdir_fill(XDir *d, XDirEnt *out)
 {
-    char *nm = fs_utf16_to_utf8(d->fd.cFileName);
-    if (!nm) return 0;
-    snprintf(d->name, sizeof d->name, "%s", nm);
-    free(nm);
+    /* 直接转进 d->name：省掉每条目一次 malloc + free + 一次 snprintf("%s") + 一次多余的
+     * 编码转换。1024 字节足够装 NTFS 上限 255 个 UTF-16 字符的 UTF-8 形式（最坏 3 字节/字符）；
+     * 真装不下（只有异种文件系统才可能）时退回堆分配路径，保持"截断而非丢条目"的旧行为。 */
+    int cn = WideCharToMultiByte(CP_UTF8, 0, d->fd.cFileName, -1, d->name, (int)sizeof d->name, NULL, NULL);
+    if (cn <= 0) {
+        char *nm = fs_utf16_to_utf8(d->fd.cFileName);
+        if (!nm) return 0;
+        snprintf(d->name, sizeof d->name, "%s", nm);
+        free(nm);
+    }
     out->name = d->name;
     out->size = fs_find_data_size64(&d->fd);
     out->is_dir = fs_fd_is_dir(&d->fd) ? 1u : 0u;
@@ -149,6 +170,17 @@ int xunlink(const char *u8)
     wchar_t *w = fs_to_extended(u8);
     if (!w) return 0;
     int ok = DeleteFileW(w) ? 1 : 0;
+    free(w);
+    return ok;
+}
+
+/* 见 xplat.h：自管目录痕迹清理用；失败=0（本程序不做"重试/报错"处理）。 */
+int xremove_quiet(const char *u8)
+{
+    wchar_t *w = fs_to_extended(u8);
+    if (!w) return 0;
+    int ok = DeleteFileW(w) ? 1 : 0;
+    if (!ok) ok = RemoveDirectoryW(w) ? 1 : 0;   /* 万一是目录项（空目录）也顺手摘掉 */
     free(w);
     return ok;
 }
@@ -232,6 +264,25 @@ int xfile_ident(XFile *f, uint64_t *id)
     *id = ((uint64_t)fi.dwVolumeSerialNumber << 32) ^
           ((uint64_t)fi.nFileIndexHigh * 0x9E3779B97F4A7C15ULL) ^ (uint64_t)fi.nFileIndexLow;
     return 1;
+}
+
+/* 联网取回标记：老 MinGW 头可能缺这两个常量（Win8.1/1809 SDK 起才有），补定义 */
+#ifndef FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+#define FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS 0x00400000
+#endif
+#ifndef FILE_ATTRIBUTE_RECALL_ON_OPEN
+#define FILE_ATTRIBUTE_RECALL_ON_OPEN 0x00040000
+#endif
+
+int xfile_is_offline(XFile *f)
+{
+    /* 见 xplat.h。只查属性不读内容——GetFileInformationByHandle 是纯元数据操作；
+     * OneDrive 占位符的"读取取回"发生在 ReadFile，我们恰恰不读它。 */
+    BY_HANDLE_FILE_INFORMATION fi;
+    if (!f || !GetFileInformationByHandle(f->h, &fi)) return 0;
+    DWORD mask = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_VIRTUAL | FILE_ATTRIBUTE_REPARSE_POINT |
+                 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN;
+    return (fi.dwFileAttributes & mask) ? 1 : 0;
 }
 
 void xfile_close(XFile *f)
@@ -321,10 +372,7 @@ int xrandom(void *buf, size_t n)
 {
     if (!buf || !n) return 0;
     if (BCryptGenRandom(NULL, buf, (ULONG)n, BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0) return 1;
-    ULONGLONG t = GetTickCount64();   /* 随机源不可用时的本地兜底（与旧 token_generate 同） */
-    unsigned char *p = (unsigned char *)buf;
-    for (size_t i = 0; i < n; i++) { p[i] = (unsigned char)(t ^ (t >> (i % 8))); t *= 0x9E3779B97F4A7C15ULL; }
-    return 1;
+    return 0;   /* 失败即失败：调用方（token_generate）会拒绝启动，绝不用可预测的弱随机兜底 */
 }
 
 void xsecure_zero(void *p, size_t n) { if (p && n) SecureZeroMemory(p, n); }

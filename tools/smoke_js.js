@@ -73,6 +73,34 @@ const archParts = {
 ok("arch_wired", Object.values(archParts).every(Boolean),
    "系统架构入口缺一环（缺环即「点了没反应」）：" + JSON.stringify(archParts));
 
+// ---------- 2.6 去重显示防线（"假死相"的回归闸门） ----------
+// 全盘+重复时去重阶段字节计数冻结，曾把速度算成假的"1B/s"、百分比写死 100% 一停半小时。
+// 盯三条：不许写死 dedup=100、prog-eta 在去重段必须留空、进度必须用整机两幕计数
+//（初筛 X/Y → 校验 A/B），不许再按"完成几块盘"给台阶。
+const dedupParts = {
+  noFake100: !/=== "dedup" \? 100/.test(archSrc),
+  etaFrozen: /\$\("prog-eta"\)\.textContent = ""/.test(archSrc),
+  overallSteps: /st\.dup_c1_done/.test(archSrc) && /st\.dup_c2_done/.test(archSrc)
+    && !/Math\.round\(9 \* st\.roots_done/.test(archSrc),
+  // 跳过去重时不许谎报"正在找重复文件"：report 相要有独立文案，ETA 同样留空
+  reportPhase: /"正在整理报告/.test(archSrc) && /st\.phase === "dedup" \|\| st\.phase === "report"/.test(archSrc),
+};
+ok("dedup_display", Object.values(dedupParts).every(Boolean),
+   "去重显示防线缺一环（缺环即回归「100% + 1B/s 假死相」或「按块盘跳进度」）：" + JSON.stringify(dedupParts));
+
+// ---------- 2.7 绿灯一键清理 ----------
+// 绿灯是唯一"删了不心疼"的一档，给一键入口；但批量只许走回收站——
+// 不可逆的永久删除必须留在单行按钮上（一键批量做不可逆的事是误点放大器）。
+const gbStart = archSrc.indexOf("function greenBulkBar");
+const gbBody = gbStart >= 0 ? archSrc.slice(gbStart, archSrc.indexOf("function renderTiers", gbStart)) : "";
+const bulkParts = {
+  greenBulkWired: gbStart >= 0 && /greenBulkBar\(items, total\)/.test(archSrc),
+  bulkRecycleOnly: gbBody.indexOf("deleteRow(") >= 0 && gbBody.indexOf("doPurge(") < 0,
+  bulkLatched: /twoStep\(btn, async/.test(gbBody),
+};
+ok("green_bulk", Object.values(bulkParts).every(Boolean),
+   "绿灯一键清理缺环（缺环即点了没反应、或给了一键永久删除这种危险入口）：" + JSON.stringify(bulkParts));
+
 // index.html 里引的脚本文件必须真的存在（漏打包 = 白屏）
 const scripts = [...IDX.matchAll(/<script src="\/([^"]+)"/g)].map((m) => m[1]);
 const absent = scripts.filter((s) => !fs.existsSync(path.join(ROOT, "web", s)));
@@ -105,6 +133,44 @@ const concl = pure.ovConclusion(100, 0, 0, 50);
 ok("conclusion_no_sum", concl.indexOf("150") < 0 && concl.indexOf("重叠") >= 0, concl);
 ok("conclusion_clean", pure.ovConclusion(0, 0, 0, 0).indexOf("干净") >= 0,
    pure.ovConclusion(0, 0, 0, 0));
+
+// 总览展示范围随扫描模式走：全盘=各盘一览（不再只拿 C 盘当主角）、快速=那一块盘、
+// 自定义=只看目录占用（纯函数已知用例；数字全部来自入参）
+const disksFix = [
+  { letter: "C:\\", type: "fixed", total: 1000, used: 700, free: 300 },
+  { letter: "D:\\", type: "fixed", total: 500, used: 100, free: 400 },
+  { letter: "E:\\", type: "removable", total: 64, used: 10, free: 54 },
+];
+const scFull = pure.overviewScope({ mode: "full", roots: ["C:\\", "D:\\"], stats: {} }, disksFix);
+const scQuick = pure.overviewScope({ mode: "quick", roots: ["C:\\"], stats: {} }, disksFix);
+const scCustom = pure.overviewScope({ mode: "custom", roots: ["D:\\项目"], stats: { total_size: 123, files: 4, dirs: 2 } }, disksFix);
+ok("overview_scope",
+  scFull.kind === "disks" && scFull.disks.length === 2 && scFull.sum.total === 1500 && scFull.sum.used === 800 &&
+  scQuick.kind === "disk" && scQuick.disk.letter === "C:\\" &&
+  scCustom.kind === "dir" && scCustom.dirBytes === 123 && scCustom.files === 4,
+  "总览展示范围不对（全盘应各盘一览/快速应单盘/自定义应只看目录）：" +
+  JSON.stringify([scFull.kind, scFull.disks.length, scFull.sum, scQuick.kind, scCustom.kind, scCustom.dirBytes]));
+
+// 导出 CSV 的公式注入防线：= + - @ 开头的名字加前导单引号（Excel 里显示不变、不执行公式）
+const csvRep = {
+  stats: { total_size: 123 }, roots: ["X:/proj"], scan: {},
+  tiers: { green: { total: 0, items: [] }, yellow: { total: 0, items: [] }, red: { total: 0, items: [] } },
+  dup: { groups: 0, items: [] }, dup_waste: 0,
+  top_dirs: [{ path: "=1+1", size: 1 }],
+};
+const csvOut = pure.exportCsv(csvRep);
+ok("csv_formula_guard", csvOut.indexOf("\"'=1+1\"") >= 0,
+   "CSV 未中和 = 前缀（公式注入）：" +
+   JSON.stringify(csvOut.split("\n").filter((l) => l.indexOf("1+1") >= 0)));
+
+// 栏目切换不再做"编号飞行"共享元素：侧栏编号牌不许再挂快照名（方向位移保留）。
+// 那条"小数字从侧边栏飞到页面眉标"的过渡是用户点名要去掉的。
+const uiMotionParts = {
+  noCarry: !/viewTransitionName/.test(archSrc),
+  panelShiftKept: /--vt-shift/.test(archSrc),
+};
+ok("ui_motion", Object.values(uiMotionParts).every(Boolean),
+   "动效约束缺环（编号飞行残留 / 方向位移被删）：" + JSON.stringify(uiMotionParts));
 
 console.log();
 if (fail) { console.log("JS SMOKE FAILED: " + fail + " (pass=" + pass + ")"); process.exit(1); }

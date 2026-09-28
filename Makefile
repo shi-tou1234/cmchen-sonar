@@ -51,7 +51,7 @@ endif
 # 平台无关的公共源（纯逻辑 + 平台层公共件）
 CORE_SRC := src/fsutil.c src/crypto_portable.c src/cli_wargs.c src/plan.c src/scan.c \
             src/topk.c src/treemap.c src/dedup.c src/xxh_impl.c src/rules.c \
-            src/purge.c src/webcrypt.c
+            src/purge.c src/webcrypt.c src/strmask.c
 SERVER_SRC := src/webserver.c src/webassets.c src/dsight.c
 SRCS := $(CORE_SRC) $(PLATFORM_SRC) $(SERVER_SRC)
 

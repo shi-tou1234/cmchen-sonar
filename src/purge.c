@@ -54,6 +54,16 @@ static int purge_walk(const char *full, uint64_t *files, uint64_t *bytes, int de
             if (nm[0] == '.' && (nm[1] == 0 || (nm[1] == '.' && nm[2] == 0))) continue;
             char *child = fs_path_join(full, nm);
             if (!child) { ok = 0; continue; }
+            if (e.is_link) {
+                /* 枚举时就看到是重解析点：当叶子处理，只摘链接本身、绝不递归进去。
+                 * 这是对"检查-使用分离"窗口的最小收口（真正的句柄相对枚举代价更大）。 */
+                int okc = xunlink(child);
+                if (!okc && e.is_dir) okc = xrmdir(child);
+                if (okc) { if (files) (*files)++; if (bytes) *bytes += e.size; }
+                else ok = 0;
+                free(child);
+                continue;
+            }
             ok &= purge_walk(child, files, bytes, depth + 1);
             free(child);
         }

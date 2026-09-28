@@ -246,7 +246,7 @@ def live():
     if not os.path.isdir(os.path.join(ROOT, FIX)):
         subprocess.run([sys.executable, os.path.join(ROOT, "tools", "make_fixture.py")],
                        cwd=ROOT, check=True)
-    env = dict(os.environ, DS_NO_OPEN="1")
+    env = dict(os.environ, DS_NO_OPEN="1", DS_SERVE_PRINT_TOKEN="1")  # 显式开打印：本脚本要从日志抓端口+令牌
     with open(LOG, "wb") as f:
         proc = subprocess.Popen([EXE, "--serve", "--port", "0"], cwd=ROOT, env=env,
                                 stdout=f, stderr=subprocess.STDOUT)

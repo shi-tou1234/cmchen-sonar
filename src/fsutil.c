@@ -45,21 +45,18 @@ char *fs_utf16_to_utf8(const wchar_t *w)
 
 wchar_t *fs_to_extended(const char *utf8_abs)
 {
-    /* 统一分隔符为 '\'，再转宽串，再加 \\?\ */
-    size_t n = strlen(utf8_abs);
-    char *tmp = (char *)malloc(n + 1);
-    if (!tmp) return NULL;
-    for (size_t i = 0; i < n; i++) tmp[i] = (utf8_abs[i] == '/') ? '\\' : utf8_abs[i];
-    tmp[n] = 0;
-    wchar_t *w = fs_utf8_to_utf16(tmp, (int)n);
-    free(tmp);
-    if (!w) return NULL;
-    size_t wl = wcslen(w);
-    wchar_t *out = (wchar_t *)malloc((wl + 5) * sizeof(wchar_t));
-    if (!out) { free(w); return NULL; }
+    /* "\\?\" + 绝对路径：一次分配、一次 MultiByteToWideChar。旧实现 3 次 malloc、
+     * 2 次 free、2 次转换，而枚举热路径上每个目录都要调它一次。 */
+    int n = (int)strlen(utf8_abs);
+    if (n <= 0) return NULL;
+    int wn = MultiByteToWideChar(CP_UTF8, 0, utf8_abs, n, NULL, 0);
+    if (wn <= 0) return NULL;
+    wchar_t *out = (wchar_t *)malloc((size_t)(wn + 5) * sizeof(wchar_t));
+    if (!out) return NULL;
     out[0] = L'\\'; out[1] = L'\\'; out[2] = L'?'; out[3] = L'\\';
-    memcpy(out + 4, w, (wl + 1) * sizeof(wchar_t));
-    free(w);
+    if (MultiByteToWideChar(CP_UTF8, 0, utf8_abs, n, out + 4, wn) <= 0) { free(out); return NULL; }
+    for (int i = 0; i < wn; i++) if (out[4 + i] == L'/') out[4 + i] = L'\\';
+    out[4 + wn] = 0;
     return out;
 }
 

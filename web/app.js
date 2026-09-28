@@ -57,7 +57,7 @@ function countup(el, target, fmt) {
 
 /* 界面版本：页脚会印出来。用户报问题时让 TA 念一下这行，
  * 就能立刻判断"是不是旧页面 / 旧 exe"——省掉一轮猜谜。 */
-const UI_VERSION = "2.2.1";
+const UI_VERSION = "2.3.0";
 
 /* 醒目横幅：页面和程序对不上（令牌失效 / 旧页面）时必须一眼看见下一步怎么办 */
 function showTopAlert(text) {
@@ -328,44 +328,21 @@ function showPanel(id, opt) {
     if (!(opt && opt.keepScroll)) window.scrollTo({ top: 0, behavior: "auto" });   /* 交给过渡去动，别再叠平滑滚动 */
   };
   if (HAS_VT && from !== to && !vtBusy) {
-    /* 往下走就从下方进、往上走从上方进——方向感让"换栏"这件事看得明白 */
+    /* 往下走就从下方进、往上走从上方进——方向感让"换栏"这件事看得明白。
+     * 只让内容区这一块动（fade-slot），目录栏钉住不动（side-slot 关动画）；
+     * 不再做"目录项编号长成眉标"的共享元素飞行——那一小块数字横穿画面反而分神。 */
     const dir = PANEL_ORDER.indexOf(to) >= PANEL_ORDER.indexOf(from) ? 1 : -1;
-    document.documentElement.style.setProperty("--vt-shift", (dir * 10) + "px");
+    document.documentElement.style.setProperty("--vt-shift", (dir * 14) + "px");
     document.documentElement.classList.add("ds-vt-panel");
     vtBusy = true;
-    /* 衔接（一镜到底式的 carry）：被点目录项的编号牌活过边界，长成新栏目的眉标编号——
-     * 旧快照抓目录项的 .no、新快照抓眉标的 .no，同名让浏览器把它们接成一段连续运动。
-     * 只带 .no 这一小块是刻意的：整颗按钮(约 186×54)去 morph 眉标(约 110×20)长宽比差太远，
-     * 浏览器会把快照拉伸填充中间尺寸，文字被扯成巨大的虚影（实测翻过车）；
-     * 两块 10px/12px 的数字牌形状几乎一致，morph 才干净。
-     * 同一个名字同一时刻只许一个元素占用：swap 里先从目录项摘掉再翻面板，
-     * 收尾把眉标摘掉——漏了任何一步，重名会让整个过渡被浏览器拒绝执行。 */
-    const navNo = document.querySelector(`#nav .nav-item[data-panel="${to}"] .no`);
-    const kickNo = el.querySelector(".kicker .no");
-    const carried = !!(navNo && kickNo);
-    if (carried) navNo.style.viewTransitionName = "ds-carry";
-    const dropCarry = () => {
-      if (carried) {
-        navNo.style.viewTransitionName = "";
-        kickNo.style.viewTransitionName = "";
-      }
-    };
     try {
-      const vt = document.startViewTransition(() => {
-        if (carried) {
-          navNo.style.viewTransitionName = "";
-          kickNo.style.viewTransitionName = "ds-carry";
-        }
-        swap();
-      });
+      const vt = document.startViewTransition(swap);
       vt.finished.catch(() => {}).finally(() => {
-        dropCarry();
         document.documentElement.classList.remove("ds-vt-panel");
         vtBusy = false;
       });
     } catch (e) {
       /* 上一个过渡还没收、浏览器拒绝新的：这一个静态换掉，错误不外冒 */
-      dropCarry();
       document.documentElement.classList.remove("ds-vt-panel");
       vtBusy = false;
       swap();
@@ -469,36 +446,59 @@ function pollStatus() {
       toast("warn", "已停止这次扫描", "看过的部分没有保留；想继续就重新选一种扫描方式。");
       return;
     }
+    /* 去重进度的整机计数（内核 /api/status 的 dup_c1/dup_c2）：初筛 X/Y → 校验 A/B */
+    const d1t = st.dup_c1 || 0, d1d = Math.min(st.dup_c1_done || 0, d1t);
+    const d2t = st.dup_c2 || 0, d2d = Math.min(st.dup_c2_done || 0, d2t);
     $("prog-text").textContent =
-      (st.phase === "dedup" ? "正在找重复文件…（要读文件内容，这一步最慢，别关）" +
-        (st.roots_total > 1 ? `（第 ${st.roots_done + 1}/${st.roots_total} 块盘）` : "") :
+      (st.phase === "dedup" ?
+        (st.dup_stage === 2
+          ? `正在找重复文件·校验（全量核对 ${d2d.toLocaleString()}/${d2t.toLocaleString()} 个；快收尾了，别关）`
+          : `正在找重复文件·初筛（已比对 ${d1d.toLocaleString()}/${d1t.toLocaleString()} 个候选，要读内容，这一步最慢，别关）`) +
+        (st.dup_offline > 0 ? `（已跳过 ${st.dup_offline} 个云端/离线文件）` : "") :
+       st.phase === "report" ? "正在整理报告…（汇总三档可清理项与空间地图，不读文件内容）" :
        st.phase === "scanning" ?
          `已看 ${st.files.toLocaleString()} 个文件，合计 ${human(st.bytes)}` +
          (st.roots_total > 1 ? `（第 ${st.roots_done + 1}/${st.roots_total} 块盘）` : "") :
        st.phase === "error" ? "扫描出错：" + st.error : "准备中…");
-    /* 百分比口径：分母优先用 bytes_total（盘根=卷已用；自定义根=上次快照的根大小）。
-     * 首次扫一个没扫过的目录时没有分母（bytes_total=0）——进度条转成不定式流动、
-     * 百分比位置显示"–"、ETA 退化成只有速度：宁可如实说"估不了"，也不为配分母把树扫两遍。 */
+    /* 百分比口径（只前进、不倒退）：扫描段按字节（分母=整机已用空间，开扫前一次算齐，
+     * 跨盘不倒退、不按单盘重算）；去重段按两幕的整机文件计数（初筛 90→97、校验 97→99，
+     * 两个分母都是精确值，不是"完成几块盘"）；100% 只属于 ready。
+     * 首次扫没扫过的目录没有分母（bytes_total=0）：进度条流动、百分比显"–"，
+     * 宁可如实说"估不了"，也不为配分母把树扫两遍。 */
     const hasDenom = st.bytes_total > 0;
-    const pct = st.phase === "dedup" ? 100
-      : hasDenom && st.phase === "scanning" ? Math.min(99, Math.round(st.bytes / st.bytes_total * 100))
-      : st.roots_total > 0 ? Math.min(99, Math.round(st.roots_done / st.roots_total * 100))
+    /* 没有真实台阶的两段（报告收尾、无候选的去重）转不确定式，不编数字 */
+    const noStep = st.phase === "report" || (st.phase === "dedup" && d1t <= 0);
+    const pct = st.phase === "report" ? 99
+      : st.phase === "dedup"
+      ? (d1t <= 0 ? 90
+         : st.dup_stage === 2
+           ? 97 + Math.min(2, Math.round(2 * (d2t > 0 ? d2d / d2t : 1)))
+           : 90 + Math.min(7, Math.round(7 * d1d / d1t)))
+      : hasDenom && st.phase === "scanning" ? Math.min(90, Math.round(st.bytes / st.bytes_total * 100))
+      : st.roots_total > 0 ? Math.min(90, Math.round(st.roots_done / st.roots_total * 100))
       : 8;
-    const indet = st.phase === "scanning" && !hasDenom && !(st.roots_done > 0);
+    const indet = (st.phase === "scanning" && !hasDenom && !(st.roots_done > 0)) || noStep;
     $("prog-fill").classList.toggle("indeterminate", indet);
-    if (indet) $("prog-fill").style.width = "100%";
-    else $("prog-fill").style.width = Math.min(100, pct) + "%";
+    /* 不确定式钉满整条（沿用旧口径）；去重/report 阶段只流动、宽度跟真实台阶走，不冒充满格 */
+    $("prog-fill").style.width = (indet && st.phase !== "dedup" && st.phase !== "report" ? 100 : Math.min(100, pct)) + "%";
     $("prog-pct").textContent = indet ? "–" : pct;
     setBadge("progress-card", indet ? "…" : pct + "%");   /* 目录栏上也能看到扫到哪了 */
     $("prog-files").textContent = (st.files || 0).toLocaleString();
-    /* 速度与剩余时间：拿两次采样的字节差算速率，指数平滑一下（不然数字会乱跳） */
-    const nowMs = performance.now();
-    const inst = speedSample(progPrev ? progPrev.bytes : null, progPrev ? progPrev.ms : null, st.bytes || 0, nowMs);
-    if (inst >= 0) progSpeed = progSpeed > 0 ? progSpeed * 0.6 + inst * 0.4 : inst;
-    progPrev = { bytes: st.bytes || 0, ms: nowMs };
-    $("prog-eta").textContent = hasDenom
-      ? etaText(st.bytes || 0, st.bytes_total || 0, progSpeed)
-      : speedText(progSpeed);
+    /* 速度与剩余时间：拿两次采样的字节差算速率，指数平滑一下（不然数字会乱跳）。
+     * 去重/report 阶段字节计数是冻结的——拿它算必然衰减成假的"1B/s"，剩余时间还会越算越大
+     * （真 bug，负向测试盯着）：这两段不采样、不算、如实留空；进度由初筛/校验的
+     * 整机文件计数（"初筛 X/Y、校验 A/B"）与跳过计数负责。 */
+    if (st.phase === "dedup" || st.phase === "report") {
+      $("prog-eta").textContent = "";
+    } else {
+      const nowMs = performance.now();
+      const inst = speedSample(progPrev ? progPrev.bytes : null, progPrev ? progPrev.ms : null, st.bytes || 0, nowMs);
+      if (inst >= 0) progSpeed = progSpeed > 0 ? progSpeed * 0.6 + inst * 0.4 : inst;
+      progPrev = { bytes: st.bytes || 0, ms: nowMs };
+      $("prog-eta").textContent = hasDenom
+        ? etaText(st.bytes || 0, st.bytes_total || 0, progSpeed)
+        : speedText(progSpeed);
+    }
     /* 实时文件流：最近发现的条目名，旧的淡出新的一进来 */
     const stream = $("file-stream");
     if (st.recent && st.recent.length) {
@@ -568,16 +568,12 @@ async function loadReport() {
   /* 报告出来 → 落到总览；目录栏同步（哪些栏目已经解锁、哪个是当前） */
   updateNav();
   showPanel("overview");
-  /* 报告揭晓：三个大数字滚动 + 轻微一跳，仪式感 */
+  /* 报告揭晓：三个大数字滚动 + 轻微一跳，仪式感（文件/文件夹是计数，按整数；其余按字节） */
   document.querySelectorAll("#overview .stat .num").forEach((el) => {
-    countup(el, +el.dataset.v || 0);
+    const fmt = el.dataset.fmt === "int" ? (n) => Math.round(n).toLocaleString() : human;
+    countup(el, +el.dataset.v || 0, fmt);
     el.closest(".stat").classList.add("bump");
   });
-}
-
-function driveOf(root) {
-  const m = String(root).match(/^([A-Za-z]):/);
-  return m ? m[1].toUpperCase() + ":" : "";
 }
 
 function download(name, text, mime) {
@@ -599,17 +595,46 @@ function renderOverview(rep, disks) {
   const g = rep.tiers.green.total, y = rep.tiers.yellow.total, rr = rep.tiers.red.total;
   const other = rep.tiers.other || 0;
   const total = rep.stats.total_size || 1;
-  const rootDrive = driveOf(rep.roots[0]);
-  const disk = disks.find((d) => (d.letter || "").toUpperCase().startsWith(rootDrive)) ||
-               disks.find((d) => d.type === "fixed") || { total: 0, used: 0, free: 0 };
+  /* 展示范围随扫描模式走（纯函数，见 pure.js 的 overviewScope）：
+   * 全盘=扫到的各盘一览＋合计；快速=那一块盘；自定义=只看这个目录占多少。
+   * 数字全部来自 /api/disks 与报告快照，这里只分派。 */
+  const scope = overviewScope(rep, disks);
   const seg = (v) => `<span class="${v.cls}" style="width:${(v.v / total * 100).toFixed(2)}%"></span>`;
+  const diskRow = (d) => {
+    const pct = d.total > 0 ? (d.used / d.total * 100).toFixed(1) : "0.0";
+    return `<div class="other-disk"><span class="od-letter">${esc(String(d.letter || "").replace(/\\+$/, "") || "?")}</span>` +
+      `<span class="od-bar"><span class="od-fill" style="width:${pct}%"></span></span>` +
+      `<span class="od-num">${human(d.used)} / ${human(d.total)}</span></div>`;
+  };
 
-  let html = `<div class="stat-row">
-    <div class="stat"><div class="lab">${esc(rootDrive)} 总容量</div><div class="num" data-v="${disk.total}">–</div></div>
-    <div class="stat"><div class="lab">已用</div><div class="num" data-v="${disk.used}">–</div></div>
-    <div class="stat"><div class="lab">可用</div><div class="num" data-v="${disk.free}">–</div></div>
-  </div>
-  <div class="muted" style="font-size:12px;margin-bottom:6px">本次扫描 ${esc(rep.roots.join("、"))}，扫到 ${human(rep.stats.total_size)}，构成按清理难易分段着色：</div>
+  let stats, lead;
+  if (scope.kind === "dir") {
+    stats = `<div class="stat-row">
+      <div class="stat"><div class="lab">这个目录占</div><div class="num" data-v="${scope.dirBytes}">–</div></div>
+      <div class="stat"><div class="lab">文件</div><div class="num" data-v="${scope.files}" data-fmt="int">–</div></div>
+      <div class="stat"><div class="lab">文件夹</div><div class="num" data-v="${scope.dirs}" data-fmt="int">–</div></div>
+    </div>`;
+    lead = `本次扫描 ${esc(rep.roots.join("、"))}，只看这个范围占了多少；构成按清理难易分段着色：`;
+  } else if (scope.kind === "disk") {
+    const d = scope.disk;
+    stats = `<div class="stat-row">
+      <div class="stat"><div class="lab">${esc(String(d.letter || "").replace(/\\+$/, ""))} 总容量</div><div class="num" data-v="${d.total}">–</div></div>
+      <div class="stat"><div class="lab">已用</div><div class="num" data-v="${d.used}">–</div></div>
+      <div class="stat"><div class="lab">可用</div><div class="num" data-v="${d.free}">–</div></div>
+    </div>`;
+    lead = `本次扫描 ${esc(rep.roots.join("、"))}，扫到 ${human(rep.stats.total_size)}，构成按清理难易分段着色：`;
+  } else {
+    const s = scope.sum;
+    stats = `<div class="stat-row">
+      <div class="stat"><div class="lab">全部盘 总容量</div><div class="num" data-v="${s.total}">–</div></div>
+      <div class="stat"><div class="lab">已用</div><div class="num" data-v="${s.used}">–</div></div>
+      <div class="stat"><div class="lab">可用</div><div class="num" data-v="${s.free}">–</div></div>
+    </div>`;
+    lead = `本次扫描 ${scope.disks.length} 块盘（${esc(rep.roots.join("、"))}），扫到 ${human(rep.stats.total_size)}，构成按清理难易分段着色：`;
+  }
+
+  let html = stats +
+    `<div class="muted" style="font-size:12px;margin-bottom:6px">${lead}</div>
   <div class="seg-bar">` +
     seg({ v: g, cls: "seg-g" }) + seg({ v: y, cls: "seg-y" }) + seg({ v: rr, cls: "seg-r" }) +
     seg({ v: other, cls: "seg-b" }) + `</div>
@@ -640,18 +665,19 @@ function renderOverview(rep, disks) {
   bind("exp-md", exportMd, "md", "text/markdown", "导出成 Markdown 表格，直接粘进报告文档");
   bind("exp-csv", exportCsv, "csv", "text/csv", "导出成 CSV 表格，Excel 能直接打开");
 
-  /* 折叠区：其他盘 / 文件统计 / 空间地图 */
+  /* 折叠区：各盘一览 / 其他盘 / 文件统计 */
   let extra = "";
-  const others = disks.filter((d) => d.type === "fixed" && d.total > 0 &&
-    !(d.letter || "").toUpperCase().startsWith(rootDrive));
-  if (others.length) {
-    extra += `<div class="sub-title2">其他盘</div>`;
-    others.forEach((d) => {
-      const pct = (d.used / d.total * 100).toFixed(1);
-      extra += `<div class="other-disk"><span class="od-letter">${esc(d.letter)}</span>` +
-        `<span class="od-bar"><span class="od-fill" style="width:${pct}%"></span></span>` +
-        `<span class="od-num">${human(d.used)} / ${human(d.total)}</span></div>`;
-    });
+  if (scope.kind === "disks") {
+    extra += `<div class="sub-title2">各盘一览（已用 / 总容量）</div>` + scope.disks.map(diskRow).join("");
+  }
+  if (scope.kind !== "dir") {
+    const picked = scope.kind === "disks" ? scope.disks : [scope.disk];
+    const others = disks.filter((d) => d.type === "fixed" && d.total > 0 &&
+      !picked.some((p) => String(p.letter || "") === String(d.letter || "")));
+    if (others.length) {
+      extra += `<div class="sub-title2">${scope.kind === "disks" ? "其他固定盘" : "其他盘"}</div>`;
+      others.forEach((d) => { extra += diskRow(d); });
+    }
   }
   extra += `<div class="stat-line">文件 ${rep.stats.files.toLocaleString()} 个 · 文件夹 ${rep.stats.dirs.toLocaleString()} 个` +
     (rep.stats.denied ? ` · ${rep.stats.denied} 处无权限跳过` : "") +
@@ -1160,10 +1186,13 @@ async function doTrash(path, onTick) {
           d.error || "", 5200);
   } else if (code !== "cancel") {
     const bad = code === "busy" || code === "norecycle" || code === "fail" || code === "offline";
-    /* 后台问出来的"是谁占着它"（Restart Manager，只查不杀）——直接写进标题，用户才知道关哪个 */
+    /* 后台问出来的"是谁占着它"（Restart Manager，只查不杀）——直接写进标题，用户才知道关哪个。
+     * 进程显示名来自系统接口（可被本机进程自定义），title 走 innerHTML：先转义再拼，
+     * 防"名字里带标签"把提示框变成注入点（sub 里也用它，一并走转义后的文本）。 */
     const who = (d.holders && d.holders.length) ? d.holders.slice(0, 2).join("、") : "";
+    const whoTxt = esc(who);
     const title = code === "partial" ? "只删掉了一部分"
-      : code === "busy" ? (who ? `没能删除：${who} 正占着它` : "没能删除：它正被占用")
+      : code === "busy" ? (who ? `没能删除：${whoTxt} 正占着它` : "没能删除：它正被占用")
       : code === "norecycle" ? "这块盘上的回收站用不了"
       : code === "toolong" ? "路径太长，系统接口删不动"
       : code === "noready" ? "先扫一次再删"
@@ -1171,7 +1200,7 @@ async function doTrash(path, onTick) {
       : code === "offline" ? "程序没响应了"
       : "没能移到回收站";
     const sub = who
-      ? `关掉 ${who} 再点一次就行；文件没被动过（删除只进回收站）。`
+      ? `关掉 ${whoTxt} 再点一次就行；文件没被动过（删除只进回收站）。`
       : `${d.error || "未知原因"}（${name}）`;
     toast(bad ? "bad" : "warn", title, sub, 5600);
   }
@@ -1356,10 +1385,15 @@ function renderDup(rep) {
     rep.dup.groups > 0 ? `共 ${rep.dup.groups} 组 · 处理掉最多可省约 ${human(rep.dup_waste)}` : "";
   const body = $("dup-body");
   body.innerHTML = "";
+  /* 云/离线文件被跳过了（读它们要联网）：结果可能因此少了它们——两个分支都要留痕 */
+  const skipped = rep.dup_offline > 0
+    ? `<p class="muted" style="font-size:12.5px;margin:4px 0">☁ 本轮跳过了 <b>${rep.dup_offline}</b> 个云端/离线文件（读它们会触发联网下载，未参与比对——需要比对就把文件设为「始终保留在此设备上」再重扫）。</p>`
+    : "";
   if (!rep.dup.groups) {
-    body.innerHTML = `<p class="muted" style="font-size:13px;margin:4px 0">这次扫描没发现重复文件。</p>`;
+    body.innerHTML = skipped + `<p class="muted" style="font-size:13px;margin:4px 0">这次扫描没发现重复文件。</p>`;
     return;
   }
+  body.innerHTML = skipped;
   (rep.dup.items || []).forEach((grp) => {
     const d = document.createElement("details");
     d.className = "tier-item";
@@ -1551,6 +1585,50 @@ function tierCard(tier, item, autoOpen) {
   return node;
 }
 
+/* 绿灯一键清理：把这一档下所有位置逐个移进回收站。
+ * 为什么只做"移到回收站"而不顺带做永久删除：一键批量做不可逆的事太危险，
+ * 永久删除那个入口仍旧只挂在单行上（服务端还有一道"只放行绿灯单文件"的白名单）。
+ * 复用单行删除的 deleteRow，所以每一行都会实时给出"正在删除 / 已进回收站 / 被谁占着"。 */
+function greenBulkBar(items, total) {
+  const places = [];
+  items.forEach((it) => (it.top || []).forEach((sub) => { if (sub.path) places.push(sub.path); }));
+  if (!places.length) return null;
+  const bar = document.createElement("div");
+  bar.className = "bulk-bar";
+  const btn = document.createElement("button");
+  btn.className = "primary-btn mini";
+  const label = `一键清理绿灯（${places.length} 处 · 约 ${human(total)}）`;
+  btn.textContent = label;
+  btn.title = "把绿灯下的这些位置逐个移进回收站（想还原就去系统回收站）；被程序占用的会自动跳过。";
+  twoStep(btn, async () => {
+    btn.disabled = true;
+    /* 行是卡片渲染出来的，先按路径建一次索引，删除时才能顺手把对应那一行也标掉 */
+    const rowOf = new Map();
+    document.querySelectorAll(".sub-row[data-path]").forEach((r) => rowOf.set(r.dataset.path, r));
+    let moved = 0, skipped = 0;
+    for (let k = 0; k < places.length; k++) {
+      btn.textContent = `清理中… ${k + 1}/${places.length}（目录大的话要等）`;
+      const p2 = places[k];
+      const row = rowOf.get(p2);
+      const act = row ? row.querySelector(".t-actions") : null;
+      const res = (row && act) ? await deleteRow(row, null, p2, act) : await doTrash(p2);
+      if (res && (res.ok || res.code === "gone")) moved++;
+      else if (res && res.code !== "cancel") skipped++;
+    }
+    btn.disabled = false;
+    btn.textContent = label;
+    if (skipped) {
+      toast("warn", `绿灯清理完：挪走 ${moved} 处，${skipped} 处没动`,
+            "多半是被程序占用着——关掉它们再点一次；点「↻ 重新扫描」刷新数字。", 6500);
+    } else {
+      toast("ok", `绿灯清理完：已挪走 ${moved} 处`,
+            "全在系统回收站里，想还原随时可以。点「↻ 重新扫描」刷新数字。", 6000);
+    }
+  });
+  bar.appendChild(btn);
+  return bar;
+}
+
 function renderTiers(rep) {
   openedOnce = false;   /* 重扫后重新演示一次"第一张卡默认展开" */
   const heads = {
@@ -1568,6 +1646,12 @@ function renderTiers(rep) {
     }
     const total = rep.tiers[tier].total;
     box.innerHTML = `<div class="tier-head">${title} <span class="count-badge">${items.length} 项 · 约 ${human(total)}</span></div>`;
+    /* 绿灯是唯一"删了不心疼"的一档，给一个一键清完整档的入口（黄/红不给：
+     * 那两档本来就要用户自己逐个拿主意，批量按钮只会变成误点放大器） */
+    if (tier === "green") {
+      const bar = greenBulkBar(items, total);
+      if (bar) box.appendChild(bar);
+    }
     items.forEach((it, i) => {
       /* 第一张卡默认展开：用户第一眼就看到"展开后长什么样"（下面有什么按钮、有哪些位置），
        * 不用去猜 ▸ 能不能点。同时箭头自己跳动几下，把"这里可以点"演出来。 */
@@ -1579,7 +1663,8 @@ function renderTiers(rep) {
 }
 
 /* 心跳：页面活着每 5 秒报平安；关闭/离开时发告别信。服务端发现心跳消失或收到告别信
- * → 自动清理本次运行并退出（黑色小窗自己关掉；本程序运行全程零临时文件，退出即净） */
+ * → 自动清理本次运行并退出（黑色小窗自己关掉；程序本体不写临时文件——界面渲染由系统
+ * WebView2 负责，其浏览痕迹在下次启动前自动清理，见 appwin.c）。 */
 const BYE = "/api/bye" + (TOKEN ? "?t=" + TOKEN : "");   /* 告别信走查询参数：sendBeacon 加不了请求头 */
 setInterval(() => { api("/api/ping", { keepalive: true }).catch(() => {}); }, 5000);
 window.addEventListener("pagehide", () => { navigator.sendBeacon(BYE); });

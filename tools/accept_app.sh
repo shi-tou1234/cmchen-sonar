@@ -16,7 +16,12 @@ PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "PASS $1"; }
 bad() { FAIL=$((FAIL+1)); echo "FAIL $1"; }
 
-taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
+# 不替用户强杀所有同名实例（用户开着的窗口可能在跑删除作业）：等上一轮退场，等不到就明说
+for i in $(seq 1 20); do
+  tasklist //FI "IMAGENAME eq cmchen-sonar.exe" 2>/dev/null | grep -qi "cmchen-sonar.exe" || break
+  sleep 0.5
+done
+tasklist //FI "IMAGENAME eq cmchen-sonar.exe" 2>/dev/null | grep -qi "cmchen-sonar.exe" && { echo "APP ACCEPT FAILED: 检测到正在运行的 cmchen-sonar.exe——请先关掉它再跑（脚本不替用户强杀）"; exit 1; }
 sleep 1
 rm -f build/_app.log
 # 不带任何参数启动：这就是用户双击时走的路
@@ -61,7 +66,9 @@ else
   bad app_window_up
 fi
 
-taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
+# 只收自己那份：$PID 是探到的本体进程号（进程退过就静默跳过）
+[ -n "$PID" ] && taskkill //F //PID "$PID" >/dev/null 2>&1
+kill $APP 2>/dev/null
 # 如实报账给 run_tests.sh：满跑 5 项；本机没有 WebView2 内核走浏览器回退时只有
 # app_window_up 那 1 项——回退机器不再冒领没跑过的 4 项（旧口径记死 5，同类假绿）。
 echo "APPC_CREDITS=$PASS"

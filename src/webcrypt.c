@@ -10,6 +10,8 @@
 #define WIN32_LEAN_AND_MEAN 1
 #include "webcrypt.h"
 #include "xplat.h"
+#include "strblob.h"
+#include "strmask.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,16 +61,19 @@ static void key_bytes(unsigned char out[32])
 
 #ifdef _WIN32
 /* ---------- 调试器闸门（Windows：四道检测） ---------- */
-/* 常见逆向工具进程名（小写子串）。命中就拒绝解密——正常用户不会开着这些。
+/* 常见逆向工具进程名（小写子串）——掩码存放（见 tools/gen_strblob.py），启动时解一次：
+ * 静态扫可打印字符不再直接拿到这份名单（抬成本用）。命中就拒绝解密——正常用户不会开着这些。
  * 万一误判（自己也开着一个），设 DS_NO_TOOL_SCAN=1 可以跳过这项。 */
-static const char *const RE_TOOLS[] = {
-    /* 只列"专门用来逆向/调试/转储"的：进程浏览器（Process Hacker 之类）不列在内，
-     * 免得好心用户开着任务管理器式的工具就起不来。 */
-    "x64dbg", "x32dbg", "windbg", "ollydbg",
-    "ida64", "idaq64", "idaw64", "idapro",
-    "ghidra", "cheatengine", "scylla", "megadumper", "extreme dumper",
-    "binary ninja", "radare2", "x96dbg", NULL
-};
+static char g_re_tools[SB_TOOL_COUNT][32];
+static int g_re_tools_ready;
+
+static void re_tools_ensure(void)
+{
+    if (g_re_tools_ready) return;
+    for (int i = 0; i < SB_TOOL_COUNT; i++)
+        ds_unmask(sb_tools[i], sb_tool_len[i], g_re_tools[i], sizeof g_re_tools[i]);
+    g_re_tools_ready = 1;
+}
 
 static int re_tool_running(void)
 {
@@ -79,13 +84,16 @@ static int re_tool_running(void)
     memset(&pe, 0, sizeof pe);
     pe.dwSize = sizeof pe;
     if (!Process32FirstW(snap, &pe)) { CloseHandle(snap); return 0; }
+    re_tools_ensure();
     int hit = 0;
     do {
         char name[260];
-        WideCharToMultiByte(CP_UTF8, 0, pe.szExeFile, -1, name, sizeof name, NULL, NULL);
+        /* 转换失败（超长名等）时返回 0 且缓冲未定义：跳过该进程，别遍历未初始化内存 */
+        int cn = WideCharToMultiByte(CP_UTF8, 0, pe.szExeFile, -1, name, sizeof name, NULL, NULL);
+        if (cn <= 0) continue;
         for (int i = 0; name[i]; i++) if (name[i] >= 'A' && name[i] <= 'Z') name[i] = (char)(name[i] + 32);
-        for (int t = 0; RE_TOOLS[t] && !hit; t++)
-            if (strstr(name, RE_TOOLS[t])) hit = 1;
+        for (int t = 0; t < SB_TOOL_COUNT && !hit; t++)
+            if (strstr(name, g_re_tools[t])) hit = 1;
     } while (!hit && Process32NextW(snap, &pe));
     CloseHandle(snap);
     return hit;

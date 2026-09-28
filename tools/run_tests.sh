@@ -101,6 +101,10 @@ for p in sorted(pathlib.Path("src").glob("*.c")):
     if p.name not in BIZ_OK and (
             re.search(r"(?<![A-Za-z_])xunlink\s*\(", t) or re.search(r"(?<![A-Za-z_])xrmdir\s*\(", t)):
         bad.append((p.name, "xdelete-call"))
+    # xremove_quiet（自管目录痕迹清理）只许 appwin.c（Windows 宿主启动前清 WebView2 痕迹）调用，
+    # 不许扩散成业务删除的旁路
+    if p.name not in {"appwin.c"} and re.search(r"(?<![A-Za-z_])xremove_quiet\s*\(", t):
+        bad.append((p.name, "xremove-call"))
 assert not bad, bad
 PYEOF
 then ok purge_confined; else bad purge_confined; fi
@@ -157,6 +161,9 @@ if $PY tools/test_treemap_api.py --selftest > build/rt_treemap_selftest.txt 2>&1
 say "T9f 重复文件整组处理 (真点一遍：拉栓 → 只留一份 → 磁盘复核)"
 if bash tools/accept_dup.sh > build/rt_dup_accept.log 2>&1; then ok dup_bulk_ui 4; else tail -40 build/rt_dup_accept.log; bad dup_bulk_ui; fi
 
+say "T9h 绿灯一键清理 (真点一遍：拉栓 → 整档清完 → 磁盘复核)"
+if bash tools/accept_green.sh > build/rt_green_accept.log 2>&1; then ok green_bulk_ui 4; else tail -40 build/rt_green_accept.log; bad green_bulk_ui; fi
+
 say "T9g 前端冒烟 (Node：语法 + id 对账 + 纯函数)"
 if node tools/smoke_js.js > build/rt_smoke_js.txt 2>&1; then
   JS=$(grep -c '^PASS' build/rt_smoke_js.txt)
@@ -207,6 +214,80 @@ m = re.search(r'当前版本\s+\*\*v([^*]+)\*\*', rd)
 assert m and m.group(1) == ui.group(1), ("README 当前版本过期", m.group(1) if m else None, ui.group(1))
 PYEOF
 then ok version_sync; else bad version_sync; fi
+
+# T10c 去重显示与云文件跳过（源码判据）：这次"100% + 1B/s 假死相"反馈挖出的四处修复
+# ——roots_done 归零、状态/报告带 dup_offline、去重真跳云占位符、跳过去重时不谎报 dedup 相
+# ——钉成源码闸门。
+say "T10c 去重显示与云文件跳过（源码判据）"
+if $PY - <<'PYEOF'
+import re
+ws = open("src/webserver.c", encoding="utf-8").read()
+# ① 进 dedup 必须把 roots_done 归零（否则第一块盘去重期间前端显示「第 N+1/N 块盘」）
+assert re.search(r'"dedup"[\s\S]{0,300}?roots_done = 0', ws), \
+    "去重阶段没有把 roots_done 归零（多盘机会显示第 N+1/N 块盘）"
+# ② /api/status 与 /api/report 都要各调一次计数（JSON 字段名由 accept_web 实测断言盯，
+#    这里不匹配带转义引号的格式串——C 源里是 \"dup_offline\":，朴素子串必假红）
+assert ws.count("dup_offline_count()") >= 2, "status/报告缺 dup_offline 输出（应有 2 处调用）"
+# ③ 去重真接了云/离线跳过，且 Windows 平台层真查了联网取回标记
+dd = open("src/dedup.c", encoding="utf-8").read()
+assert "xfile_is_offline" in dd, "去重没接云/离线文件跳过"
+xp = open("src/xplat_win.c", encoding="utf-8").read()
+assert "FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS" in xp, "平台层没查联网取回标记"
+# ④ 跳过去重时不许再谎报 dedup 相：跳过路径跑的是报告构建，不读文件内容。
+#    谎报 dedup 会让没勾"找重复文件"的用户看到"正在找重复文件…（这一步最慢，别关）"，
+#    在整盘上就是"不勾选也像卡住"的那一次假死相。
+assert re.search(r'skip_dup_now \? "report" : "dedup"', ws), \
+    "跳过去重时仍谎报 dedup 相（没勾找重复却显示正在找重复文件）"
+# ⑤ 进度分母必须"整机一次算齐"：每进一块盘才 += 的话，跨盘百分比会倒退、
+#    剩余时间变成"只按当前这块盘估"。旧写法（逐根累加）不许再出现。
+assert "g_srv.bytes_total = total_denom" in ws, "进度分母没有在开扫前一次性算齐（跨盘进度会倒退）"
+assert "g_srv.bytes_total += denom" not in ws, "进度分母仍在按每块盘累加（剩余时间会只按当前盘估）"
+# ⑥ 去重阶段要有自己的文件流：字节冻结的这段时间，界面不能停在扫描段最后一个名字上
+assert "dup_set_progress(dup_progress_cb" in ws, "去重阶段没接文件流（界面会一直显示扫描段最后那个文件名）"
+assert "g_dup_ring_n = 0; g_dup_ring_i = 0;" in ws, "进相时没清掉上一段的文件名（会残留旧条目）"
+assert "dup_set_progress" in open("src/dedup.c", encoding="utf-8").read(), "dedup 侧没实现进度钩子"
+# ⑦ 去重进度整机化 + 并行两幕：整盘入口、工作线程、状态字段、前端消费；旧"按块盘"公式不许回归
+assert "dup_run_all" in ws, "webserver 没走整盘两幕去重入口"
+assert "xthread_create" in dd, "dedup 没接并行工作线程（打开文件是延迟活，实测 4 线程约 3×）"
+assert "dup_progress_get" in ws and "dup_c1" in ws, "status 没输出整机去重进度（dup_c1/dup_c2）"
+js = open("web/app.js", encoding="utf-8").read()
+assert "st.dup_c1_done" in js and "st.dup_c2_done" in js, "前端没消费整机去重进度字段"
+assert not re.search(r'Math\.round\(9 \* st\.roots_done', js), "前端仍在按“完成几块盘”算去重进度"
+PYEOF
+then ok dedup_guards; else bad dedup_guards; fi
+
+# T10d 浏览器缓存规则收窄（动态）+ 掩码表对账：安全扫描（2026-09-28）的核心修复闸门——
+# 绿灯曾把整个 Chrome/Firefox 资料目录（含密码文件）判为可永久删除的"缓存"；
+# 现在只认缓存子路径，且证据树里凭据文件必须落"其他"。掩码表则必须与生成器同步。
+say "T10d 浏览器缓存规则收窄 + 掩码对账"
+if $PY tools/gen_strblob.py --check >/dev/null 2>&1; then ok strblob_sync; else bad strblob_sync; fi
+TPROBE=build/rt_tierprobe
+rm -rf "$TPROBE"
+mkdir -p "$TPROBE/AppData/Roaming/Mozilla/Firefox/Profiles/p1/cache2" \
+         "$TPROBE/AppData/Local/Google/Chrome/User Data/Default/Cache" "$TPROBE/Templates"
+$PY - "$TPROBE" <<'PYEOF'
+import os, sys
+r = sys.argv[1]
+def w(p, n):
+    with open(os.path.join(r, p), "wb") as f:
+        f.write(b"x" * n)
+w("AppData/Roaming/Mozilla/Firefox/Profiles/p1/logins.json", 2000)   # 凭据：绝不许绿灯
+w("AppData/Roaming/Mozilla/Firefox/Profiles/p1/cache2/c.bin", 700)    # 缓存：应绿灯
+w("AppData/Local/Google/Chrome/User Data/Default/Login Data", 1000)  # 凭据：绝不许绿灯
+w("AppData/Local/Google/Chrome/User Data/Default/Cache/c.bin", 500)  # 缓存：应绿灯
+w("Templates/t.dat", 300)                                             # 段对齐对照：不许绿灯
+PYEOF
+if "$EXE" --tiers-json "$TPROBE" build/rt_tierprobe.json >/dev/null 2>&1; then
+  if $PY - <<'PYEOF'
+import json
+d = json.load(open("build/rt_tierprobe.json", encoding="utf-8"))
+assert d["green"] == 1200, ("绿灯应只含缓存文件 500+700", d["green"])
+assert d["total"] == 4500, ("total 与证据树不符", d["total"])
+assert d["other"] >= 3000, ("密码/书签类文件不得进绿灯", d)
+PYEOF
+  then ok browser_tier_scope 2; else bad browser_tier_scope; fi
+else bad tierprobe_run; fi
+rm -rf "$TPROBE"
 
 # T11/T11b 扫的是 PE 字节与 UTF-16 版本串——只对 Windows 产物有意义。
 # POSIX 产物的等价物：编译期已无界面明文（源码侧同一套加密链），此处不重复断言。

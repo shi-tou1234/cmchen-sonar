@@ -43,6 +43,10 @@ void  xdir_close(XDir *d);
 int xstat(const char *u8, uint64_t *size, int *is_dir, int *is_link);
 /* 清只读/加写权限（Windows=FILE_ATTRIBUTE_READONLY；POSIX=u+w）。失败 0。 */
 int xset_writable(const char *u8);
+/* 静默删除一个文件或空目录（失败=0，不报错）。
+ * 用途仅限本程序自管目录的痕迹清理（如 WebView2 profile 的敏感子项）；
+ * 不是业务删除入口——业务删除一律走回收站（purge 白名单例外，见 purge.c）。 */
+int xremove_quiet(const char *u8);
 /* 物理删除原语 —— 红线：调用点只许在 purge.c / trash_posix.c */
 int xunlink(const char *u8);
 int xrmdir(const char *u8);
@@ -57,6 +61,10 @@ typedef struct XFile XFile;
 XFile *xfile_open_ro(const char *u8);     /* 打不开（占用/不存在）返回 NULL */
 int    xfile_pread(XFile *f, uint64_t off, void *buf, size_t n, size_t *got); /* 1=成功，got 可为 0=EOF */
 int    xfile_ident(XFile *f, uint64_t *id); /* 卷+文件索引 / dev+ino —— 硬链接识别 */
+/* 1 = 这文件"读它要联网、或读到的不是它自己"（云占位符/离线/虚拟/重解析点）：
+ * 去重对这类文件直接跳过——否则全盘去重会把整个 OneDrive 逐个"读活"，小时级。
+ * 只查属性、不读内容（读才会触发云取回）。 */
+int    xfile_is_offline(XFile *f);
 void   xfile_close(XFile *f);
 
 /* ---------- 卷（盘符 / 挂载点） ---------- */

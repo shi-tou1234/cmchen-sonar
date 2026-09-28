@@ -16,6 +16,7 @@
 #include "appwin.h"
 #include "fsutil.h"
 #include "webserver.h"
+#include "xplat.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <objbase.h>
@@ -36,6 +37,36 @@ static ICoreWebView2 *g_wv;
 static int g_ready;          /* 环境/控制器就绪 */
 static int g_failed;
 static LONG g_ref = 1;
+
+/* ---------- 退出看门狗 ----------
+ * 本机实测（2026-09-28）：部分机器上 WebView2 运行时的收尾会被搅到几十秒甚至几分钟
+ * 不返回（crashpad/CrashSender 一族——用户见过的"Error launching CrashSender.exe"弹窗
+ * 就是同源环节，多半是杀软搅局）。症状有两个：WM_DESTROY 后消息循环里某个 WebView2
+ * 回调阻塞（WM_QUIT 一直排不上）；以及收尾期的失败回调把 g_failed 误置 1。
+ * 后果是"窗口明明关了，进程却还挂着"。
+ * 看门狗的职责只有一个：WM_DESTROY 之后给 UI 线程一段自然退场的时间，到点还没走完
+ * 就硬退。预算动态判（不看 WM_DESTROY 那一瞬间的采样）：先给 5 秒；期间只要见过
+ * 作业在跑，就抬到 95 秒（删除最多等 60 秒、服务线程 join 上限 90 秒，都罩得住）——
+ * 免得"关窗和删除作业几乎同时发生"时误用短预算、把删除收尾硬杀在半路。
+ * 宿主进程一死，browser 进程靠管道断开自己收场。 */
+static volatile LONG g_main_done;   /* app_run 走到头（含回退路径）置 1 */
+
+static DWORD WINAPI exit_watchdog(LPVOID param)
+{
+    (void)param;
+    DWORD waited = 0;
+    int busy_seen = 0;
+    for (;;) {
+        if (g_main_done) return 0;
+        if (web_job_busy()) busy_seen = 1;
+        DWORD budget = busy_seen ? 95000 : 5000;
+        if (waited >= budget) break;
+        Sleep(200);
+        waited += 200;
+    }
+    if (!g_main_done) TerminateProcess(GetCurrentProcess(), 0);
+    return 0;
+}
 
 /* ---------- 资源里带着的 WebView2Loader.dll：释放到 %LOCALAPPDATA%\cmchen-sonar ---------- */
 #define IDR_WV2LOADER 2
@@ -64,7 +95,8 @@ static int extract_loader(wchar_t *out_path, size_t out_cch)
     const void *data = hg ? LockResource(hg) : NULL;
     if (!data || size == 0) return -1;
     wchar_t dir[MAX_PATH];
-    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH)) return -1;
+    DWORD ln = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
+    if (ln == 0 || ln >= MAX_PATH) return -1;   /* 变量缺失或长到装不下：宁可让上层回退，也别 wcscat 越界 */
     wcscat(dir, L"\\cmchen-sonar");
     CreateDirectoryW(dir, NULL);
     wchar_t path[MAX_PATH * 2];
@@ -86,6 +118,45 @@ static int extract_loader(wchar_t *out_path, size_t out_cch)
     wcsncpy(out_path, path, out_cch - 1);
     out_path[out_cch - 1] = 0;
     return 0;
+}
+
+/* ---------- WebView2 浏览痕迹自清（启动前执行） ----------
+ * 第三方逆向报告核实：内嵌 Chromium 的持久 profile 会把启动 URL（含令牌）写进
+ * History/Cookies 一类文件，同机进程读盘即可取走。这里在每次启动前把敏感子项删掉
+ * （删不掉就跳过——被占用不致命，下次再试）。调试口模式用独立目录、验收要复现现场，不动它。 */
+static void cleanup_wv2_traces(void)
+{
+    if (getenv("DS_WEBVIEW_DEBUG_PORT")) return;
+    wchar_t base[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return;
+    char base8[2048];
+    if (!WideCharToMultiByte(CP_UTF8, 0, base, -1, base8, sizeof base8, NULL, NULL)) return;
+    static const char *rel[] = {
+        "\\cmchen-sonar\\wv2\\EBWebView\\Default\\History",
+        "\\cmchen-sonar\\wv2\\EBWebView\\Default\\History-journal",
+        "\\cmchen-sonar\\wv2\\EBWebView\\Default\\Visited Links",
+        "\\cmchen-sonar\\wv2\\EBWebView\\Default\\Top Sites",
+        "\\cmchen-sonar\\wv2\\EBWebView\\Default\\Top Sites-journal",
+        "\\cmchen-sonar\\wv2\\EBWebView\\Default\\Favicons",
+        "\\cmchen-sonar\\wv2\\EBWebView\\Default\\Favicons-journal",
+        "\\cmchen-sonar\\wv2\\EBWebView\\Default\\Web Data",
+        "\\cmchen-sonar\\wv2\\EBWebView\\Default\\Web Data-journal",
+        "\\cmchen-sonar\\wv2\\EBWebView\\Default\\Login Data",
+        "\\cmchen-sonar\\wv2\\EBWebView\\Default\\Login Data-journal",
+        "\\cmchen-sonar\\wv2\\EBWebView\\Default\\Network\\Cookies",
+        "\\cmchen-sonar\\wv2\\EBWebView\\Default\\Network\\Cookies-journal",
+        "\\cmchen-sonar\\wv2\\EBWebView\\Default\\Network\\Network Persistent State",
+        NULL
+    };
+    int cleaned = 0;
+    for (int i = 0; rel[i]; i++) {
+        char p[4096];
+        if (strlen(base8) + strlen(rel[i]) + 1 >= sizeof p) continue;
+        snprintf(p, sizeof p, "%s%s", base8, rel[i]);
+        if (xremove_quiet(p)) cleaned++;
+    }
+    if (cleaned) printf("APP_WV2_CLEAN %d\n", cleaned);
 }
 
 /* ---------- 回调对象 ---------- */
@@ -186,6 +257,11 @@ static HRESULT STDMETHODCALLTYPE ctl_invoke(ICoreWebView2CreateCoreWebView2Contr
         wchar_t wurl[600];
         MultiByteToWideChar(CP_UTF8, 0, g_url, -1, wurl, 600);
         g_wv->lpVtbl->Navigate(g_wv, wurl);
+        /* URL 里带着启动令牌：交给 WebView2 之后，本进程立刻擦掉自己的副本——
+         * 服务端那份（g_endpoint/g_token_raw）也一并请掉；校验只认哈希，不受影响。 */
+        xsecure_zero(wurl, sizeof wurl);
+        xsecure_zero(g_url, sizeof g_url);
+        web_clear_launch_secrets();
     }
     g_ready = 1;
     return S_OK;
@@ -279,6 +355,32 @@ static int dpi_now(HWND h)
     return d > 0 ? d : 96;
 }
 
+/* 已经有了就把旧窗口拎到前面，别开第二个（重复双击不该开出一堆窗口）。
+ * 类名谁都能注册：只认同名可执行文件的窗口，别被冒名窗口骗走焦点/误判"已运行"。 */
+static int same_image_process(DWORD pid)
+{
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return 0;
+    wchar_t img[MAX_PATH];
+    DWORD n = MAX_PATH;
+    int ok = QueryFullProcessImageNameW(h, 0, img, &n) && n > 0;
+    CloseHandle(h);
+    if (!ok) return 0;
+    const wchar_t *base = wcsrchr(img, L'\\');
+    base = base ? base + 1 : img;
+    return _wcsicmp(base, L"cmchen-sonar.exe") == 0;
+}
+static HWND find_existing(void)
+{
+    static const wchar_t *cls = L"SonarApp";
+    HWND h = FindWindowW(cls, NULL);
+    if (!h) return NULL;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (!pid || !same_image_process(pid)) return NULL;
+    return h;
+}
+
 static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
     switch (m) {
@@ -321,7 +423,22 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             /* 停机三件套的第一步（不阻塞）：扫描立刻收手、删除线程继续跑完、
              * 服务循环走 cleanup（先 join 线程再释放结果——没有"边释放边跑"的竞态）。 */
             web_shutdown_begin();
-            if (g_ctl) { g_ctl->lpVtbl->Close(g_ctl); g_ctl = NULL; }
+            /* 关键：**不在 UI 线程上碰 WebView2 的任何收尾调用**。实测（2026-09-28，本机）：
+             * Controller::Close() 会被拖到几十秒到几分钟；连最后一步 Release()（引用归零
+             * 触发析构）都可能同样卡——WebView2 运行时收尾（crashpad/CrashSender 一族，
+             * 正是用户见过的那个弹窗的同源环节）在部分机器上被杀软搅和就会挂住。
+             * 所以这里**故意泄漏**这两个 COM 引用、立刻 PostQuitMessage；进程退出时 OS
+             * 回收本进程的一切，browser 进程盯着宿主的管道、宿主一死它自己收场。
+             * 万一消息循环还是被某个收尾期的 WebView2 回调卡住，上面的退出看门狗
+             * 会兜底硬退——窗口关了进程必须在几秒内消失。 */
+            g_ctl = NULL;
+            g_wv = NULL;
+            static int g_wd_started;
+            if (!g_wd_started) {
+                g_wd_started = 1;
+                HANDLE wd = CreateThread(NULL, 0, exit_watchdog, NULL, 0, NULL);
+                if (wd) CloseHandle(wd);   /* 分离：看门狗自己看表 */
+            }
             PostQuitMessage(0);
             return 0;
     }
@@ -338,16 +455,15 @@ static void enable_dpi_awareness(void)
     if (f) f((void *)-4);            /* DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 */
 }
 
-/* 已经有了就把旧窗口拎到前面，别开第二个（重复双击不该开出一堆窗口） */
-static HWND find_existing(void)
-{
-    static const wchar_t *cls = L"SonarApp";
-    return FindWindowW(cls, NULL);
-}
-
 int app_run(void)
 {
     SetConsoleOutputCP(65001);
+    /* 崩溃弹窗压制（第一层）：错误模式会被子进程**继承**——msedgewebview2 全家都是
+     * 本进程的子进程，SEM_NOGPFAULTERRORBOX 让"xxx has stopped working"这类 WER
+     * 故障框在整棵进程树上都不再弹（第二层"关崩溃上报"在下面
+     * WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS 处）。错误模式只管"弹不弹框"，
+     * 不吞异常也不改退出码：该崩还是崩，只是不再拿一个要用户点确定的框打断人。 */
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     /* 服务端照旧只绑回环；关掉"自动开浏览器"——界面进我们自己的窗口 */
     _putenv("DS_NO_OPEN=1");
 
@@ -359,6 +475,10 @@ int app_run(void)
         fflush(stdout);
         return 0;
     }
+
+    /* 启动前清掉上一轮的浏览痕迹（含令牌的启动 URL 可能被 Chromium 落盘，见函数注释）。
+     * 放在"确认本实例要起自己的窗口"之后：第二个实例不该去动正在运行的那个的痕迹库。 */
+    cleanup_wv2_traces();
 
     wchar_t loader[MAX_PATH * 2];
     if (extract_loader(loader, MAX_PATH * 2) != 0) {
@@ -374,11 +494,22 @@ int app_run(void)
     /* DS_APP_ROOT：应用启动后自动扫这个目录（验收脚本用；平时不设就是空着手等用户操作） */
     const char *approot = getenv("DS_APP_ROOT");
     if (web_serve_background(0, (approot && approot[0]) ? approot : NULL, g_url, sizeof g_url, 8000) != 0) {
+        /* 就绪超时也要把已起的服务线程叫停并 join，绝不放它跟回退路径的第二个
+         * web_serve 共用同一批全局态（两个事件循环同抢一把锁）。 */
         printf("APP_FALLBACK server not ready\n");
+        web_shutdown_begin();
+        web_shutdown_join(5000);
         return 1;
     }
-    printf("APP_SERVE %s\n", g_url);
-    fflush(stdout);
+    {
+        /* 日志里只印到端口，不带 ?t=（令牌不再进 stdout/管道/回滚缓冲） */
+        char shown[160];
+        snprintf(shown, sizeof shown, "%s", g_url);
+        char *q = strchr(shown, '?');
+        if (q) *q = 0;
+        printf("APP_SERVE %s\n", shown);
+        fflush(stdout);
+    }
 
     enable_dpi_awareness();
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
@@ -427,7 +558,11 @@ int app_run(void)
 
     /* 用户数据目录放 LOCALAPPDATA（正常应用该有的位置），不在程序目录留东西 */
     wchar_t udf[MAX_PATH];
-    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", udf, MAX_PATH)) udf[0] = 0;
+    DWORD udn = GetEnvironmentVariableW(L"LOCALAPPDATA", udf, MAX_PATH);
+    if (udn == 0 || udn >= MAX_PATH) {
+        printf("APP_FALLBACK no LOCALAPPDATA\n");
+        return 1;
+    }
     wcscat(udf, L"\\cmchen-sonar");
     CreateDirectoryW(udf, NULL);   /* 父目录先建（开发态没走过 loader 释放路径时它可能不存在） */
     if (getenv("DS_WEBVIEW_DEBUG_PORT")) {
@@ -447,30 +582,62 @@ int app_run(void)
 
     static ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler eh;
     eh.lpVtbl = &g_envvt;
-    /* 调试口走官方支持的环境变量：自造 ICoreWebView2EnvironmentOptions 对象行不通——
-     * 运行时来 QI 的是 Options7 那一代接口，自造的对象答不上来，环境直接建不出来（实测踩过）。 */
-    const char *dbgport = getenv("DS_WEBVIEW_DEBUG_PORT");
-    if (dbgport && dbgport[0]) {
-        char envbuf[128];
-        snprintf(envbuf, sizeof envbuf, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=%s", dbgport);
+    /* 浏览器参数走官方支持的环境变量：自造 ICoreWebView2EnvironmentOptions 对象行不通——
+     * 运行时来 QI 的是 Options7 那一代接口，自造的对象答不上来，环境直接建不出来（实测踩过）。
+     * 这里固定带上"关崩溃上报"两个 Chromium 开关：部分机器上 WebView2 的崩溃上报器
+     * （Crashpad → CrashSender.exe）会被杀软拦下或自身启动失败，隔三差五弹
+     * 「msedgewebview2 has stopped working / Error launching CrashSender.exe」——
+     * 本程序不需要崩溃上报，让它别起来，弹窗的源头就没了（没被运行时认领也无害：
+     * 不认识的开关会被浏览器进程静默忽略）。调试口参数（若在）合并进同一个变量。 */
+    {
+        char args[192];
+        const char *dbgport = getenv("DS_WEBVIEW_DEBUG_PORT");
+        if (dbgport && dbgport[0]) {
+            /* 只接受十进制端口：这个值会拼进 Chromium 命令行；不校验的话
+             * "9222 --user-data-dir=…" 之类的值能把任意开关注进去
+             * （同机用户本就能控环境，但别留"环境变量当命令行片段"的口子）。 */
+            int okp = 1, pv = 0;
+            for (const char *q = dbgport; *q; q++) {
+                if (*q < '0' || *q > '9') { okp = 0; break; }
+                pv = pv * 10 + (*q - '0');
+                if (pv > 65535) { okp = 0; break; }
+            }
+            if (!okp || pv < 1) {
+                printf("APP_WV2_ARGS ignore invalid DS_WEBVIEW_DEBUG_PORT\n");
+                dbgport = NULL;
+            }
+        }
+        if (dbgport && dbgport[0]) {
+            snprintf(args, sizeof args, "--remote-debugging-port=%d --disable-crash-reporter --disable-breakpad", atoi(dbgport));
+            printf("APP_WEBVIEW_DEBUG_PORT %d\n", atoi(dbgport));
+        } else {
+            snprintf(args, sizeof args, "--disable-crash-reporter --disable-breakpad");
+        }
+        char envbuf[256];
+        snprintf(envbuf, sizeof envbuf, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=%s", args);
         _putenv(envbuf);
-        printf("APP_WEBVIEW_DEBUG_PORT %s\n", dbgport);
         printf("APP_WV2_ARGS %s\n", envbuf);   /* 我们到底给没给（CI 诊断证据链的一环） */
         fflush(stdout);
     }
     if (FAILED(create_env(NULL, udf, NULL, &eh))) {
         printf("APP_FALLBACK create env failed\n");
-        DestroyWindow(g_hwnd);          /* 触发 WM_DESTROY → web_shutdown_begin */
+        DestroyWindow(g_hwnd);          /* 触发 WM_DESTROY → web_shutdown_begin + 看门狗 */
         web_shutdown_join(5000);        /* 等后台服务退干净再回退，别和第二次 web_serve 撞车 */
+        g_main_done = 1;                /* 看门狗放行：接下来的浏览器回退要这个进程继续活着 */
         return 1;
     }
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     /* 窗口没了，但进程还不能马上 ExitProcess：服务线程的 cleanup 可能正在等删除作业
-     * 跑完（最多 60 秒）。这里 join 它——回收站搬移在后台悄悄收尾，进程随后自然退出。 */
+     * 跑完（最多 60 秒）。这里 join 它——回收站搬移在后台悄悄收尾，进程随后自然退出。
+     * （万一这条自然路径被收尾期的 WebView2 回调卡住，看门狗到点硬退，不会陪它挂。） */
     web_shutdown_join(90000);
-    if (g_failed) { printf("APP_FALLBACK webview init failed\n"); return 1; }
+    /* 回退只在"界面从没起来过"时才走：界面正常用过、收尾期才冒出的失败标记
+     * 不算数——用户是关了窗口要退出，不是要神秘地改开浏览器（那会让进程复活，
+     * 实测在本机就是这么把 app_exits_on_close 拖红的）。 */
+    if (g_failed && !g_ready) { printf("APP_FALLBACK webview init failed\n"); return 1; }
+    g_main_done = 1;   /* main 走到头：看门狗收工，不再有硬退的理由 */
     printf("APP_EXIT\n");
     fflush(stdout);
     (void)g_ready;

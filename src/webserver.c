@@ -53,7 +53,14 @@ static void sb_grow(SB *s, size_t l)
     while (s->len + l + 1 > s->cap) {
         size_t nc = s->cap ? s->cap * 2 : 4096;
         char *p = (char *)realloc(s->buf, nc);
-        if (!p) return;
+        if (!p) {
+            /* 失败：丢掉半截输出并把状态归零（旧实现直接 return，调用方会继续往旧小缓冲写 → 越界）。
+             * 归零后 sb_addn 的空缓冲保护接手；send_json_sb 对空缓冲兜底回 "{}"。 */
+            free(s->buf);
+            s->buf = NULL;
+            s->len = s->cap = 0;
+            return;
+        }
         s->buf = p; s->cap = nc;
     }
 }
@@ -568,19 +575,65 @@ static void emit_trash_status(SB *out)
 /* ---------- 访问令牌（防浏览器里恶意网页驱动删除接口，即 CSRF） ----------
  * 启动生成随机 token：页面经 /?t=<token> 进入时种下 HttpOnly Cookie；
  * 根路径与 /api 下全部端点，三通道任一即可：Cookie、X-Ds-Token 头、query t=。
- * 跨源网页既读不到 Cookie 也带不了自定义头（会被 CORS 预检拦下），无 token 一律 403。 */
-static char g_token[33];
+ * 跨源网页既读不到 Cookie 也带不了自定义头（会被 CORS 预检拦下），无 token 一律 403。
+ *
+ * 加固（2026-09-28，对抗第三方逆向报告）：进程内**不再常驻明文令牌**——
+ *   · 只存 SHA-256：query/头里的候选原文先哈希，再做定长比较；
+ *   · Cookie 里种的是令牌哈希（64 位十六进制），别处读走 Cookie 也换不回原文；
+ *   · 明文只在启动阶段存在于 g_token_raw（拼一次导航 URL 用），窗口导航完成后由宿主
+ *     调用 web_clear_launch_secrets() 擦掉——校验只认哈希，不依赖明文。
+ * 诚实说明：这是抬逆向成本，不是"防住"（同机进程仍可借调试口/注入获得能力）。 */
+static unsigned char g_token_hash[32];
+static char g_token_hash_hex[65];
+static int g_token_set;
+static char g_token_raw[33];   /* 仅启动阶段使用；导航完成后清零 */
 
-static void token_generate(void)
+static int token_generate(void)
 {
     unsigned char raw[16] = { 0 };
-    xrandom(raw, sizeof raw);   /* 系统级随机；不可用时 xrandom 自带本地兜底 */
+    if (!xrandom(raw, sizeof raw)) return 0;   /* 随机源失败：宁可不启动，也不发可预测令牌 */
     static const char *HEXD = "0123456789abcdef";
     for (int i = 0; i < 16; i++) {
-        g_token[i * 2] = HEXD[raw[i] >> 4];
-        g_token[i * 2 + 1] = HEXD[raw[i] & 0xF];
+        g_token_raw[i * 2] = HEXD[raw[i] >> 4];
+        g_token_raw[i * 2 + 1] = HEXD[raw[i] & 0xF];
     }
-    g_token[32] = 0;
+    g_token_raw[32] = 0;
+    xsecure_zero(raw, sizeof raw);
+    if (!xsha256(g_token_raw, 32, g_token_hash)) return 0;
+    for (int i = 0; i < 32; i++) {
+        g_token_hash_hex[i * 2] = HEXD[g_token_hash[i] >> 4];
+        g_token_hash_hex[i * 2 + 1] = HEXD[g_token_hash[i] & 0xF];
+    }
+    g_token_hash_hex[64] = 0;
+    g_token_set = 1;
+    return 1;
+}
+
+/* 定长比较：先比长度（异或进结果），再逐字节异或聚合——不随前缀匹配长度提前返回 */
+static int ct_eq(const char *a, size_t al, const char *b, size_t bl)
+{
+    unsigned char d = (unsigned char)((al ^ bl) != 0);
+    size_t n = al < bl ? al : bl;
+    for (size_t i = 0; i < n; i++) d = (unsigned char)(d | (unsigned char)(a[i] ^ b[i]));
+    return d == 0;
+}
+
+/* 候选（32 位十六进制原文）→ 哈希 → 与存储哈希定长比较 */
+static int token_ok_raw(const char *v, size_t n)
+{
+    if (!g_token_set || n != 32) return 0;
+    unsigned char h[32];
+    if (!xsha256(v, 32, h)) return 0;
+    int ok = ct_eq((const char *)h, 32, (const char *)g_token_hash, 32);
+    xsecure_zero(h, sizeof h);
+    return ok;
+}
+
+/* 导航完成后擦掉启动期明文与完整地址（对 API 校验无影响：校验只看哈希） */
+void web_clear_launch_secrets(void)
+{
+    xsecure_zero(g_token_raw, sizeof g_token_raw);
+    xsecure_zero(g_endpoint, sizeof g_endpoint);
 }
 
 /* 逐行取某个头部的值（大小写不敏感的名字，值两端空白已剥）；找不到返回 NULL。
@@ -613,12 +666,6 @@ static const char *header_line(const char *hdr, const char *name, size_t *vlen)
     return NULL;
 }
 
-/* 定长比较：长度必须正好对上（不靠 NUL，令牌是 32 位十六进制） */
-static int eq_exact(const char *v, size_t vlen, const char *want)
-{
-    return v && vlen == strlen(want) && !memcmp(v, want, vlen);
-}
-
 static int token_ok(const char *hdr, const char *query)
 {
     /* Cookie: ds_token=…；从 Cookie 里精确挑出键名（不是全块子串搜索） */
@@ -633,7 +680,7 @@ static int token_ok(const char *hdr, const char *query)
                 const char *v = p + 9;
                 size_t vl = 0;
                 while (v + vl < end && v[vl] != ';') vl++;
-                if (eq_exact(v, vl, g_token)) return 1;
+                if (ct_eq(v, vl, g_token_hash_hex, 64)) return 1;
             }
             const char *semi = memchr(p, ';', (size_t)(end - p));
             if (!semi) break;
@@ -643,12 +690,20 @@ static int token_ok(const char *hdr, const char *query)
     }
     size_t hlen = 0;
     const char *xt = header_line(hdr, "X-Ds-Token", &hlen);
-    if (eq_exact(xt, hlen, g_token)) return 1;
+    if (xt && hlen && token_ok_raw(xt, hlen)) return 1;
     if (query) {
         const char *t = NULL;
         if (strncmp(query, "t=", 2) == 0) t = query + 2;
         else { const char *amp = strstr(query, "&t="); if (amp) t = amp + 3; }
-        if (t && strlen(t) >= 32 && !strncmp(t, g_token, 32)) return 1;
+        if (t) {
+            size_t tl = strlen(t);
+            if (tl >= 32) {   /* 只看前 32 位（与旧口径一致），哈希后定长比较 */
+                char b[33];
+                memcpy(b, t, 32);
+                b[32] = 0;
+                if (token_ok_raw(b, 32)) return 1;
+            }
+        }
     }
     return 0;
 }
@@ -694,8 +749,9 @@ static void report_build_locked(SB *out);   /* 定义在下方：扫描线程发
 
 /* 后文才定义、扫描线程就要用的两个路径工具：先声明 */
 
-/* 页面关闭后的自动清理：释放全部运行态 + 移除约定的临时目录（本程序平时零临时文件，
- * 此处是保险丝）。返回后主循环 break，进程正常退出。 */
+/* 页面关闭后的自动清理：释放全部运行态 + 移除约定的临时目录（程序本体不写临时文件；
+ * 界面渲染的 WebView2 缓存/历史位于 %LOCALAPPDATA%，由 appwin 在下次启动前清理；
+ * 此处移除的临时目录平时根本不存在，是保险丝）。返回后主循环 break，进程正常退出。 */
 static void cleanup_run_state(void)
 {
     /* ① 先立停止要求，再等线程收尾——扫描在帧间看到就收手，删除最多再给一分钟把作业跑完
@@ -758,6 +814,36 @@ static void publish_finish(SB *cache)
     xmutex_unlock(&g_srv.lock);
 }
 
+/* ---------- 去重阶段的"文件流"：让界面在找重复时也有东西在动 ----------
+ * 去重本来就是逐文件打开比对，正好喂给同一套文件流动画。不喂的话 /api/status 里的
+ * recent 会永远停在扫描段最后那个条目上——用户盯着一个不动的文件名，只会以为程序卡死。 */
+static char g_dup_ring[12][96];
+static int g_dup_ring_n, g_dup_ring_i;   /* 只在 g_srv.lock 里读写 */
+
+static void dup_progress_cb(const char *rel, void *ctx)
+{
+    (void)ctx;
+    const char *base = strrchr(rel, '/');
+    base = base ? base + 1 : rel;
+    if (!base[0]) return;
+    xmutex_lock(&g_srv.lock);
+    snprintf(g_dup_ring[g_dup_ring_i], sizeof g_dup_ring[0], "%s", base);
+    g_dup_ring_i = (g_dup_ring_i + 1) % 12;
+    if (g_dup_ring_n < 12) g_dup_ring_n++;
+    size_t off = 0;                       /* 旧 -> 新 拼成 recent，格式与扫描段一致 */
+    g_srv.recent[0] = 0;
+    for (int k = 0; k < g_dup_ring_n; k++) {
+        int idx = (g_dup_ring_i - g_dup_ring_n + k + 24) % 12;
+        size_t l = strlen(g_dup_ring[idx]);
+        if (off + l + 2 >= sizeof g_srv.recent) break;
+        if (off) g_srv.recent[off++] = '\n';
+        memcpy(g_srv.recent + off, g_dup_ring[idx], l);
+        off += l;
+    }
+    g_srv.recent[off] = 0;
+    xmutex_unlock(&g_srv.lock);
+}
+
 static void *scan_thread(void *arg)
 {
     (void)arg;
@@ -773,29 +859,35 @@ static void *scan_thread(void *arg)
     g_srv.scan_ms = 0;
     xmutex_unlock(&g_srv.lock);
     dup_set_cancel(&g_srv.stop_req);  /* 去重阶段也认停止要求（它才是最慢的一步） */
+    dup_reset_offline();              /* 云文件跳过计数：每轮扫描从零开始累计 */
+
+    /* 进度分母一次性把"所有盘"先算齐，再开扫。
+     * 以前是每进一块盘才把它的量加到分母上：扫第一块时分母只含第一块（百分比很快冲到上限），
+     * 第二块一开始分母才变成两块之和（百分比当场倒退），剩余时间也成了"只按当前这块盘估"的
+     * 假值。全盘多盘机看到的就是进度来回跳、时间越算越离谱。 */
+    uint64_t total_denom = 0;
+    for (int i = 0; i < n; i++) {
+        const char *rp = plan->roots[i];
+        size_t rl = strlen(rp);
+        int is_drive_root = 0;
+        if (rl == 2 || (rl == 3 && (rp[2] == '/' || rp[2] == 92)))
+            if ((rp[0] >= 'A' && rp[0] <= 'Z') || (rp[0] >= 'a' && rp[0] <= 'z'))
+                if (rp[1] == ':') is_drive_root = 1;
+        /* 盘根才拿得到"卷已用字节"；自定义根没有这个数，分母留 0，前端退化成
+         * "已看 X 字节 + 速度"的不定进度——不为配百分比把整棵树先扫两遍。 */
+        if (is_drive_root) {
+            uint64_t d = 0;
+            xvolume_used(rp, &d);   /* 拿不到就留 0，前端退化，同旧行为 */
+            total_denom += d;
+        }
+    }
+    xmutex_lock(&g_srv.lock);
+    g_srv.bytes_total = total_denom;   /* 全程不变：进度与剩余时间都以"整机"为分母 */
+    xmutex_unlock(&g_srv.lock);
 
     uint64_t prev_files = 0, prev_bytes = 0;
     for (int i = 0; i < n; i++) {
         if (xatomic_load32(&g_srv.stop_req)) { scan_abort(NULL); return NULL; }
-        /* 分母两种来法：盘根（X: 或 X:\）直接用卷"已用字节"（瞬时）；自定义根拿上次快照的
-         * 根大小当估计、估不到就 0（前端退化为不定进度）——不再为了百分比把整棵树扫两遍。 */
-        uint64_t denom = 0;
-        {
-            const char *rp = plan->roots[i];
-            size_t rl = strlen(rp);
-            int is_drive_root = 0;
-            if (rl == 2 || (rl == 3 && (rp[2] == '/' || rp[2] == 92)))
-                if ((rp[0] >= 'A' && rp[0] <= 'Z') || (rp[0] >= 'a' && rp[0] <= 'z'))
-                    if (rp[1] == ':') is_drive_root = 1;
-            /* 02 跟上次比裁撤后没有"上次快照"可当估计：自定义根的分母取 0，
-             * 前端退化成"已看 X 字节 + 速度"的不定进度（盘根仍用卷已用字节）。 */
-            if (is_drive_root) {
-                xvolume_used(plan->roots[i], &denom);   /* 拿不到就 0 → 前端退化，同旧行为 */
-            }
-        }
-        xmutex_lock(&g_srv.lock);
-        g_srv.bytes_total += denom;
-        xmutex_unlock(&g_srv.lock);
         Scanner *s = scan_begin(plan->roots[i]);
         if (!s) {
             char msg[160];
@@ -854,31 +946,47 @@ static void *scan_thread(void *arg)
         }
     }
     g_srv.scan_ms = (uint32_t)(xtick32_ms() - (uint32_t)g_srv.scan_t0_ms);
-    status_set("dedup", NULL);
-    /* 可选跳过去重（整盘时最慢的一步，勾选后直接出报告） */
-    {
-        xmutex_lock(&g_srv.lock);
-        int skip = g_srv.skip_dup;
-        xmutex_unlock(&g_srv.lock);
-        if (xatomic_load32(&g_srv.stop_req)) { scan_abort(NULL); return NULL; }
-        if (skip) {
-            SB cache; cache.buf = NULL; cache.len = cache.cap = 0;
-            report_build_locked(&cache);
-                publish_finish(&cache);
-            return NULL;
-        }
+    /* 进"收尾"前把 roots_done 归零：扫描段它的语义是"扫完几块盘"（结束时=总数），
+     * 去重段的语义是"去完几块盘"。不归零的话，第一块盘去重期间前端会显示
+     * 「第 N+1/N 块盘」（2 盘机显示"第 3/2"）——phase 与归零必须同一把锁里原子切换。
+     * 按 skip 选相：真去重=dedup，跳过去重=report。跳过路径紧接着跑的是报告构建
+     * （全树 digest + 三盏灯 + 空间地图），既不读文件内容、字节计数也冻结；
+     * 若仍谎报 dedup 相，用户明明没勾"找重复文件"却看到"正在找重复文件…（这一步最慢，别关）"，
+     * 在整盘上就是又一次"假死相"——所以这里必须分相，前端对 report 有不读文件的专属文案。 */
+    xmutex_lock(&g_srv.lock);
+    int skip_dup_now = g_srv.skip_dup;
+    snprintf(g_srv.phase, sizeof g_srv.phase, skip_dup_now ? "report" : "dedup");
+    g_srv.error[0] = 0;
+    g_srv.roots_done = 0;
+    g_dup_ring_n = 0; g_dup_ring_i = 0;
+    g_srv.recent[0] = 0;   /* 扫描段最后那个条目不许继续留在文件流上 */
+    xmutex_unlock(&g_srv.lock);
+    if (xatomic_load32(&g_srv.stop_req)) { scan_abort(NULL); return NULL; }
+    /* 跳过去重（整盘时最慢的一步，不勾选就直接出报告） */
+    if (skip_dup_now) {
+        SB cache; cache.buf = NULL; cache.len = cache.cap = 0;
+        report_build_locked(&cache);
+        publish_finish(&cache);
+        return NULL;
     }
-    /* 去重是重活（要读文件内容），必须在锁外跑；每完成一块盘持锁发布一次，
-     * 否则整段去重期间 /api/status 全部被堵死——页面表现为"扫一半卡住"（已实测复现过）。 */
-    for (int i = 0; i < g_srv.nscanners; i++) {
-        if (xatomic_load32(&g_srv.stop_req)) { scan_abort(NULL); return NULL; }
-        DupGroup *gs = NULL;
-        int ng = dup_run(g_srv.scanners[i], &gs);
+    dup_set_progress(dup_progress_cb, NULL);   /* 去重阶段的文件流（见上） */
+    /* 去重是重活（要读文件内容），必须在锁外跑——整段期间不碰 g_srv.lock（回调里
+     * 只更新文件流那一下），/api/status 照常应答。进度由 dedup.c 的原子计数对外报
+     * （整机"初筛 X/Y → 校验 A/B"，不是"第几块盘"）；两幕并行读盘，见 dedup.c 顶部。 */
+    {
+        DupGroup **gs = NULL;
+        int *cn = NULL;
+        if (!dup_run_all((const Scanner *const *)g_srv.scanners, g_srv.nscanners, &gs, &cn)) {
+            free(gs); free(cn);
+            scan_abort(NULL); return NULL;   /* 被停止（或异常）：半截结果整体作废 */
+        }
         xmutex_lock(&g_srv.lock);
-        g_srv.dups[i] = gs;
-        g_srv.ndups[i] = ng;
-        g_srv.roots_done = i + 1;
+        for (int i = 0; i < g_srv.nscanners; i++) {
+            g_srv.dups[i] = gs[i];
+            g_srv.ndups[i] = cn[i];
+        }
         xmutex_unlock(&g_srv.lock);
+        free(gs); free(cn);
     }
     /* 预构建报告缓存：此刻 scanning 仍为 1，结果集无人会动；构建完由 publish_finish 发布 */
     if (xatomic_load32(&g_srv.stop_req)) { scan_abort(NULL); return NULL; }
@@ -1351,6 +1459,17 @@ static void handle_list(xsock c, const char *query)
         free(pdec);
         pdec = abs;
     }
+    /* 扫描未就绪时不许进树：分帧推进的扫描线程会无锁扩容/搬移节点数组，读正在长大的树必炸。
+     * 锁内查一眼 ready 即把门钉死（ready 之后树稳定；新扫描只可能从本线程发起，不会脚下释放）。 */
+    xmutex_lock(&g_srv.lock);
+    int tree_ready = !g_srv.scanning && g_srv.nscanners > 0 && !strcmp(g_srv.phase, "ready");
+    xmutex_unlock(&g_srv.lock);
+    if (!tree_ready) {
+        sb_add(&out, "{\"error\":\"scan not ready\"}");
+        send_json_sb(c, 409, &out);
+        free(pdec);
+        return;
+    }
     if (!under_scanned_root(pdec, 1)) {
         sb_add(&out, "{\"error\":\"path not under scanned roots\"}");
         send_json_sb(c, 400, &out);
@@ -1439,6 +1558,17 @@ static void handle_treemap(xsock c, const char *query)
         if (!abs) { sb_add(&out, "{\"error\":\"bad path\"}"); send_json_sb(c, 400, &out); free(pdec); return; }
         free(pdec);
         pdec = abs;
+    }
+    /* 扫描未就绪时不许进树：分帧推进的扫描线程会无锁扩容/搬移节点数组，读正在长大的树必炸。
+     * 锁内查一眼 ready 即把门钉死（ready 之后树稳定；新扫描只可能从本线程发起，不会脚下释放）。 */
+    xmutex_lock(&g_srv.lock);
+    int tree_ready = !g_srv.scanning && g_srv.nscanners > 0 && !strcmp(g_srv.phase, "ready");
+    xmutex_unlock(&g_srv.lock);
+    if (!tree_ready) {
+        sb_add(&out, "{\"error\":\"scan not ready\"}");
+        send_json_sb(c, 409, &out);
+        free(pdec);
+        return;
     }
     if (!under_scanned_root(pdec, 1)) {
         sb_add(&out, "{\"error\":\"path not under scanned roots\"}");
@@ -1781,6 +1911,9 @@ static void report_build_locked(SB *out)
     } else sb_add(out, ",\"dup\":{\"groups\":0,\"items\":[]}");
     snprintf(num, sizeof num, ",\"dup_waste\":%llu", (unsigned long long)dup_waste);
     sb_add(out, num);
+    /* 本轮跳过的云/离线文件数：结果可能因此少了它们——报告必须如实留痕 */
+    snprintf(num, sizeof num, ",\"dup_offline\":%d", dup_offline_count());
+    sb_add(out, num);
 
     uint64_t rec_bytes = 0, rec_files = 0;
     sb_add(out, ",");
@@ -1923,6 +2056,13 @@ static int under_scanned_root(const char *path_utf8, int allow_root)
 {
     char *abs = abs_path(path_utf8);
     if (!abs) return 0;
+    {
+        /* 与删除端 trash.c 的 normalize 对齐：尾空格/Tab 先剥掉。
+         * 不剥的话 "…\子目录\..␠"（结尾一个空格）会以"不等于根"通过此检查，
+         * 而执行端剥完空格再归一化就落回父目录/扫描根本身——检查与执行必须看到同一条路径。 */
+        size_t al = strlen(abs);
+        while (al > 0 && (abs[al - 1] == ' ' || abs[al - 1] == '\t')) abs[--al] = 0;
+    }
     char *low = lower_slash(abs);
     free(abs);
     if (!low) return 0;
@@ -2019,7 +2159,10 @@ int web_serve(int port, const char *autostart_root_utf8)
     xatomic_store32(&g_srv.stop_req, 0);
     xatomic_store32(&g_srv.bye_requested, 0);
     g_tj.code = -1;   /* 还没跑过任何删除作业（0 恰好是 "ok"，不拦会把"没发生过"报成成功） */
-    token_generate();
+    if (!token_generate()) {
+        printf("SERVE_FAIL 安全随机源不可用：拒绝以可预测令牌启动\n");
+        return 2;
+    }
     { const char *d = getenv("DS_WEB_DEV"); g_srv.web_dev = (d && d[0] == '1') ? 1 : 0; }
 
     /* webroot：exe 目录/web、exe 目录/../web、CWD/web 依次找 */
@@ -2067,15 +2210,30 @@ int web_serve(int port, const char *autostart_root_utf8)
     getsockname(ls, (struct sockaddr *)&got, &glen);
     int real_port = ntohs(got.sin_port);
     if (listen(ls, 8) != 0) { printf("SERVE_FAIL listen\n"); return 1; }
-    printf("SERVE http://127.0.0.1:%d/?t=%s webroot=%s\n", real_port, g_token, g_srv.webroot);
+    /* 令牌打印默认隐藏：只有测试/排障显式设 DS_SERVE_PRINT_TOKEN=1 才输出可拼 URL 的原文。
+     * 普通用户的黑窗/日志里不再留下有效凭据（抬同机读者的成本）。 */
+    const char *showtok = getenv("DS_SERVE_PRINT_TOKEN");
+    if (showtok && showtok[0] == '1')
+        printf("SERVE http://127.0.0.1:%d/?t=%s webroot=%s\n", real_port, g_token_raw, g_srv.webroot);
+    else
+        printf("SERVE http://127.0.0.1:%d/ webroot=%s (token hidden; DS_SERVE_PRINT_TOKEN=1 to show)\n",
+               real_port, g_srv.webroot);
     fflush(stdout);
     /* 应用窗口那条路要拿真实端口：把完整地址交出去并放行等待者 */
-    snprintf(g_endpoint, sizeof g_endpoint, "http://127.0.0.1:%d/?t=%s", real_port, g_token);
-    if (g_ready_ev) xevent_set(g_ready_ev);
-    if (!getenv("DS_NO_OPEN")) {
-        char url[192];
-        snprintf(url, sizeof url, "http://127.0.0.1:%d/?t=%s", real_port, g_token);
-        xlaunch_url(url);
+    snprintf(g_endpoint, sizeof g_endpoint, "http://127.0.0.1:%d/?t=%s", real_port, g_token_raw);
+    if (g_ready_ev) {
+        xevent_set(g_ready_ev);
+        /* 后台（应用窗口）模式：把地址交给宿主；导航完成后由 appwin 调
+         * web_clear_launch_secrets() 擦掉启动期明文。 */
+    } else {
+        /* 前台 CLI 模式：打印/拉起浏览器后没人再来拿地址——明文即刻擦掉 */
+        if (!getenv("DS_NO_OPEN")) {
+            char url[192];
+            snprintf(url, sizeof url, "http://127.0.0.1:%d/?t=%s", real_port, g_token_raw);
+            xlaunch_url(url);
+            xsecure_zero(url, sizeof url);
+        }
+        web_clear_launch_secrets();
     }
     if (autostart_root_utf8 && autostart_root_utf8[0]) start_scan("custom", autostart_root_utf8, 0);
 
@@ -2120,9 +2278,13 @@ int web_serve(int port, const char *autostart_root_utf8)
             char *end = strstr(hdr, "\r\n\r\n");
             if (end) {
                 hlen = (size_t)(end - hdr) + 4;
+                /* Content-Length 只在头部块内找：body 里出现同样字样不算声明 */
+                char hsave = hdr[hlen];
+                hdr[hlen] = 0;
                 const char *cl = strstr(hdr, "Content-Length:");
                 if (!cl) cl = strstr(hdr, "content-length:");
                 if (cl) clen = (size_t)strtoull(cl + 15, NULL, 10);
+                hdr[hlen] = hsave;
                 if (clen > MAX_BODY) break;
                 body = (char *)malloc(clen + 1);
                 if (!body) break;
@@ -2133,6 +2295,12 @@ int web_serve(int port, const char *autostart_root_utf8)
                     int r2 = xnet_recv(cs, body + have, (size_t)(clen - have));
                     if (r2 <= 0) break;
                     have += (size_t)r2;
+                }
+                if (have != clen) {
+                    /* 短读（对端半截就断/超时）：宁可回 400，也绝不把未初始化的堆尾巴当 JSON 解析 */
+                    free(body);
+                    body = NULL;
+                    break;
                 }
                 body[clen] = 0;
                 okreq = 0;
@@ -2245,6 +2413,20 @@ int web_serve(int port, const char *autostart_root_utf8)
                     sb_add(&out, "\"cur\":"); sb_json_str(&out, g_srv.cur);
                     snprintf(num, sizeof num, ",\"bytes_total\":%llu", (unsigned long long)g_srv.bytes_total);
                     sb_add(&out, num);
+                    /* 云/离线文件跳过数：去重阶段冻结字节、这头却在动——界面拿它证明"没卡死" */
+                    snprintf(num, sizeof num, ",\"dup_offline\":%d", dup_offline_count());
+                    sb_add(&out, num);
+                    /* 去重整体进度（整机文件计数）：初筛 X/Y → 校验 A/B。界面据此画进度，
+                     * 不再是"第几块盘"的跳格进度（用户反馈：进度条要按整体算）。 */
+                    {
+                        uint32_t c1d = 0, c1t = 0, c2d = 0, c2t = 0;
+                        int pstage = 0;
+                        dup_progress_get(&c1d, &c1t, &c2d, &c2t, &pstage);
+                        snprintf(num, sizeof num,
+                                 ",\"dup_stage\":%d,\"dup_c1\":%u,\"dup_c1_done\":%u,\"dup_c2\":%u,\"dup_c2_done\":%u",
+                                 pstage, c1t, c1d, c2t, c2d);
+                        sb_add(&out, num);
+                    }
                     sb_add(&out, ",\"recent\":[");
                     if (g_srv.scanning && g_srv.recent[0]) {
                         char *ctx = NULL;
@@ -2290,6 +2472,11 @@ int web_serve(int port, const char *autostart_root_utf8)
                     if (!pathj || !pathj[0]) {
                         sb_add(&out, "{\"code\":\"badpath\",\"error\":\"没指定要删的路径\"}");
                         send_json_sb(cs, 400, &out);
+                    } else if (strlen(pathj) >= sizeof g_tj.path - 1) {
+                        /* 校验与执行必须看同一条路径：超过作业缓冲长度的路径直接拒绝，
+                         * 不给"校验用完整串、执行用截断串"留错位空间 */
+                        sb_add(&out, "{\"code\":\"badpath\",\"error\":\"路径过长，超出处理上限\"}");
+                        send_json_sb(cs, 400, &out);
                     } else if (strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0) {
                         sb_add(&out, "{\"code\":\"noready\",\"error\":\"还没有完成的扫描结果，先扫一次再删\"}");
                         send_json_sb(cs, 409, &out);
@@ -2314,6 +2501,9 @@ int web_serve(int port, const char *autostart_root_utf8)
                     if (!pathj || !pathj[0]) {
                         sb_add(&out, "{\"code\":\"badpath\",\"error\":\"没指定路径\"}");
                         send_json_sb(cs, 400, &out);
+                    } else if (strlen(pathj) >= sizeof g_tj.path - 1) {
+                        sb_add(&out, "{\"code\":\"badpath\",\"error\":\"路径过长，超出处理上限\"}");
+                        send_json_sb(cs, 400, &out);
                     } else if (strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0) {
                         sb_add(&out, "{\"code\":\"noready\",\"error\":\"先扫一次再清理\"}");
                         send_json_sb(cs, 409, &out);
@@ -2336,6 +2526,9 @@ int web_serve(int port, const char *autostart_root_utf8)
                     SB out; out.buf = NULL; out.len = out.cap = 0;
                     if (!pathj || !pathj[0]) {
                         sb_add(&out, "{\"code\":\"badpath\",\"error\":\"没指定路径\"}");
+                        send_json_sb(cs, 400, &out);
+                    } else if (strlen(pathj) >= sizeof g_tj.path - 1) {
+                        sb_add(&out, "{\"code\":\"badpath\",\"error\":\"路径过长，超出处理上限\"}");
                         send_json_sb(cs, 400, &out);
                     } else if (strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0) {
                         sb_add(&out, "{\"code\":\"noready\",\"error\":\"先扫一次再删\"}");
@@ -2412,9 +2605,9 @@ int web_serve(int port, const char *autostart_root_utf8)
                 } else if (is_get) {
                     char cookie_hdr[160];
                     cookie_hdr[0] = 0;
-                    if (!strcmp(path, "/") && g_token[0])
+                    if (!strcmp(path, "/") && g_token_set)
                         snprintf(cookie_hdr, sizeof cookie_hdr,
-                                 "Set-Cookie: ds_token=%s; Path=/; HttpOnly; SameSite=Strict\r\n", g_token);
+                                 "Set-Cookie: ds_token=%s; Path=/; HttpOnly; SameSite=Strict\r\n", g_token_hash_hex);
                     serve_static(cs, path, cookie_hdr);
                 } else {
                     send_json(cs, 405, "{\"error\":\"method not allowed\"}");

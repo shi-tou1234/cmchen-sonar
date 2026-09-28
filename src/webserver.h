@@ -25,4 +25,8 @@ void web_shutdown_begin(void);
 int web_shutdown_join(unsigned wait_ms);
 int web_job_busy(void);
 
+/* 导航（应用窗口/浏览器）完成后擦掉启动期明文令牌与含令地址；对 API 校验无影响
+ * （校验只认令牌的 SHA-256）。appwin 在 Navigate 之后调用。 */
+void web_clear_launch_secrets(void);
+
 #endif

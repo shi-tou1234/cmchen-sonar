@@ -29,8 +29,17 @@ CDP=9333
 ROOT="build/uitest"
 PROFILE="build/_edgeprofile"
 
-if [ -n "$IS_WIN" ]; then taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
-else pkill -x cmchen-sonar >/dev/null 2>&1 || true; fi
+# 不按镜像名强杀全部实例（用户开着的窗口可能在跑删除作业）：先等自家上一轮退场，等不到就明说
+for i in $(seq 1 20); do
+  if [ -n "$IS_WIN" ]; then tasklist //FI "IMAGENAME eq cmchen-sonar.exe" 2>/dev/null | grep -qi "cmchen-sonar.exe" || break
+  else pgrep -x cmchen-sonar >/dev/null 2>&1 || break; fi
+  sleep 0.5
+done
+if [ -n "$IS_WIN" ]; then
+  tasklist //FI "IMAGENAME eq cmchen-sonar.exe" 2>/dev/null | grep -qi "cmchen-sonar.exe" && { echo "UI ACCEPT FAILED: 检测到正在运行的 cmchen-sonar.exe——请先关掉它再跑（脚本不替用户强杀）"; exit 1; }
+else
+  pgrep -x cmchen-sonar >/dev/null 2>&1 && { echo "UI ACCEPT FAILED: 检测到正在运行的 cmchen-sonar 进程——请先关掉它再跑（脚本不替用户强杀）"; exit 1; }
+fi
 sleep 1
 rm -rf "$ROOT" "$PROFILE"
 mkdir -p "$ROOT/proj/cache/temp/sub/temp"
@@ -39,7 +48,7 @@ head -c 120000 /dev/urandom > "$ROOT/proj/cache/temp/big2.bin"
 head -c  90000 /dev/urandom > "$ROOT/proj/cache/temp/sub/temp/deep.bin"   # 嵌套：验证删父目录后子行联动
 echo "probe" > "$ROOT/proj/cache/temp/note.txt"
 
-DS_NO_OPEN=1 "$EXE" --serve --port 0 --root "$ROOT" > build/_ui.log 2>&1 &
+DS_NO_OPEN=1 DS_SERVE_PRINT_TOKEN=1 "$EXE" --serve --port 0 --root "$ROOT" > build/_ui.log 2>&1 &
 SRV=$!
 trap 'kill $SRV 2>/dev/null' EXIT
 PORT=""
@@ -71,8 +80,8 @@ echo "--- 磁盘复核 ---"
 GONE=1
 [ -d "$ROOT/proj/cache/temp" ] && GONE=0
 [ "$GONE" = "1" ] && echo "temp 目录已消失 ✓" || echo "temp 目录还在 ✗"
-if [ -n "$IS_WIN" ]; then taskkill //F //IM cmchen-sonar.exe >/dev/null 2>&1
-else kill $SRV 2>/dev/null; pkill -x cmchen-sonar >/dev/null 2>&1 || true; fi
+if [ -n "$IS_WIN" ]; then kill $SRV 2>/dev/null; taskkill //F //PID "$SRV" >/dev/null 2>&1
+else kill $SRV 2>/dev/null; fi
 # 如实报账给 run_tests.sh：磁盘复核 1 项 + uitest 实报的叶子判据数（11）。
 # 旧口径记死 13，和判据实际条数对不上；条数变了这里自动跟着走。
 UA=$(grep -o "UITEST_ASSERTIONS=[0-9]*" build/_ui_cdp.log | tail -1 | cut -d= -f2)

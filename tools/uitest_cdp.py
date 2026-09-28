@@ -384,6 +384,56 @@ DUP_JS = r"""
 """
 
 
+# 绿灯"一键清理"：真点两下（拉栓 → 执行），断言整档绿灯都被处理、行标掉、回执弹出。
+# 为什么单独一段：单行删除按钮（DRIVE_JS）与重复文件整组（DUP_JS）都有人点过，
+# 唯独"一键清完整档绿灯"这条批量路径从没被真点过——批量动作最怕的就是"点了没反应"
+# 或者点一次误删：这里两样都盯（拉栓拦住误点、二次点击必须真的逐处跑起来）。
+GREEN_JS = r"""
+(async () => {
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const out = {};
+  const navTiers = document.querySelector('#nav .nav-item[data-panel="tiers"]');
+  if (navTiers) { navTiers.click(); await sleep(300); }
+  // 一键清理按钮挂在 #tier-green 容器上，和各行卡片平级（不是卡片内部）
+  for (let i = 0; i < 80 && !document.querySelector("#tier-green .bulk-bar button"); i++) await sleep(250);
+  const area = document.querySelector("#tier-green");
+  const bulk = area ? area.querySelector(".bulk-bar button") : null;
+  if (!area) { out.fail = "没有绿灯区"; return JSON.stringify(out); }
+  if (!bulk) { out.fail = "绿灯区里没有「一键清理」按钮"; return JSON.stringify(out); }
+  const firstCard = area.querySelector(".tier-item");
+  if (firstCard && !firstCard.open) { firstCard.querySelector("summary").click(); await sleep(250); }
+  out.bulkLabel = bulk.textContent.trim();
+  const rowsOf = () => [...area.querySelectorAll(".sub-row[data-path]")];
+  out.rows = rowsOf().length;
+  const t0 = document.querySelectorAll(".toast").length;
+  bulk.click();                                  // 第一下：拉栓
+  await sleep(150);
+  out.armedLabel = bulk.textContent.trim();
+  out.armedClass = bulk.classList.contains("armed");
+  bulk.click();                                  // 第二下：逐处真跑（每处都走后台回收站作业）
+  let sawProgress = false;
+  for (let i = 0; i < 300; i++) {                // 预算 ~120s：回收站按文件搬，慢机器也够
+    await sleep(400);
+    if (bulk.textContent.indexOf("清理中") >= 0) sawProgress = true;
+    if (sawProgress && !bulk.disabled && bulk.textContent.trim() === out.bulkLabel) break;
+  }
+  out.sawProgress = sawProgress;
+  out.doneRows = area.querySelectorAll(".sub-row.done").length;
+  out.leftRows = rowsOf().length - out.doneRows;
+  out.toasts = [...document.querySelectorAll(".toast")].map(t => t.className.replace("toast ", "") + " :: " + t.textContent.trim().slice(0, 80));
+  out.newToasts = out.toasts.length - t0;
+  out.title = document.title;
+  if (out.armedLabel !== "再点一次确认") out.fail = "一键清理按钮没拉栓（该变成再点一次确认）：" + out.armedLabel;
+  else if (!out.armedClass) out.fail = "拉栓了但按钮没有 armed 样式";
+  else if (!out.sawProgress) out.fail = "二次点击后没进「清理中」状态（点了没反应）";
+  else if (!out.doneRows) out.fail = "清理完成后一条绿灯行都没标掉";
+  else if (!out.toasts.some(t => t.indexOf("绿灯清理完") >= 0)) out.fail = "清理完没给回执";
+  else if (String(out.title).indexOf("ERR:") === 0) out.fail = "过程中前端报错：" + out.title;
+  return JSON.stringify(out);
+})()
+"""
+
+
 # 新手教程：首次打开必须自动弹出，翻得动、关得掉、看完要记住（下次不再弹）。
 # 放在所有步骤最前面跑：教程弹层盖着整页，先把它关干净，后面的截图才不会是一张教程卡片。
 TUT_JS = r"""
@@ -500,6 +550,31 @@ def main():
             print("整组脚本异常:", json.dumps(r.get("result", {}).get("exceptionDetails", r), ensure_ascii=False)[:600])
         d = json.loads(v) if v else {"fail": "脚本没返回"}
         print("--- 重复文件整组 ---")
+        print(json.dumps(d, ensure_ascii=False, indent=2))
+        ok = not d.get("fail")
+        try:
+            ver = json.load(urllib.request.urlopen("http://localhost:%s/json/version" % cdp_port, timeout=3))
+            WS(ver["webSocketDebuggerUrl"]).cmd("Browser.close")
+        except Exception:
+            pass
+        print("UITEST_PASS" if ok else "UITEST_FAIL")
+        return 0 if ok else 1
+    if "--green-check" in sys.argv:
+        # 绿灯"一键清理"专用：点两下 → 断言整档标掉 + 回执
+        url = "http://127.0.0.1:%s/?t=%s" % (port, token)
+        ws.cmd("Page.navigate", {"url": url})
+        time.sleep(3)
+        # 首次教程先关掉（这条分支不断言教程本身——主流程的 TUT_JS 负责；这里只负责清场）
+        try:
+            ws.cmd("Runtime.evaluate", {"expression": TUT_JS, "awaitPromise": True, "returnByValue": True})
+        except Exception:
+            pass
+        r = ws.cmd("Runtime.evaluate", {"expression": GREEN_JS, "awaitPromise": True, "returnByValue": True})
+        v = r.get("result", {}).get("result", {}).get("value")
+        if not v:
+            print("绿灯一键清理脚本异常:", json.dumps(r.get("result", {}).get("exceptionDetails", r), ensure_ascii=False)[:600])
+        d = json.loads(v) if v else {"fail": "脚本没返回"}
+        print("--- 绿灯一键清理 ---")
         print(json.dumps(d, ensure_ascii=False, indent=2))
         ok = not d.get("fail")
         try:

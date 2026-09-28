@@ -143,7 +143,13 @@
   }
 
   function exportCsv(rep) {
-    const esc2 = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+    const esc2 = (v) => {
+      let s = String(v == null ? "" : v);
+      /* 表格公式注入防线：= + - @ 开头的单元格先加一个前导单引号（Excel 里显示不变、
+       * 但不会再被当公式求值）；文件名/路径都是被扫描目录里的不可信输入。 */
+      if (/^[=+\-@]/.test(s)) s = "'" + s;
+      return `"${s.replace(/"/g, '""')}"`;
+    };
     const L = ["区段,项目,大小(字节),大小,位置数,备注"];
     L.push(["总览", "扫描合计", rep.stats.total_size, human(rep.stats.total_size), "", rep.roots.join(" ")].map(esc2).join(","));
     {
@@ -172,12 +178,49 @@
     return "\ufeff" + L.join("\r\n") + "\r\n";   /* 带 BOM：Excel 打开中文不乱码 */
   }
 
+  /* 总览该展示什么：随扫描模式走（纯函数：喂报告头 + 系统盘表，返回分派结果）
+   * - full  ：扫的是本地固定盘（plan 的口径）→ 返回"扫到的盘"一览 + 合计；
+   * - quick ：扫的是一块盘（C 盘减系统目录）→ 返回这块盘；
+   * - custom：扫的是一个目录 → 只看"这个目录占了多少"，不拿任何盘来比。
+   * 数字只做摘取与求和；拿不到盘表时退回一块空盘（调用方如实显示 0），不编数。 */
+  function overviewScope(rep, disks) {
+    const list = (disks || []).filter((d) => d && d.total > 0);
+    const driveOf = (root) => {
+      const m = String(root || "").match(/^([A-Za-z]):/);
+      return m ? m[1].toUpperCase() + ":" : "";
+    };
+    const st = (rep && rep.stats) || {};
+    if (!rep || rep.mode === "custom") {
+      return { kind: "dir", dirBytes: st.total_size || 0, files: st.files || 0, dirs: st.dirs || 0 };
+    }
+    const isFull = rep.mode === "full";
+    const picked = [];
+    ((rep.roots) || []).forEach((root) => {
+      const L = driveOf(root);
+      if (!L) return;
+      const d = list.find((x) => String(x.letter || "").toUpperCase().startsWith(L) &&
+                                (!isFull || x.type === "fixed"));
+      if (d && picked.indexOf(d) < 0) picked.push(d);
+    });
+    if (!picked.length) {
+      const empty = { letter: "", total: 0, used: 0, free: 0 };
+      return isFull ? { kind: "disks", disks: [empty], sum: empty }
+                    : { kind: "disk", disk: empty };
+    }
+    if (!isFull) return { kind: "disk", disk: picked[0] };
+    const sum = picked.reduce((a, d) => ({
+      total: a.total + (d.total || 0), used: a.used + (d.used || 0), free: a.free + (d.free || 0),
+    }), { total: 0, used: 0, free: 0 });
+    return { kind: "disks", disks: picked, sum: sum };
+  }
+
   var api = {
     human: human,
     speedSample: speedSample,
     etaText: etaText,
     speedText: speedText,
     ovConclusion: ovConclusion,
+    overviewScope: overviewScope,
     scanStats: scanStats,
     exportMd: exportMd,
     exportCsv: exportCsv,
