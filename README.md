@@ -42,7 +42,7 @@
 - **退出即全清（0 残留）**：程序自己的目录（`%LOCALAPPDATA%\cmchen-sonar`）在退出时整棵清掉——不留缓存、不留浏览痕迹、不留调试残留。硬杀/崩溃时下次启动兜底扫干净；要保留现场复盘就设 `DS_KEEP_TRACES=1`
 - **只连本机**：服务只绑定 `127.0.0.1`，不监听局域网
 - **三道门**：一次性随机令牌（无令牌一律 403）、Host 白名单（防 DNS 重绑定）、CSP 安全响应头
-- **判据自证**：全工程 **239 条自动化断言**，每条都配"喂坏数据必须变红"的反向验证
+- **判据自证**：全工程 **240 条自动化断言**，每条都配"喂坏数据必须变红"的反向验证
 
 ## 技术栈
 
@@ -105,7 +105,7 @@ make clean
 ## 构建与验收
 
 ```bash
-bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=239 skipped=0
+bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=240 skipped=0
 bash tools/accept_web.sh    :: 接口与页面 61 项断言（令牌/安全头/守卫链/删除作业/导出）
 bash tools/accept_ui.sh     :: 真实点击验收：headless 浏览器真点删除，磁盘复核文件真没了
 bash tools/accept_dup.sh    :: 重复文件「整组只留一份」真点一遍
@@ -116,7 +116,7 @@ node tools/smoke_js.js      :: 前端冒烟（纯 Node 零依赖）：六个脚�
 bash tools/bench.sh         :: 性能基准：生成 2 万文件 → 扫描/去重计时 + 峰值内存
 ```
 
-`make` 出程序，`bash tools/run_tests.sh` 出 `ALL PASS assertions=239 skipped=0`；这行绿了才算数。推送代码后 GitHub Actions 会在 Windows / macOS / Linux 各跑一遍同一套验收。
+`make` 出程序，`bash tools/run_tests.sh` 出 `ALL PASS assertions=240 skipped=0`；这行绿了才算数。推送代码后 GitHub Actions 会在 Windows / macOS / Linux 各跑一遍同一套验收。
 
 ## 项目结构
 

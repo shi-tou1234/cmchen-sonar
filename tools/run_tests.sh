@@ -145,7 +145,7 @@ else
   tail -60 build/rt_app_ui_accept.log; [ -f build/_appui_result.json ] && tail -30 build/_appui_result.json; bad app_ui_accept
 fi
 
-say "T9e 0-residue accept (退出后自管目录必须不留东西)"
+say "T9k 0-residue accept (退出后自管目录必须不留东西)"
 # 记账口径：accept_residue.sh 自己报 RESIDUE_CREDITS（满跑 11 项）
 if bash tools/accept_residue.sh > build/rt_residue_accept.log 2>&1; then
   N=$(grep -o "RESIDUE_CREDITS=[0-9]*" build/rt_residue_accept.log | tail -1 | cut -d= -f2)
@@ -302,6 +302,52 @@ PYEOF
   then ok browser_tier_scope 2; else bad browser_tier_scope; fi
 else bad tierprobe_run; fi
 rm -rf "$TPROBE"
+
+# T10d 目录栏说明书与程序对账：v2.2.0 裁撤「跟上次比」后，报告 §5.2 的栏目表
+# 一直没人跟着改（多了已删的一栏、后面几项整体错位一格、栏目数写成 7），
+# 而这条线此前没有任何判据——文档就这么悄悄烂掉了。这里把它钉成会红的闸门：
+# 从 index.html 的真实侧栏数出栏目，再要求报告 §5.2 的数量、编号、栏目名逐行对得上。
+say "T10e 目录栏说明书与程序对账（报告 §5.2 ↔ index.html 侧栏）"
+if $PY - <<'PYEOF'
+import re
+h = open("web/index.html", encoding="utf-8").read()
+nav = re.search(r'<nav class="side".*?</nav>', h, re.S).group(0)
+items = re.findall(
+    r'data-panel="([^"]+)"[^>]*>\s*<span class="no">([^<]*)</span>.*?<span class="ttl">([^<]*)</span>',
+    nav, re.S)
+assert items, "index.html 侧栏没解析出 nav-item"
+
+# 「扫描进行中」是扫描时才出现的临时项（默认 hidden、编号 LIVE），不算栏目
+live = [it for it in items if it[0] == "progress-card"]
+assert len(live) == 1 and live[0][1] == "LIVE", ("扫描进行中这一项的编号必须是 LIVE", live)
+cols = [(no.strip(), ttl.strip()) for p, no, ttl in items if p != "progress-card"]
+
+# 编号必须从 00 连号排到底：少一栏、多一栏、插一栏、重排都会红
+assert [no for no, _ in cols] == ["%02d" % i for i in range(len(cols))], \
+    ("侧栏编号必须 00 连号排到底", [no for no, _ in cols])
+
+# 「长期好习惯」常驻侧栏，但不是栏目，不该占目录位
+notes = re.search(r'<div class="side-notes".*?(?=</nav>)', nav, re.S)
+assert notes, "index.html 侧栏里找不到「长期好习惯」那块"
+assert "nav-item" not in notes.group(0), "「长期好习惯」被写成了 nav-item"
+
+rd = open("docs/课程设计报告.md", encoding="utf-8").read()
+sec = rd[rd.index("### 5.2"):rd.index("### 5.3")]
+
+# ① 报告 §5.2 说的栏目数必须等于侧栏实际栏目数
+m = re.search(r'栏目一共 \*\*(\d+)\s*项\s*\+\s*一个扫描时的临时项\*\*', sec)
+assert m, "报告 §5.2 找不到「栏目一共 N 项 + 一个扫描时的临时项」"
+assert int(m.group(1)) == len(cols), \
+    ("报告 §5.2 写的栏目数与 index.html 对不上", "报告=%s" % m.group(1), "侧栏=%d" % len(cols))
+
+# ② 报告 §5.2 表格的（编号, 栏目名）必须与侧栏逐行一致
+rows = re.findall(r'^\|\s*(\d\d|LIVE)\s*\|\s*\*{0,2}([^|*]+?)\*{0,2}\s*(?:（[^|]*）)?\s*\|', sec, re.M)
+norm = lambda s: re.sub(r"\s+", "", s)
+want = [(no, norm(t)) for no, t in cols]
+got = [(no, norm(t)) for no, t in rows if no != "LIVE"]
+assert got == want, ("报告 §5.2 的栏目表与侧栏不一致", "侧栏=%s" % (want,), "报告=%s" % (got,))
+PYEOF
+then ok nav_doc_sync; else bad nav_doc_sync; fi
 
 # T11/T11b 扫的是 PE 字节与 UTF-16 版本串——只对 Windows 产物有意义。
 # POSIX 产物的等价物：编译期已无界面明文（源码侧同一套加密链），此处不重复断言。

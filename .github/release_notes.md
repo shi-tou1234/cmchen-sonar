@@ -52,13 +52,13 @@
 ### 怎么验证（重发版）
 
 ```bash
-bash tools/run_tests.sh        → ALL PASS assertions=239 skipped=0
+bash tools/run_tests.sh        → ALL PASS assertions=240 skipped=0
 bash tools/accept_residue.sh   → RESIDUE ACCEPT PASS (11)   （0 残留：4 组 11 项断言）
 ```
 
 `accept_residue.sh` 的四组断言：CLI 扫描不落地 → 正常关窗后 `APP_RESIDUE 0` **且目录从盘上消失** → 硬杀残留能被下次启动扫成 `APP_SWEEP 0` → `DS_KEEP_TRACES=1` 保留现场。**判据是"自管目录在不在盘上"，不看日志自称。**
 
-全量验收 239 条 = 首发的 228 + 重发新增 11 条（0 残留 4 组）。
+全量验收 240 条 = 首发的 228 + 重发新增 12 条（0 残留 4 组 + 目录栏说明书对账 1 条）。
 本机残留 **1.6 GB → 0**；连续 3 次扫描，每次退出后目录均消失；构建可复现（重建前后 SHA-256 一致）。
 
 ---
