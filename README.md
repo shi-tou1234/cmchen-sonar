@@ -47,9 +47,10 @@
 ### 分发与安全
 
 - **Windows 单文件 exe**（约 0.6 MB），界面加密内嵌，拷给任何人都能直接跑；macOS / Linux 同样一个文件
+- **退出即全清（0 残留）**：程序自己的目录（`%LOCALAPPDATA%\cmchen-sonar`）在退出时整棵清掉——不留缓存、不留浏览痕迹、不留调试残留。硬杀/崩溃时下次启动兜底扫干净；要保留现场复盘就设 `DS_KEEP_TRACES=1`
 - **只连本机**：服务只绑定 `127.0.0.1`，不监听局域网
 - **三道门**：一次性随机令牌（无令牌一律 403）、Host 白名单（防 DNS 重绑定）、CSP 安全响应头
-- **判据自证**：全工程 **228 条自动化断言**，每条都配"喂坏数据必须变红"的反向验证
+- **判据自证**：全工程 **239 条自动化断言**，每条都配"喂坏数据必须变红"的反向验证
 
 ## 技术栈
 
@@ -112,17 +113,18 @@ make clean
 ## 构建与验收
 
 ```bash
-bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=228 skipped=0
+bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=239 skipped=0
 bash tools/accept_web.sh    :: 接口与页面 61 项断言（令牌/安全头/守卫链/删除作业/导出）
 bash tools/accept_ui.sh     :: 真实点击验收：headless 浏览器真点删除，磁盘复核文件真没了
 bash tools/accept_dup.sh    :: 重复文件「整组只留一份」真点一遍
 bash tools/accept_green.sh  :: 绿灯「一键清理」真点一遍
 bash tools/accept_app.sh    :: （Windows 专属）应用模式验收：必须开出程序自己的窗口
+bash tools/accept_residue.sh :: （Windows 专属）0 残留验收：退出后自管目录必须不留东西（11 项）
 node tools/smoke_js.js      :: 前端冒烟（纯 Node 零依赖）：六个脚本各自的语法 + 元素 id 对账 + 单文件体积闸门 + 纯函数用例
 bash tools/bench.sh         :: 性能基准：生成 2 万文件 → 扫描/去重计时 + 峰值内存
 ```
 
-`make` 出程序，`bash tools/run_tests.sh` 出 `ALL PASS assertions=228 skipped=0`；这行绿了才算数。推送代码后 GitHub Actions 会在 Windows / macOS / Linux 各跑一遍同一套验收。
+`make` 出程序，`bash tools/run_tests.sh` 出 `ALL PASS assertions=239 skipped=0`；这行绿了才算数。推送代码后 GitHub Actions 会在 Windows / macOS / Linux 各跑一遍同一套验收。
 
 ## 项目结构
 
@@ -134,7 +136,7 @@ src/          C 源码：scan 扫描 · plan 计划 · topk 排行 · dedup 去�
 web/          界面：index.html + style.css + 五个脚本（app.js 壳 · ui.js 通用界面 · scan.js 扫描管线
               · panels.js 栏目渲染 · actions.js 删除批处理）+ pure.js 纯函数层；构建时加密内嵌
               style-notes.md＝24 个关键帧的分类表（开发文档，不进 exe）
-tools/        资源内嵌与图标生成 · run_tests.sh 总验收 · accept_*.sh 真点击验收 · smoke_js.js
+tools/        资源内嵌与图标生成 · run_tests.sh 总验收 · accept_*.sh 真点击/0 残留验收 · smoke_js.js
 tests/        判卷脚本：treemap / dedup / tiers / plan / topk
 docs/         课程设计报告 · 代码精读手册 · 答辩提纲 · 术语与名词对照表 · img/
 third_party/  xxhash 单头文件、WebView2 SDK 头与 loader
