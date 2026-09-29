@@ -1,0 +1,225 @@
+/* ============================================================
+   cmchen Sonar · web/scan.js —— 扫描与报告管线（第 3/6 个）
+   职责：startScan 提交扫描与停止、pollStatus 状态轮询（两幕去重进度 / ETA / 文件流）、
+         报告加载 loadReport 与导出下载。
+   依赖：api()（app.js）、toast()（ui.js）、renderXxx()（panels.js）——都在点击/轮询时调用，
+         所以脚本顺序只要求它们比本文件先加载；本文件自身不产生首帧执行。
+   ============================================================ */
+
+async function startScan(mode, root) {
+  const skipDup = !$("opt-dedup").checked;
+  const body = root ? { mode, root } : { mode };
+  body.skipDup = skipDup;
+  const [r, t] = await api("/api/scan", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (r.status === 409) {
+    toast("warn", "已经有一个扫描在跑了", "点左边「LIVE 扫描进行中」看进度；想重来先点那里的「停止扫描」。");
+    if (panelReady("progress-card")) showPanel("progress-card");
+    return;
+  }
+  if (!r.ok) {
+    const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "启动失败"; } })();
+    if (mode === "custom" && !root) { /* 从按钮点进来 → 展开输入框 */ $("custom-box").classList.remove("hidden"); return; }
+    toast("bad", "扫描启动失败", msg || "换个范围再试。");
+    return;
+  }
+  lastScan = { mode, root };
+  progPrev = null; progSpeed = 0;      /* 新扫描的速度重新起算，别继承上一轮的 */
+  $("prog-eta").textContent = "";
+  /* 停止按钮复位（上一轮可能停在"正在停止…"） */
+  $("prog-stop").disabled = false;
+  $("prog-stop").textContent = "停止扫描";
+  /* 报告栏目先撤下来（新扫描的数字没出来之前不能看旧的），只留"扫描进行中" */
+  ["overview", "tiers", "treemap", "dups", "recycle"].forEach((id) => $(id).classList.add("hidden"));
+  $("progress-card").classList.remove("hidden");
+  showPanel("progress-card");
+  pollStatus();
+}
+
+/* 停止扫描：置停止标志后服务端在帧间/桶间收手、把状态回 idle；页面继续轮询，
+ * 见到 idle 再收尾（按钮复位、回到开始屏）。不直接切页面——以服务端状态为准。 */
+on("prog-stop", "onclick", async () => {
+  const b = $("prog-stop");
+  b.disabled = true;
+  b.textContent = "正在停止…";
+  try {
+    const [r, t] = await api("/api/scan/stop", { method: "POST" });
+    if (r.status === 409) { /* 已经没有扫描在跑了：直接让轮询去收尾 */ return; }
+    if (!r.ok) toast("warn", "停止请求没送出去", "再试一次，或等它自己扫完。");
+  } catch (e) { /* 失联由轮询的失联分支统一报 */ }
+});
+
+let lastReport = null;   /* 最近一次报告 JSON（导出与自检用；数字来源仍是内核） */
+let progPrev = null, progSpeed = 0;   /* 上一次采样点与平滑后的速率（每轮扫描开始时清空） */
+
+function pollStatus() {
+  if (pollTimer) clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => {
+    let st = null;
+    try {
+      const [r, t] = await api("/api/status");
+      st = JSON.parse(t);
+    } catch (e) { st = null; }
+    if (!st) {
+      $("prog-text").textContent = "服务没响应了——黑窗可能被关掉了。重新打开 cmchen Sonar 即可恢复。";
+      $("prog-fill").style.opacity = "0.25"; /* 进度条原地变淡表示失联，不再假装 100% */
+      $("prog-pct").parentElement.style.opacity = ".35";
+      return;
+    }
+    /* 用户点了停止：服务端把状态回 idle 后，这里收尾——按钮复位、回开始屏。
+     * （服务失联走上面的分支；全新打开的页面根本不会进入轮询，所以 idle 不会误伤初始态。） */
+    if (st.phase === "idle") {
+      $("progress-card").classList.add("hidden");
+      $("prog-stop").disabled = false;
+      $("prog-stop").textContent = "停止扫描";
+      showPanel("scan-entry");
+      toast("warn", "已停止这次扫描", "看过的部分没有保留；想继续就重新选一种扫描方式。");
+      return;
+    }
+    /* 去重进度的整机计数（内核 /api/status 的 dup_c1/dup_c2）：初筛 X/Y → 校验 A/B */
+    const d1t = st.dup_c1 || 0, d1d = Math.min(st.dup_c1_done || 0, d1t);
+    const d2t = st.dup_c2 || 0, d2d = Math.min(st.dup_c2_done || 0, d2t);
+    $("prog-text").textContent =
+      (st.phase === "dedup" ?
+        (st.dup_stage === 2
+          ? `正在找重复文件·校验（全量核对 ${d2d.toLocaleString()}/${d2t.toLocaleString()} 个；快收尾了，别关）`
+          : `正在找重复文件·初筛（已比对 ${d1d.toLocaleString()}/${d1t.toLocaleString()} 个候选，要读内容，这一步最慢，别关）`) +
+        (st.dup_offline > 0 ? `（已跳过 ${st.dup_offline} 个云端/离线文件）` : "") :
+       st.phase === "report" ? "正在整理报告…（汇总三档可清理项与空间地图，不读文件内容）" :
+       st.phase === "scanning" ?
+         `已看 ${st.files.toLocaleString()} 个文件，合计 ${human(st.bytes)}` +
+         (st.roots_total > 1 ? `（第 ${st.roots_done + 1}/${st.roots_total} 块盘）` : "") :
+       st.phase === "error" ? "扫描出错：" + st.error : "准备中…");
+    /* 百分比口径（只前进、不倒退）：扫描段按字节（分母=整机已用空间，开扫前一次算齐，
+     * 跨盘不倒退、不按单盘重算）；去重段按两幕的整机文件计数（初筛 90→97、校验 97→99，
+     * 两个分母都是精确值，不是"完成几块盘"）；100% 只属于 ready。
+     * 首次扫没扫过的目录没有分母（bytes_total=0）：进度条流动、百分比显"–"，
+     * 宁可如实说"估不了"，也不为配分母把树扫两遍。 */
+    const hasDenom = st.bytes_total > 0;
+    /* 没有真实台阶的两段（报告收尾、无候选的去重）转不确定式，不编数字 */
+    const noStep = st.phase === "report" || (st.phase === "dedup" && d1t <= 0);
+    const pct = st.phase === "report" ? 99
+      : st.phase === "dedup"
+      ? (d1t <= 0 ? 90
+         : st.dup_stage === 2
+           ? 97 + Math.min(2, Math.round(2 * (d2t > 0 ? d2d / d2t : 1)))
+           : 90 + Math.min(7, Math.round(7 * d1d / d1t)))
+      : hasDenom && st.phase === "scanning" ? Math.min(90, Math.round(st.bytes / st.bytes_total * 100))
+      : st.roots_total > 0 ? Math.min(90, Math.round(st.roots_done / st.roots_total * 100))
+      : 8;
+    const indet = (st.phase === "scanning" && !hasDenom && !(st.roots_done > 0)) || noStep;
+    $("prog-fill").classList.toggle("indeterminate", indet);
+    /* 不确定式钉满整条（沿用旧口径）；去重/report 阶段只流动、宽度跟真实台阶走，不冒充满格 */
+    $("prog-fill").style.width = (indet && st.phase !== "dedup" && st.phase !== "report" ? 100 : Math.min(100, pct)) + "%";
+    $("prog-pct").textContent = indet ? "–" : pct;
+    setBadge("progress-card", indet ? "…" : pct + "%");   /* 目录栏上也能看到扫到哪了 */
+    $("prog-files").textContent = (st.files || 0).toLocaleString();
+    /* 速度与剩余时间：拿两次采样的字节差算速率，指数平滑一下（不然数字会乱跳）。
+     * 去重/report 阶段字节计数是冻结的——拿它算必然衰减成假的"1B/s"，剩余时间还会越算越大
+     * （真 bug，负向测试盯着）：这两段不采样、不算、如实留空；进度由初筛/校验的
+     * 整机文件计数（"初筛 X/Y、校验 A/B"）与跳过计数负责。 */
+    if (st.phase === "dedup" || st.phase === "report") {
+      $("prog-eta").textContent = "";
+    } else {
+      const nowMs = performance.now();
+      const inst = speedSample(progPrev ? progPrev.bytes : null, progPrev ? progPrev.ms : null, st.bytes || 0, nowMs);
+      if (inst >= 0) progSpeed = progSpeed > 0 ? progSpeed * 0.6 + inst * 0.4 : inst;
+      progPrev = { bytes: st.bytes || 0, ms: nowMs };
+      $("prog-eta").textContent = hasDenom
+        ? etaText(st.bytes || 0, st.bytes_total || 0, progSpeed)
+        : speedText(progSpeed);
+    }
+    /* 实时文件流：最近发现的条目名，旧的淡出新的一进来 */
+    const stream = $("file-stream");
+    if (st.recent && st.recent.length) {
+      stream.innerHTML = st.recent.slice(-9).map((n, i, arr) => {
+        const ic = /\.(dll|exe|sys|lnk|url|msi|bat|cmd)$/i.test(n) ? "📄" : "🗂";
+        return `<div class="fs-line" style="opacity:${(0.25 + 0.75 * (i + 1) / arr.length).toFixed(2)}">${ic} ${esc(n)}</div>`;
+      }).join("");
+      stream.classList.add("on");
+    } else if (st.phase !== "scanning") {
+      stream.classList.remove("on");
+    }
+    if (st.phase === "ready") {
+      $("progress-card").classList.add("hidden");
+      $("prog-stop").disabled = false;
+      $("prog-stop").textContent = "停止扫描";
+      loadReport();
+      return;
+    }
+    if (st.phase === "error") {
+      /* 错误不再"停在 LIVE 面板上等死"：把人送回开始屏、错误用 toast 说清楚，
+       * 「重新扫描」就在侧栏里（lastScan 在提交时就记下了）。 */
+      $("progress-card").classList.add("hidden");
+      $("prog-stop").disabled = false;
+      $("prog-stop").textContent = "停止扫描";
+      showPanel("scan-entry");
+      toast("bad", "扫描出错", (st.error || "未知原因") + "——可以换个范围再试。", 6000);
+      return;
+    }
+    pollStatus();
+  }, 600);
+}
+
+/* ---------- 报告渲染 ---------- */
+let reportMiss = 0;   /* /api/report 409 的连续次数：短暂空窗重试两次，真死循环就收手 */
+async function loadReport() {
+  const [, dt] = await api("/api/disks");
+  const disks = JSON.parse(dt).disks;
+  const [r, t] = await api("/api/report");
+  if (!r.ok) {
+    /* 409 = 报告缓存还不可用：可能是"刚提交重扫、缓存被释放"的毫秒级空窗（重试即可），
+     * 也可能是 ready 但缓存构建失败的真死路。不加闸时这里会和 /api/status 以 600ms
+     * 的节奏无限互打——重试两次还拿不到就如实收手，把下一步指给用户。 */
+    if (r.status === 409 && reportMiss < 2) { reportMiss++; pollStatus(); return; }
+    reportMiss = 0;
+    toast("bad", "报告暂时取不到", "点「↻ 重新扫描」再试一次；如果一直这样，重启程序。", 6000);
+    showPanel(panelReady("overview") ? "overview" : "scan-entry");
+    return;
+  }
+  reportMiss = 0;
+  const rep = JSON.parse(t);
+  lastReport = rep;
+  renderOverview(rep, disks);
+  renderRecycle(rep);
+  renderTreemap(rep);
+  renderDup(rep);
+  renderAdvice(rep);
+  renderTiers(rep);
+  /* 阅读流顺序：总览 → 清理建议 → 执行建议 → 空间地图 → (下钻/清单) → 重复文件 → 回收站 → 长期 */
+  ["overview", "tiers", "treemap", "dups", "recycle"].forEach((id) => $(id).classList.remove("hidden"));
+  $("dups").classList.toggle("hidden", !!rep.skip_dup);   /* 用户选了不找重复 → 本栏不出现 */
+  if (lastScan) show("rescan", true);
+  /* 目录栏的计数徽标：数字全部来自接口（可清理量 = 三盏灯三档之和） */
+  const tsum = (rep.tiers.green.total || 0) + (rep.tiers.yellow.total || 0) + (rep.tiers.red.total || 0);
+  setBadge("overview", human(rep.stats.total_size));
+  setBadge("tiers", tsum > 0 ? human(tsum) : "干净");
+  setBadge("dups", rep.skip_dup ? "跳过" : (rep.dup.groups ? rep.dup.groups + " 组" : "无"));
+  /* 报告出来 → 落到总览；目录栏同步（哪些栏目已经解锁、哪个是当前） */
+  updateNav();
+  showPanel("overview");
+  /* 报告揭晓：三个大数字滚动 + 轻微一跳，仪式感（文件/文件夹是计数，按整数；其余按字节） */
+  document.querySelectorAll("#overview .stat .num").forEach((el) => {
+    const fmt = el.dataset.fmt === "int" ? (n) => Math.round(n).toLocaleString() : human;
+    countup(el, +el.dataset.v || 0, fmt);
+    el.closest(".stat").classList.add("bump");
+  });
+}
+
+function download(name, text, mime) {
+  try {
+    const blob = new Blob([text], { type: mime + ";charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    return true;
+  } catch (e) { return false; }
+}

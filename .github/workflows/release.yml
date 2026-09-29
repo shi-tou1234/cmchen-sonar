@@ -62,7 +62,7 @@ jobs:
           ./"$BIN" --assets-info > build/assets.txt
           if grep -q ASSET_FAIL build/assets.txt; then echo "asset decrypt failed"; cat build/assets.txt; exit 1; fi
           N=$(grep -c '^ASSET ' build/assets.txt)
-          [ "$N" = "6" ] || { echo "expected 6 embedded assets, got $N"; exit 1; }
+          [ "$N" = "10" ] || { echo "expected 10 embedded assets, got $N"; exit 1; }
           echo "assets decrypt ok ($N)"
 
           # 2) 反扒自查：产物里不该有明文界面代码 / 未加密的 gzip 流（按字节扫）

@@ -250,7 +250,8 @@ assert "dup_set_progress" in open("src/dedup.c", encoding="utf-8").read(), "dedu
 assert "dup_run_all" in ws, "webserver 没走整盘两幕去重入口"
 assert "xthread_create" in dd, "dedup 没接并行工作线程（打开文件是延迟活，实测 4 线程约 3×）"
 assert "dup_progress_get" in ws and "dup_c1" in ws, "status 没输出整机去重进度（dup_c1/dup_c2）"
-js = open("web/app.js", encoding="utf-8").read()
+js = "".join(open("web/" + f, encoding="utf-8").read()
+             for f in ("app.js", "ui.js", "scan.js", "panels.js", "actions.js"))
 assert "st.dup_c1_done" in js and "st.dup_c2_done" in js, "前端没消费整机去重进度字段"
 assert not re.search(r'Math\.round\(9 \* st\.roots_done', js), "前端仍在按“完成几块盘”算去重进度"
 PYEOF

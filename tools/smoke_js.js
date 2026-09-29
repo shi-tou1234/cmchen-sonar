@@ -6,10 +6,10 @@
    借鉴 D:\项目\串口\tests\smoke.js 的写法：它防的是两类"页面整个坏掉"的问题，
    而这两类恰恰是这个项目真踩过的：
 
-   1. **运行时引用错误**：`app.js` 里写错一个名字，语法没问题，浏览器一打开就白屏。
+   1. **运行时引用错误**：前端脚本里写错一个名字，语法没问题，浏览器一打开就白屏。
       我们撞过的两个真例子：改名后残留的 `"toplists"`（点扫描按钮直接抛异常）、
       合并栏目时被删掉的 `#rescan`（`$(...)` 为 null，一行异常带走整个脚本）。
-   2. **元素 id 对不上**：`app.js` 找 `#rescan`，而 HTML 里只有 `#side-rescan`。
+   2. **元素 id 对不上**：前端脚本找 `#rescan`，而 HTML 里只有 `#side-rescan`。
       浏览器里的表现是"某个按钮点了没反应"，不报错——更难发现。
 
    还有第 3 条：**纯函数**（web/pure.js）在 Node 里跑已知用例——它们算错了不会报错，
@@ -27,7 +27,10 @@ const vm = require("vm");
 
 const ROOT = path.join(__dirname, "..");
 const IDX = fs.readFileSync(path.join(ROOT, "web", "index.html"), "utf8");
-const APP = fs.readFileSync(path.join(ROOT, "web", "app.js"), "utf8");
+// 拆成多份后：前端 = 这份清单（顺序与 index.html 的 <script> 一致）
+const UI_SCRIPTS = ["web/pure.js", "web/app.js", "web/ui.js", "web/scan.js", "web/panels.js", "web/actions.js"];
+const UI_ONLY = ["web/app.js", "web/ui.js", "web/scan.js", "web/panels.js", "web/actions.js"];
+const APP = UI_ONLY.map((f) => fs.readFileSync(path.join(ROOT, f), "utf8")).join("\n");
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail) => {
@@ -36,7 +39,7 @@ const ok = (name, cond, detail) => {
 };
 
 // ---------- 1. 语法（引用错误在浏览器里就是白屏；这里先把"解析不了"挡掉） ----------
-for (const f of ["web/pure.js", "web/app.js"]) {
+for (const f of UI_SCRIPTS) {
   const src = fs.readFileSync(path.join(ROOT, f), "utf8");
   try { new vm.Script(src, { filename: f }); ok("syntax_" + path.basename(f), true); }
   catch (e) { ok("syntax_" + path.basename(f), false, e.message); }
@@ -47,7 +50,7 @@ const htmlIds = new Set([...IDX.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));/
 const jsIds = new Set([...APP.matchAll(/\bid="([^"{$]+)"/g)].map((m) => m[1]));
 // 以及它运行时建出来的（el.id = "x" / .id = 'x'）
 for (const m of APP.matchAll(/\.id\s*=\s*["']([^"'{}$]+)["']/g)) jsIds.add(m[1]);
-// app.js 里用到的 id：$("x") / on("x", …) / show("x", …) / getElementById("x")
+// 前端脚本里用到的 id：$("x") / on("x", …) / show("x", …) / getElementById("x")
 const used = new Set();
 for (const re of [/\$\("([^"]+)"\)/g, /\bon\("([^"]+)"/g, /\bshow\("([^"]+)"/g,
                   /getElementById\("([^"]+)"\)/g]) {
@@ -55,7 +58,7 @@ for (const re of [/\$\("([^"]+)"\)/g, /\bon\("([^"]+)"/g, /\bshow\("([^"]+)"/g,
 }
 const missing = [...used].filter((id) => !htmlIds.has(id) && !jsIds.has(id));
 ok("ids_match", missing.length === 0,
-   "app.js 用到但页面里没有（也不是它自己渲染的）：" + missing.join(", "));
+   "前端脚本用到但页面里没有（也不是它自己渲染的）：" + missing.join(", "));
 
 // ---------- 2.5 系统架构入口（死按钮防线） ----------
 // ids_match 只能抓"JS 找的 id 页面里没有"，抓不到反方向：页面按钮还在、
@@ -112,6 +115,13 @@ const listed = [...embed.matchAll(/\("([^"]+)",\s*"ds_web_/g)].map((m) => m[1]);
 const not_listed = scripts.filter((s) => !listed.includes(s));
 ok("embedded_scripts", not_listed.length === 0,
    "页面要加载但没进内嵌清单（exe 里会白屏）：" + not_listed.join(", "));
+
+// 拆开之后防止再长回一个巨无霸：单份前端脚本超过 700 行就报红
+const fat = UI_SCRIPTS
+  .map((f) => [f, fs.readFileSync(path.join(ROOT, f), "utf8").split("\n").length])
+  .filter(([, n]) => n > 700);
+ok("file_sizes", fat.length === 0,
+   "单个前端脚本超过 700 行（拆开的收益会被长回去抹平）：" + fat.map(([f, n]) => f + "=" + n).join(", "));
 
 // ---------- 3. 纯函数：已知用例 ----------
 const pure = require(path.join(ROOT, "web", "pure.js"));

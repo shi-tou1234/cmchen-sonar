@@ -15,7 +15,10 @@ WEB = ROOT / "web"
 OUT = ROOT / "src" / "webassets.c"
 MANIFEST = ROOT / "tools" / "asset_manifest.json"
 FILES = [("index.html", "ds_web_index"), ("style.css", "ds_web_style"),
-         ("app.js", "ds_web_app"), ("pure.js", "ds_web_pure"),
+         ("pure.js", "ds_web_pure"),
+         ("app.js", "ds_web_app"), ("ui.js", "ds_web_ui"),
+         ("scan.js", "ds_web_scan"), ("panels.js", "ds_web_panels"),
+         ("actions.js", "ds_web_actions"),
          ("favicon.png", "ds_web_favicon"), ("brand.png", "ds_web_brand")]
 
 # ---------- 密钥：编译期派生，运行时在 C 侧还原 ----------

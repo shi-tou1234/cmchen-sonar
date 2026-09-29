@@ -100,7 +100,12 @@ if echo "$IDX" | grep -q 'data-mode="full"' && echo "$IDX" | grep -q 'data-mode=
    && echo "$IDX" | grep -q 'data-mode="custom"'; then
   ok html_three_modes; else bad html_three_modes; fi
 curl -sf --compressed -H "$AUTH" "$B/style.css" | grep -q "prefers-color-scheme" && ok html_dark_mode || bad html_dark_mode
-curl -sf --compressed -H "$AUTH" "$B/app.js" | grep -q "api/report" && ok html_app_js || bad html_app_js
+# 拆开后逐个确认五个前端脚本都真能取到（内容正确性交给 T10 指纹与真点验收）
+SCRIPTS_OK=1
+for f in app.js ui.js scan.js panels.js actions.js; do
+  curl -sf --compressed -H "$AUTH" "$B/$f" -o /dev/null || SCRIPTS_OK=0
+done
+[ "$SCRIPTS_OK" = "1" ] && ok html_scripts || bad html_scripts
 # 目录栏：每个导航项都必须有对应的栏目。指向空气的导航项 = "点了没反应"，静态就该抓到；
 # 顺手禁止重复项（两项指向同一栏 = 高亮会跳错）
 echo "$IDX" > build/rt_idx.html
@@ -121,7 +126,8 @@ panels = re.findall(r'class="[^"]*\bpanel\b[^"]*"[^>]*id="([^"]+)"', h) + \
 ON_DEMAND = {"browser"}
 orphan = [p for p in panels if p not in navs and p not in ON_DEMAND]
 assert not orphan, "有栏目既不在目录栏、也不在按需名单里：%r" % orphan
-js = open("web/app.js", encoding="utf-8").read()
+js = "".join(open("web/" + f, encoding="utf-8").read()
+             for f in ("app.js", "ui.js", "scan.js", "panels.js", "actions.js"))
 for p in sorted(ON_DEMAND):
     probe1 = 'showPanel("%s"' % p
     probe2 = "showPanel('%s'" % p

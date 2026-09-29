@@ -264,6 +264,10 @@ static HRESULT STDMETHODCALLTYPE ctl_invoke(ICoreWebView2CreateCoreWebView2Contr
         web_clear_launch_secrets();
     }
     g_ready = 1;
+    /* 启动重绘保险：少数机器上 WebView2 首帧表面的最右侧会留一条未重绘的缝
+     * （用户实测：窗口右边出现一条白边，手动拖一下窗口就没了——拖动会触发全量重绘）。
+     * 这里起一个定时器替用户做三次 1px 的"推-回"，成本是三次空 resize。 */
+    SetTimer(g_hwnd, 1, 400, NULL);
     return S_OK;
 }
 
@@ -407,6 +411,21 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             mm->ptMinTrackSize.y = minh;
             return 0;
         }
+        case WM_TIMER:
+            if (w == 1 && g_ctl) {
+                /* 启动重绘保险（见 ctl_invoke）：1px 推-回 = 一次全量重绘，
+                 * 连做三次覆盖"首帧稍后才到"的时序，然后自己停掉。 */
+                static int nudge = 0;
+                RECT rc, r2;
+                GetClientRect(h, &rc);
+                r2 = rc;
+                r2.right += 1;
+                g_ctl->lpVtbl->put_Bounds(g_ctl, r2);
+                g_ctl->lpVtbl->put_Bounds(g_ctl, rc);
+                if (++nudge >= 3) KillTimer(h, 1);
+                return 0;
+            }
+            break;
         case WM_CLOSE:
             /* 有删除/选目录作业在跑：现在退出会打断回收站搬移（留下"删一半"的目录），
              * 永久删除更是不可逆——这句话必须在关窗前问清楚，而不是事后才发现。 */
@@ -521,7 +540,7 @@ int app_run(void)
     wc.hInstance = GetModuleHandleW(NULL);
     wc.lpszClassName = L"SonarApp";
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.hbrBackground = CreateSolidBrush(RGB(0xF4, 0xEB, 0xD4));   /* 纸色：与 style.css 的 --bg-0 同色——窗口任何未画满的缝都不闪白 */
     wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1));
     wc.hIconSm = wc.hIcon;
     RegisterClassExW(&wc);
