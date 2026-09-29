@@ -42,7 +42,7 @@
 - **4** 这行是整个守卫链的根据：扫描是**分帧推进**的（`scan_step_ms(s, 40)` 一帧最多 40ms，见 `903`），扫描线程会不停扩容/搬移节点数组。所以 `phase!="ready"` 时读那棵树等于读一块正在被 `realloc` 的内存。
 - **5** 重扫前先释放旧结果、报告构建全程持锁，这两条合起来才让"读结果"和"换结果"天然互斥，不用再加一层引用计数。
 
-平台的差异全部收在 `xplat.h`（`src/xplat.h:161-179`），这个文件里只出现 `#ifdef _WIN32` 两处，都只是"哪个类型名"的差别——`31-34` 用四个 `#define` 把 MSVC 的 `strtok_s`/`_stricmp`/`_strdup` 翻译成 POSIX 标准名，签名一模一样，业务代码一次写完两边都编过。
+平台的差异收在 `xplat.h` 与那两个平台实现文件里。`xplat.h` 全文只有一处 `#ifdef _WIN32`（`src/xplat.h:150-166`），而且只解决"哪个类型名"：把 winsock 的 `SOCKET`/`INVALID_SOCKET`/`closesocket` 对上 POSIX 的 `int`/`-1`/`close`。另一类差异是 MSVC 的函数名——`src/webserver.c:31-34` 用四个 `#define` 把 `strtok_s`/`_stricmp`/`_strnicmp`/`_strdup` 翻译成 POSIX 标准名，签名一模一样，业务代码一次写完两边都编过。
 
 固定上限全在 `37-47`：`MAX_HEADER` 16KB（头部块上限）、`MAX_BODY` 1MB（`2273`/`2288` 两处用它兜住"别让一个坏客户端把内存写爆"；删除接口只传一个 `{"path":"..."}`，1MB 绰绰有余）、`TOPK` 20、`TIER_MAX_ITEMS`/`DUP_MAX_ITEMS` 50（前者**定义了但代码里没用到**，见 9.8）、`TM_CANVAS_W/H` 1000×600、`TM_DEFAULT_N` 30、`TM_MAX_N` 64、`TM_MERGE_TRIES` 8。
 
@@ -283,7 +283,7 @@
 610  }
 ```
 
-- **594** 这条也是安全扫描加的（7.17 第 5 条"随机源失败拒绝启动"）。`xrandom` 是系统级 CSPRNG（`src/xplat.h:96`），理论上失败时返回 0。老版本失败就继续用**全零** `raw`，等于给了一个 `00000000000000000000000000000000` 的固定令牌——任何人都能猜到，整套令牌机制形同虚设。现在失败直接 `return 0`，`2162-2165` 打印 `SERVE_FAIL` 并拒绝启动。
+- **594** 这条也是安全扫描加的（7.17 第 5 条"随机源失败拒绝启动"）。`xrandom` 是系统级 CSPRNG（`src/xplat.h:103`），理论上失败时返回 0。老版本失败就继续用**全零** `raw`，等于给了一个 `00000000000000000000000000000000` 的固定令牌——任何人都能猜到，整套令牌机制形同虚设。现在失败直接 `return 0`，`2162-2165` 打印 `SERVE_FAIL` 并拒绝启动。
 - **596-599** 逐字节拆成两个十六进制字符。**没有用 `sprintf("%02x")` 循环**，直接查表最快也最可控。**601** 立刻擦掉 `raw`——它已经在 `g_token_raw` 里了，留着就是多一份明文。
 - **602** 哈希的是**十六进制字符串的 32 个字符**，不是 `raw` 那 16 个字节。这个选择很重要：`token_ok_raw`（`622-630`）收到的候选也是十六进制字符串，两边口径必须一致。Cookie 通道（`683`）则直接比 `g_token_hash_hex`，走的也是十六进制口径。**603-607** 把哈希转成 64 位十六进制，Cookie 里种的就是它。
 
@@ -529,7 +529,7 @@
 
 #### `send_resp_ex`：发头 + 分块发体（`src/webserver.c:1947-1969`）
 
-`1949-1955` 是状态码到 reason phrase 的映射表（**只列了实际会用到的码**，其余统一 `"Error"`——reason phrase 不参与任何逻辑，`app.js` 只看状态码和 JSON，少写十几行分支）。`1956-1961` 把状态行 + Content-Type + Content-Length + `Cache-Control: no-store` + `Connection: close` + `SEC_HEADERS` + 额外头拼进 `hdr[1600]` 再 `xnet_send`；**`1958` 的 `Cache-Control: no-store` 是必须的**：页面会展示本机目录结构，缓存下来既不安全也会让"重扫后数字不变"变成玄学。`1962-1968` 的体按 64KB 一块循环发，因为 `xnet_send` 可能只发送一部分就返回（`src/xplat.h:165` 的注释说 `>0=字节数`），`n <= 0` 说明断链就放弃。
+`1949-1955` 是状态码到 reason phrase 的映射表（**只列了实际会用到的码**，其余统一 `"Error"`——reason phrase 不参与任何逻辑，`app.js` 只看状态码和 JSON，少写十几行分支）。`1956-1961` 把状态行 + Content-Type + Content-Length + `Cache-Control: no-store` + `Connection: close` + `SEC_HEADERS` + 额外头拼进 `hdr[1600]` 再 `xnet_send`；**`1958` 的 `Cache-Control: no-store` 是必须的**：页面会展示本机目录结构，缓存下来既不安全也会让"重扫后数字不变"变成玄学。`1962-1968` 的体按 64KB 一块循环发，因为 `xnet_send` 可能只发送一部分就返回（`src/xplat.h:172` 的注释说 `>0=字节数`），`n <= 0` 说明断链就放弃。
 
 **一处诚实标注**：`1961` 没有检查 `snprintf` 是否截断。`hdr` 是 1600 字节、`SEC_HEADERS` 约 480 字节，加上 Content-Type 和 extra（`Set-Cookie` 那条约 130 字节），最坏情况离 1600 还有距离，所以实际不会截断。但这是"算过所以安全"，不是"检查过所以安全"。
 
