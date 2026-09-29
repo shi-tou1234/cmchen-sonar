@@ -4,14 +4,6 @@
 
 市面上的清理工具基本只回答"哪个文件大"，这个项目多回答一句：**能不能删**——按绿/黄/红三档给判断，每条判断都写得出理由和依据。
 
-![空间地图](docs/img/treemap.png)
-
-*空间地图：方块面积＝占地方的大小，颜色＝能不能删（绿/黄/红/纸灰），点方块往下钻。*
-
-![清理建议](docs/img/advice.png)
-
-*清理建议：同类合并成一张卡，每张卡写清「能不能删 / 删了会怎样 / 怎么删」。*
-
 ## 功能特性
 
 ### 扫描
@@ -138,7 +130,7 @@ web/          界面：index.html + style.css + 五个脚本（app.js 壳 · ui.
               style-notes.md＝24 个关键帧的分类表（开发文档，不进 exe）
 tools/        资源内嵌与图标生成 · run_tests.sh 总验收 · accept_*.sh 真点击/0 残留验收 · smoke_js.js
 tests/        判卷脚本：treemap / dedup / tiers / plan / topk
-docs/         课程设计报告 · 代码精读手册 · 答辩提纲 · 术语与名词对照表 · img/
+docs/         课程设计报告 · 代码精读手册 · 答辩提纲 · 术语与名词对照表 · 精读/ 十卷
 third_party/  xxhash 单头文件、WebView2 SDK 头与 loader
 Makefile      唯一构建事实源（三平台分支）  forge.bat  Windows 转发壳
 frozen.sha256 冻结指纹：锁住判卷脚本与关键文件，交付时 sha256sum -c 必须全 OK
