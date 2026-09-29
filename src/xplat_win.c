@@ -194,6 +194,65 @@ int xrmdir(const char *u8)
     return ok;
 }
 
+/* xwipe_tree 的递归体：dir 是带 \\?\ 前缀、末尾不带反斜杠的宽路径。
+ * 返回 1 = 这棵子树已经不存在。只读属性先摘掉再删（profile 里有只读的 .pak）。
+ * 重解析点（junction / symlink）只摘链接本身，绝不递归进去——否则顺着
+ * junction 会把链接目标整个删掉，那是"删到别处"的事故。 */
+static int wipe_tree_w(const wchar_t *dir)
+{
+    wchar_t pat[1200];
+    int pn = _snwprintf(pat, 1200, L"%s\\*", dir);
+    if (pn < 0) return 0;
+    pat[1199] = 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) {
+        /* 空目录（没有子项时 FindFirst 直接失败）和被占用都会走到这里，都交给 RemoveDirectoryW 定夺 */
+        if (RemoveDirectoryW(dir)) return 1;
+        SetFileAttributesW(dir, FILE_ATTRIBUTE_NORMAL);
+        return RemoveDirectoryW(dir) ? 1 : 0;
+    }
+    int all = 1;
+    do {
+        if (fd.cFileName[0] == L'.' &&
+            (fd.cFileName[1] == 0 || (fd.cFileName[1] == L'.' && fd.cFileName[2] == 0)))
+            continue;                              /* 跳过 . 与 .. */
+        wchar_t child[1200];
+        if (_snwprintf(child, 1200, L"%s\\%s", dir, fd.cFileName) < 0) { all = 0; continue; }
+        child[1199] = 0;
+        int ok;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+                ok = RemoveDirectoryW(child);
+                if (!ok) { SetFileAttributesW(child, FILE_ATTRIBUTE_NORMAL); ok = RemoveDirectoryW(child); }
+            } else {
+                ok = wipe_tree_w(child);
+            }
+        } else {
+            ok = DeleteFileW(child);
+            if (!ok) { SetFileAttributesW(child, FILE_ATTRIBUTE_NORMAL); ok = DeleteFileW(child); }
+        }
+        if (!ok) all = 0;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    if (!RemoveDirectoryW(dir)) {
+        SetFileAttributesW(dir, FILE_ATTRIBUTE_NORMAL);
+        if (!RemoveDirectoryW(dir)) all = 0;
+    }
+    return all;
+}
+
+/* 见 xplat.h：自管目录整体清理用。 */
+int xwipe_tree(const char *u8)
+{
+    wchar_t *w = fs_to_extended(u8);
+    if (!w) return 0;
+    int ok = 1;   /* 路径本来就不存在 = 已经干净，算成功 */
+    if (GetFileAttributesW(w) != INVALID_FILE_ATTRIBUTES) ok = wipe_tree_w(w);
+    free(w);
+    return ok;
+}
+
 int xmkdir_p(const char *u8)
 {
     wchar_t *w = fs_utf8_to_utf16(u8, -1);

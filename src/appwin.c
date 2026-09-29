@@ -20,9 +20,11 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <objbase.h>
+#include <tlhelp32.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 #include "WebView2.h"
 
 typedef HRESULT(STDAPICALLTYPE *FnCreateEnv)(
@@ -157,6 +159,76 @@ static void cleanup_wv2_traces(void)
         if (xremove_quiet(p)) cleaned++;
     }
     if (cleaned) printf("APP_WV2_CLEAN %d\n", cleaned);
+}
+
+/* ---------- 自管目录整体自清（0 残留） ----------
+ * 历史：这里原先只有上面的 cleanup_wv2_traces()——每次启动前删掉 profile 里的敏感
+ * 子项，但**目录本身和增量产物一律不管**。实测（2026-09-29）那套口径的直接后果：
+ * 调试口模式每次运行留下的 wv2-dbg-<pid> 从没人收，累积 83 个目录 / 1.45 GB；
+ * 另外 v2.2.0 删掉的「与上次比」功能还在盘上留了个孤儿 snap/ 目录。
+ * 而且"下次启动前才抹掉"意味着**本次退出到下次启动之间，令牌一直躺在
+ * Chromium 的 History/Visited Links 里**——同机进程读盘就能取走。
+ *
+ * 所以改成：默认把整棵 %LOCALAPPDATA%\cmchen-sonar 清掉。
+ * 时机选在**启动前**：此刻上一轮的 msedgewebview2 早已退出、WebView2Loader.dll 也还
+ * 没被 LoadLibrary，整棵树没有占用，删得干净（退出路径另有一次尽力而为的全清，
+ * 但那时 DLL 正被自己加载着、浏览器子进程也未必收完）。
+ *
+ * DS_KEEP_TRACES=1 保留整棵目录（调试/验收复盘现场）——此时退回细粒度痕迹清理。
+ * 返回 0 = 已无残留，1 = 仍有残留（被占用等；下次启动会再试）。 */
+static int wipe_app_data_dir(void)
+{
+    wchar_t dir[MAX_PATH + 32];
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return 1;
+    wcscat(dir, L"\\cmchen-sonar");
+    char dir8[2048];
+    if (!WideCharToMultiByte(CP_UTF8, 0, dir, -1, dir8, sizeof dir8, NULL, NULL)) return 1;
+    return xwipe_tree(dir8) ? 0 : 1;
+}
+
+/* 叫停"本进程自己拉起来的" WebView2 浏览器子进程（msedgewebview2.exe）。
+ * 退出全清要动 profile 目录，而浏览器子进程可能还攥着里面几十个文件；宿主一死它们
+ * 本来也会自己收场（盯着管道），这里只是别把"0 残留"赌在那几百毫秒上。
+ * 只按父进程 PID 认亲：别的程序拉起的 WebView2 一概不碰。 */
+static void reap_own_browsers(void)
+{
+    DWORD me = GetCurrentProcessId();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+    PROCESSENTRY32W pe;
+    memset(&pe, 0, sizeof pe);
+    pe.dwSize = sizeof pe;
+    int killed = 0;
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (pe.th32ParentProcessID != me) continue;
+            if (_wcsicmp(pe.szExeFile, L"msedgewebview2.exe") != 0) continue;
+            HANDLE ph = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
+            if (!ph) continue;
+            if (TerminateProcess(ph, 0)) { WaitForSingleObject(ph, 3000); killed++; }
+            CloseHandle(ph);
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    if (killed) printf("APP_REAP_BROWSERS %d\n", killed);
+}
+
+/* 退出前的全清。ld 是 WebView2Loader.dll 的模块句柄（本进程加载着它，
+ * 不先 FreeLibrary 就删不掉——已加载的镜像段是锁着的）。
+ * 打印 APP_RESIDUE <n>：0 = 盘上已无残留，这是验收断言点；
+ * DS_KEEP_TRACES=1 时打 APP_RESIDUE keep（有意保留现场，不算失败）。 */
+static void exit_scrub(HMODULE *ld)
+{
+    if (getenv("DS_KEEP_TRACES")) {
+        printf("APP_RESIDUE keep\n");
+        fflush(stdout);
+        return;
+    }
+    if (ld && *ld) { FreeLibrary(*ld); *ld = NULL; }
+    reap_own_browsers();
+    printf("APP_RESIDUE %d\n", wipe_app_data_dir());
+    fflush(stdout);
 }
 
 /* ---------- 回调对象 ---------- */
@@ -495,9 +567,15 @@ int app_run(void)
         return 0;
     }
 
-    /* 启动前清掉上一轮的浏览痕迹（含令牌的启动 URL 可能被 Chromium 落盘，见函数注释）。
-     * 放在"确认本实例要起自己的窗口"之后：第二个实例不该去动正在运行的那个的痕迹库。 */
-    cleanup_wv2_traces();
+    /* 启动前把自管目录清掉（默认整棵清，理由见 wipe_app_data_dir 注释）。
+     * 放在"确认本实例要起自己的窗口"之后：第二个实例不该去动正在运行的那个的痕迹库。
+     * DS_KEEP_TRACES=1 只做细粒度痕迹清理，保留整棵目录供复盘。 */
+    if (getenv("DS_KEEP_TRACES")) {
+        cleanup_wv2_traces();
+    } else {
+        printf("APP_SWEEP %d\n", wipe_app_data_dir());
+        fflush(stdout);
+    }
 
     wchar_t loader[MAX_PATH * 2];
     if (extract_loader(loader, MAX_PATH * 2) != 0) {
@@ -643,6 +721,7 @@ int app_run(void)
         DestroyWindow(g_hwnd);          /* 触发 WM_DESTROY → web_shutdown_begin + 看门狗 */
         web_shutdown_join(5000);        /* 等后台服务退干净再回退，别和第二次 web_serve 撞车 */
         g_main_done = 1;                /* 看门狗放行：接下来的浏览器回退要这个进程继续活着 */
+        exit_scrub(&ld);                /* 界面没起来，自管目录也没用了：清干净再回退 */
         return 1;
     }
 
@@ -655,8 +734,15 @@ int app_run(void)
     /* 回退只在"界面从没起来过"时才走：界面正常用过、收尾期才冒出的失败标记
      * 不算数——用户是关了窗口要退出，不是要神秘地改开浏览器（那会让进程复活，
      * 实测在本机就是这么把 app_exits_on_close 拖红的）。 */
-    if (g_failed && !g_ready) { printf("APP_FALLBACK webview init failed\n"); return 1; }
+    if (g_failed && !g_ready) {
+        printf("APP_FALLBACK webview init failed\n");
+        exit_scrub(&ld);
+        return 1;
+    }
+    /* 看门狗到此为止：删除作业已经收尾（上面 join 过），剩下只有自管目录清理这一件
+     * 有限步的工作——再让看门狗硬退，反而会砍在清 profile 的半路上留下半删的残骸。 */
     g_main_done = 1;   /* main 走到头：看门狗收工，不再有硬退的理由 */
+    exit_scrub(&ld);
     printf("APP_EXIT\n");
     fflush(stdout);
     (void)g_ready;

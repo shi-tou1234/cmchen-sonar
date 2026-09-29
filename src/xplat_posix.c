@@ -224,6 +224,46 @@ int xremove_quiet(const char *u8)
 int xunlink(const char *u8) { return unlink(u8) == 0; }
 int xrmdir(const char *u8) { return rmdir(u8) == 0; }
 
+/* xwipe_tree 的递归体：不跟随符号链接（lstat 判定，链接本身当文件摘掉，
+ * 递归进去等于顺着链接删到别处）。 */
+static int wipe_tree_p(const char *path)
+{
+    DIR *d = opendir(path);
+    if (!d) return 0;                    /* 打不开（无权限/被占用）：算残留，由上层报数 */
+    int all = 1;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.' &&
+            (e->d_name[1] == 0 || (e->d_name[1] == '.' && e->d_name[2] == 0)))
+            continue;                    /* 跳过 . 与 .. */
+        char child[4096];
+        int n = snprintf(child, sizeof child, "%s/%s", path, e->d_name);
+        if (n < 0 || n >= (int)sizeof child) { all = 0; continue; }
+        struct stat st;
+        if (lstat(child, &st) != 0) { all = 0; continue; }
+        if (S_ISDIR(st.st_mode)) {
+            if (!wipe_tree_p(child)) all = 0;
+        } else {
+            if (unlink(child) != 0) {
+                chmod(child, 0600);      /* 只读文件先放开再删 */
+                if (unlink(child) != 0) all = 0;
+            }
+        }
+    }
+    closedir(d);
+    if (rmdir(path) != 0) all = 0;
+    return all;
+}
+
+/* 见 xplat.h：自管目录整体清理用。 */
+int xwipe_tree(const char *u8)
+{
+    struct stat st;
+    if (lstat(u8, &st) != 0) return 1;   /* 路径本来就不存在 = 已经干净，算成功 */
+    if (!S_ISDIR(st.st_mode)) return unlink(u8) == 0;
+    return wipe_tree_p(u8);
+}
+
 int xmkdir_p(const char *u8)
 {
     char tmp[1200];

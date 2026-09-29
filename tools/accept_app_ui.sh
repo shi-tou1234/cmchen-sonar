@@ -116,8 +116,15 @@ CREDITS=$PASS
 [ "$CAP" = "OK" ] && CREDITS=$((PASS + ${UA:-0}))
 echo "APPUI_CREDITS=$CREDITS"
 
-# 只收自己那份：$PID 是探到的本体进程号
-[ -n "$PID" ] && taskkill //F //PID "$PID" >/dev/null 2>&1
+# 只收自己那份：$PID 是探到的本体进程号。
+# 走正常关窗（WM_CLOSE）而不是硬杀：这样应用会跑完它自己的退出收尾——
+# 其中一步是清空 %LOCALAPPDATA%\cmchen-sonar（0 残留口径），验收跑完不留现场。
+# 关不掉再硬杀兜底（CI 上别为了优雅而卡住）。
+if [ -n "$PID" ]; then
+  $PY tools/app_probe.py "$PID" --close >/dev/null 2>&1
+  for i in $(seq 1 60); do tasklist //FI "IMAGENAME eq cmchen-sonar.exe" 2>/dev/null | grep -qi "cmchen-sonar.exe" || break; sleep 0.5; done
+  tasklist //FI "IMAGENAME eq cmchen-sonar.exe" 2>/dev/null | grep -qi "cmchen-sonar.exe" && taskkill //F //PID "$PID" >/dev/null 2>&1
+fi
 rm -rf "$ROOT"
 echo
 if [ "$FAIL" = "0" ]; then echo "APP UI ACCEPT PASS ($PASS)"; else echo "APP UI ACCEPT FAILED: $FAIL (pass=$PASS)"; exit 1; fi

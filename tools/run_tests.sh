@@ -105,6 +105,10 @@ for p in sorted(pathlib.Path("src").glob("*.c")):
     # 不许扩散成业务删除的旁路
     if p.name not in {"appwin.c"} and re.search(r"(?<![A-Za-z_])xremove_quiet\s*\(", t):
         bad.append((p.name, "xremove-call"))
+    # xwipe_tree（自管目录整体清理：退出/启动时清空 %LOCALAPPDATA%\cmchen-sonar）
+    # 同上，只许 appwin.c 调用——它是"清自己家目录"，不是第二个删除入口
+    if p.name not in {"appwin.c"} and re.search(r"(?<![A-Za-z_])xwipe_tree\s*\(", t):
+        bad.append((p.name, "xwipe-call"))
 assert not bad, bad
 PYEOF
 then ok purge_confined; else bad purge_confined; fi
@@ -139,6 +143,15 @@ if bash tools/accept_app_ui.sh > build/rt_app_ui_accept.log 2>&1; then
   if [ -n "$N" ] && [ "$N" -gt 0 ]; then ok app_ui_accept "$N"; else bad "app_ui_accept(credits missing)"; fi
 else
   tail -60 build/rt_app_ui_accept.log; [ -f build/_appui_result.json ] && tail -30 build/_appui_result.json; bad app_ui_accept
+fi
+
+say "T9e 0-residue accept (退出后自管目录必须不留东西)"
+# 记账口径：accept_residue.sh 自己报 RESIDUE_CREDITS（满跑 11 项）
+if bash tools/accept_residue.sh > build/rt_residue_accept.log 2>&1; then
+  N=$(grep -o "RESIDUE_CREDITS=[0-9]*" build/rt_residue_accept.log | tail -1 | cut -d= -f2)
+  if [ -n "$N" ] && [ "$N" -gt 0 ]; then ok residue_accept "$N"; else bad "residue_accept(credits missing)"; fi
+else
+  tail -40 build/rt_residue_accept.log; bad residue_accept
 fi
 fi
 

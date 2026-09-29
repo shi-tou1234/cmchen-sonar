@@ -47,6 +47,13 @@ int xset_writable(const char *u8);
  * 用途仅限本程序自管目录的痕迹清理（如 WebView2 profile 的敏感子项）；
  * 不是业务删除入口——业务删除一律走回收站（purge 白名单例外，见 purge.c）。 */
 int xremove_quiet(const char *u8);
+/* 递归删掉一整棵目录树（含子目录与文件），末段目录本身也摘掉。
+ * 用途同 xremove_quiet，同样只限本程序自管目录的整体清理（如退出时清空
+ * %LOCALAPPDATA%\cmchen-sonar），不是业务删除入口。
+ * 不跟随重解析点/符号链接：链接本身当文件摘掉，不递归进去（免得顺着 junction 删到别处）。
+ * 返回 1=整棵树已不存在（删干净，或本来就没有）；0=仍有残留（被占用/无权限）。
+ * 路径不存在不算失败。 */
+int xwipe_tree(const char *u8);
 /* 物理删除原语 —— 红线：调用点只许在 purge.c / trash_posix.c */
 int xunlink(const char *u8);
 int xrmdir(const char *u8);
