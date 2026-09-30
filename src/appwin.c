@@ -170,9 +170,10 @@ static void cleanup_wv2_traces(void)
  * Chromium 的 History/Visited Links 里**——同机进程读盘就能取走。
  *
  * 所以改成：默认把整棵 %LOCALAPPDATA%\cmchen-sonar 清掉。
- * 时机选在**启动前**：此刻上一轮的 msedgewebview2 早已退出、WebView2Loader.dll 也还
- * 没被 LoadLibrary，整棵树没有占用，删得干净（退出路径另有一次尽力而为的全清，
- * 但那时 DLL 正被自己加载着、浏览器子进程也未必收完）。
+ * 时机选在**启动前**：此刻 WebView2Loader.dll 也还没被 LoadLibrary，退出路径另有一
+ * 次尽力而为的全清（但那时 DLL 正被自己加载着、浏览器子进程也未必收完）。
+ * "上一轮的 msedgewebview2 早已退出"只在正常退出时成立——硬杀之后不成立，
+ * 所以启动调用点走 wipe_app_data_dir_retry()（下面），别直接调这个。
  *
  * DS_KEEP_TRACES=1 保留整棵目录（调试/验收复盘现场）——此时退回细粒度痕迹清理。
  * 返回 0 = 已无残留，1 = 仍有残留（被占用等；下次启动会再试）。 */
@@ -185,6 +186,33 @@ static int wipe_app_data_dir(void)
     char dir8[2048];
     if (!WideCharToMultiByte(CP_UTF8, 0, dir, -1, dir8, sizeof dir8, NULL, NULL)) return 1;
     return xwipe_tree(dir8) ? 0 : 1;
+}
+
+/* 启动前的清扫值得比退出时多等一会儿。
+ *
+ * 上面那句"此刻上一轮的 msedgewebview2 早已退出"对正常退出成立，对硬杀/崩溃不成立：
+ * 父进程被 taskkill /F 带走后，浏览器子进程不会跟着死——它们盯着管道自己收场，在那之前
+ * 还攥着 profile 里的文件句柄。而 xwipe_tree 不重试（见 xplat_win.c：单文件删除失败
+ * 就整棵记失败），于是整棵树删不掉、报 1。可这恰恰是令牌最不该留下的时刻：上一轮崩了，
+ * 用户可能几天不重启程序，那一枚令牌就一直在 Chromium 的 History/Visited Links 里躺着，
+ * 同机任何进程读盘就能取走——"下次启动会再试"在这个场景下等于没有。
+ *
+ * 所以启动路径做有界重试 100/300/900ms（合计约 1.3s）：孤儿进程通常在这之内退出，
+ * 于是绝大多数崩溃残留在**本次**启动就被清掉。仍不为 0 就照实报 1，交给下一次启动。
+ * 常态（没有残留）xwipe_tree 立刻返回，不进重试循环，启动延迟不受影响。
+ *
+ * 退出路径（exit_scrub）刻意不做这个等待：那会儿程序正在退出，让用户对着窗口多等一秒
+ * 换一层残留不划算；退出时还另有 reap_own_browsers() 先收自己的子进程，命中率本来就高。 */
+static int wipe_app_data_dir_retry(void)
+{
+    static const DWORD waits[] = { 100, 300, 900 };
+    int r = wipe_app_data_dir();
+    for (unsigned i = 0; r && i < sizeof waits / sizeof waits[0]; i++) {
+        Sleep(waits[i]);
+        r = wipe_app_data_dir();
+        if (!r) printf("APP_SWEEP_RETRY %u ok\n", (unsigned)(i + 1));
+    }
+    return r;
 }
 
 /* 叫停"本进程自己拉起来的" WebView2 浏览器子进程（msedgewebview2.exe）。
@@ -573,7 +601,7 @@ int app_run(void)
     if (getenv("DS_KEEP_TRACES")) {
         cleanup_wv2_traces();
     } else {
-        printf("APP_SWEEP %d\n", wipe_app_data_dir());
+        printf("APP_SWEEP %d\n", wipe_app_data_dir_retry());
         fflush(stdout);
     }
 
