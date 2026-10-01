@@ -357,7 +357,7 @@ if $PY - <<'PYEOF'
 d = open("build/cmchen-sonar.exe", "rb").read()
 # 界面源码特征串 / 密钥原文 / 未加密的 gzip 流，一个都不该在 exe 里出现
 # （"<!DOCTYPE html" 不算：403 拒绝页本身是 C 里的一段静态串，不是界面源码）
-for needle in (b"data-field=", b'id="toasts"', b"expand-tip", b"t-chev",
+for needle in (b"data-field=", b'id="toasts"', b"t-chev",
                b"@media (prefers-color-scheme", b"cmchen-sonar/web/assets",
                b"prefers-reduced-motion"):
     assert needle not in d, needle

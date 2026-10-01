@@ -69,7 +69,7 @@ jobs:
           BIN_PATH="${{ matrix.bin }}" python3 - <<'PYEOF'
           import os
           d = open(os.environ["BIN_PATH"], "rb").read()
-          for needle in (b"data-field=", b'id="toasts"', b"expand-tip", b"t-chev",
+          for needle in (b"data-field=", b'id="toasts"', b"t-chev",
                          b"@media (prefers-color-scheme", b"cmchen-sonar/web/assets",
                          b"prefers-reduced-motion"):
               assert needle not in d, needle

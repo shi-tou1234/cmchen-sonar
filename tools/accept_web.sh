@@ -89,13 +89,17 @@ wait_job() {
   echo "$J" | $PY -c "import json,sys;print(json.load(sys.stdin).get('code',''))" 2>/dev/null
 }
 
-# 2. 静态页：三灯关键词 / 四段人话渲染标记 / 三模式入口 / 明暗模式 / JS
+# 2. 静态页：三灯关键词 / 三段人话渲染标记 / 三模式入口 / 明暗模式 / JS
+# 「怎么删」那段已收进「具体位置」标题行的动作胶囊（2026-10-01），不再单独一行，
+# 所以这里盯三段 + 那个胶囊标记。
 IDX=$(curl -sf --compressed "$B/?t=$TOKEN")
 if echo "$IDX" | grep -q "可自动清理" && echo "$IDX" | grep -q "需人工判断" && echo "$IDX" | grep -q "谨慎清理"; then
   ok html_three_lights; else bad html_three_lights; fi
 if echo "$IDX" | grep -q 'data-field="what"' && echo "$IDX" | grep -q 'data-field="can_delete"' \
-   && echo "$IDX" | grep -q 'data-field="consequence"' && echo "$IDX" | grep -q 'data-field="how"'; then
-  ok html_four_fields; else bad html_four_fields; fi
+   && echo "$IDX" | grep -q 'data-field="consequence"' \
+   && echo "$IDX" | grep -q 'class="sub-title2"' \
+   && grep -q 'sub-title2-act' web/panels.js; then
+  ok html_three_fields; else bad html_three_fields; fi
 if echo "$IDX" | grep -q 'data-mode="full"' && echo "$IDX" | grep -q 'data-mode="quick"' \
    && echo "$IDX" | grep -q 'data-mode="custom"'; then
   ok html_three_modes; else bad html_three_modes; fi
@@ -234,6 +238,8 @@ n = 0
 for k in ("green", "yellow", "red"):
     assert r["tiers"][k]["items"], k
     for it in r["tiers"][k]["items"]:
+        # 单处类别的 what 现在只留规则表底稿（路径/大小交给「具体位置」列表，
+        # 不再重复一遍）——所以底稿非空即可，不能再要求它含路径。
         for f in ("what", "can_delete", "consequence", "how"):
             assert it[f].strip(), (k, f, it["label"])
         n += 1
@@ -456,7 +462,7 @@ PY2
 # 11f. 折叠卡提示字段：每张类别卡都要有"点开…"的胶囊文案（老版本只有一个 ▸，用户不知道能展开）
 $PY - <<'PY2' && ok tier_hint_markup || bad tier_hint_markup
 h = open("web/index.html", encoding="utf-8").read()
-assert 'data-field="hint"' in h and 'class="t-chev"' in h and 'expand-tip' in h, "折叠提示标记缺失"
+assert 'data-field="hint"' in h and 'class="t-chev"' in h, "折叠提示标记缺失"
 PY2
 
 # 11g. 删除分级：已经不存在的路径回 410/gone（不是 500 报错，前端据此说"这条不用再删了"）

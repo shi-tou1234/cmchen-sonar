@@ -520,7 +520,10 @@ function tierCard(tier, item, autoOpen) {
   q("what").textContent = item.what;
   q("can_delete").textContent = item.can_delete;
   q("consequence").textContent = item.consequence;
-  q("how").textContent = item.how;
+  /* 「怎么删」不再单独占一行：绿灯就是每行的「移到回收站」按钮、黄红就是
+   * 「打开位置」按钮，用户站在按钮前还要读一遍"请点移到回收站"是废话。
+   * 它唯一有信息量的部分（该点哪个按钮）挂到「具体位置」标题行的胶囊上。
+   * 字段仍从 JSON 取，接口契约与判据不变——只是不再单独渲染一行。 */
   const box = node.querySelector(".tier-item");
   box.classList.add("tier-" + tier);
   /* 折叠行右侧的胶囊：把"点开能做什么"直接写在脸上，别只留一个 ▸ 让用户猜；
@@ -534,6 +537,16 @@ function tierCard(tier, item, autoOpen) {
       : "点开看能不能删";
   };
   box.addEventListener("toggle", setHint);
+
+  /* 「具体位置」标题行右侧挂一个动作胶囊：把原先独立的「怎么删」那行
+   * 收在这里。用户读标题的同时就知道这堆行该点什么，不用先读完三段文案。 */
+  const title2 = node.querySelector(".sub-title2");
+  if (title2) {
+    const act2 = document.createElement("span");
+    act2.className = "sub-title2-act";
+    act2.textContent = tier === "green" ? "点「移到回收站」" : "点「打开位置」";
+    title2.appendChild(act2);
+  }
 
   /* 子项：该类别下最大的具体目录，一处一行，一行一个动作 */
   const list = q("sublist");

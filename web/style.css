@@ -341,7 +341,16 @@ button:focus-visible, .crumb:focus-visible { outline: 2px solid var(--gold); out
   transition: color var(--dur-2); user-select: none;
 }
 .more-details summary:hover { color: var(--gold); }
-.sub-title2 { font-size: 11.5px; letter-spacing: .2em; color: var(--ink-3); margin: 12px 0 6px; }
+.sub-title2 {
+  font-size: 11.5px; letter-spacing: .2em; color: var(--ink-3); margin: 12px 0 6px;
+  display: flex; align-items: baseline; gap: 9px;
+}
+/* 「怎么删」收在这里：原本独占一行的说明（"点开卡片，在具体位置里点…"），
+ * 换成紧跟标题的动作提示——用户扫一眼标题就知道这堆行该点什么。 */
+.sub-title2-act {
+  letter-spacing: 0; font-size: 11px; color: var(--ink-2);
+  border: 1px solid var(--line-2); border-radius: 999px; padding: 1px 8px;
+}
 .other-disk { display: flex; align-items: center; gap: 10px; margin: 6px 0; font-size: 13px; }
 .od-letter { font: 700 14px var(--serif); color: var(--ink-2); width: 26px; }
 .od-bar { flex: 1; height: 6px; border-radius: 4px; background: rgba(93,69,29,.1); overflow: hidden; }
@@ -549,18 +558,7 @@ tr.row-note-row td { padding: 0 8px 10px; }
 @keyframes toast-out { to { opacity: 0; transform: translateY(10px) scale(.97); } }
 
 /* ---------- 三灯区块 ---------- */
-.light-help { font-size: 13px; color: var(--ink-2); margin: 4px 0 10px; }
-/* 折叠可发现性：先明说"每张卡都能点开"，箭头再跟着做一次展开动作 */
-.expand-tip {
-  display: flex; gap: 9px; align-items: baseline;
-  font-size: 13px; color: var(--ink-2); margin: 0 0 8px;
-  background: rgba(169,126,36,.08); border: 1px dashed rgba(169,126,36,.4);
-  border-radius: 10px; padding: 9px 14px;
-}
-.expand-tip b { color: var(--accent); }
-.tip-chev { display: inline-block; color: var(--gold); font-size: 13px; animation: tip-nudge 2.4s var(--eq) infinite; }
-/* 【强调】点击 / 勾选 / 标记变化 */
-@keyframes tip-nudge { 0%, 68%, 100% { transform: rotate(0); } 28%, 48% { transform: rotate(90deg); } }
+/* ---------- 三灯区块 ---------- */
 .tier-head { font: 700 15.5px/1.5 var(--serif); margin: 14px 0 2px; }
 .tier-block.green-block .tier-head { color: var(--green); }
 .tier-block.yellow-block .tier-head { color: var(--yellow); }

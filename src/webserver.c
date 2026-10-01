@@ -1231,7 +1231,9 @@ static void emit_tiers_locked(SB *out, uint64_t *recycle_bytes, uint64_t *recycl
             snprintf(num, sizeof num, ",\"size\":%llu,\"files\":%llu,\"places\":%d",
                      (unsigned long long)best->size, (unsigned long long)best->files, best->places);
             sb_add(out, num);
-            /* 动态 what 第一句：落在实处的分布；后接该类别的底稿说明 */
+            /* 动态 what 第一句：落在实处的分布；后接该类别的底稿说明。
+             * 单处时**不再重复路径和大小**——它就是下面「具体位置」唯一那一行，
+             * 原样再说一遍是纯冗余（同一屏内自己跟自己重复），只留底稿那句解释。 */
             {
                 TG *top1 = best->groups;
                 for (TG *g = best->groups; g; g = g->next)
@@ -1239,8 +1241,7 @@ static void emit_tiers_locked(SB *out, uint64_t *recycle_bytes, uint64_t *recycl
                 short_path(top1 ? top1->key : "", pbuf, sizeof pbuf);
                 human_size(best->size, hbuf, sizeof hbuf);
                 if (best->places == 1)
-                    snprintf(what, sizeof what, "整个扫描范围里就这一处：%s（约 %s）。%s",
-                             pbuf, hbuf, rc.what ? rc.what : "");
+                    snprintf(what, sizeof what, "%s", rc.what ? rc.what : "");
                 else
                     snprintf(what, sizeof what, "散落在 %d 处，合计约 %s；最大一处在 %s。%s",
                              best->places, hbuf, pbuf, rc.what ? rc.what : "");

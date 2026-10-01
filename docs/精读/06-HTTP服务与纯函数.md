@@ -1063,7 +1063,7 @@
 | `security_headers` | `435-439` | grep `nosniff` / `X-Frame-Options: DENY` / `CSP: default-src 'none'`（`SEC_HEADERS`） |
 | `iso_cookie_set` / `iso_cookie_only_auth` | `511-515` | 单 exe 分发（无磁盘 `web/`）时首页必须发 `Set-Cookie`，且**只带 Cookie 不带头**打 `/api/status` 必须 200——专盯 `2012-2014` 那个漏点 |
 | `iso_index/style/app/pure/brand/favicon_roundtrip` | `494-507` | 解出来的内嵌资源必须与 `web/` 源文件**字节相同**（`2009`+`2017`） |
-| `html_three_lights` / `html_four_fields` / `html_three_modes` / `html_dark_mode` / `html_app_js` | `93-103` | 首页与静态资源能正常取到（`serve_static` 的 MIME 与 gzip 声明） |
+| `html_three_lights` / `html_three_fields` / `html_three_modes` / `html_dark_mode` / `html_app_js` | `93-103` | 首页与静态资源能正常取到（`serve_static` 的 MIME 与 gzip 声明） |
 | `nav_panels` | `107-130` | 目录栏与栏目一一对应、无孤儿栏目 |
 | `disks_ok` | `133-140` | `/api/disks` ≥1 块盘且字段齐全（`emit_disks`） |
 | `plan_api_quick` / `plan_api_full` / `plan_skips_recycle` | `143-206` | `/api/plan` 的根、排除前缀、跳过回收站 |
