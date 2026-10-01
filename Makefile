@@ -23,7 +23,7 @@ CPPFLAGS += -D__USE_MINGW_ANSI_STDIO=1 -D_WIN32_WINNT=0x0A00
 CFLAGS   += -std=c99 -O2 -Wall -Wextra
 HARDEN   := -fno-ident -fno-asynchronous-unwind-tables -fno-unwind-tables -ffunction-sections -fdata-sections
 LDFLAGS  := -mwindows -static -s -Wl,--gc-sections -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va
-LDLIBS   := -lbcrypt -lshell32 -lole32 -luuid -lws2_32
+LDLIBS   := -lbcrypt -lshell32 -lole32 -luuid -lws2_32 -ladvapi32
 PLATFORM_SRC := src/xplat_win.c src/trash.c src/pickdir.c src/appwin.c
 RES      := build/resources.o
 else

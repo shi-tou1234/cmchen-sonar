@@ -11,7 +11,7 @@
 
 - `src/dsight.c:89`　`rc = web_serve(0, NULL);`——应用窗口这条路走不通时退回"起服务 + 开浏览器"。
 - `src/dsight.c:171`　`rc = web_serve(port, rootarg);`——`--serve` 命令行入口。
-- `src/appwin.c:496`　`if (web_serve_background(0, ..., g_url, sizeof g_url, 8000) != 0)`——窗口宿主用后台线程那条路，把含令牌的完整地址拿去做导航。
+- `src/appwin.c:711`　`if (web_serve_background(0, ..., g_url, sizeof g_url, 8000) != 0)`——窗口宿主用后台线程那条路，把含令牌的完整地址拿去做导航。
 - `src/appwin_mac.m:67` / `src/appwin_gtk.c:60`　同一个 `web_serve_background` 调用的另两份平台实现。
 
 ### 9.0 这个文件由哪几块组成
@@ -258,7 +258,7 @@
 
 - **576-577** 三条通道的设计依据在 **578**：跨源网页能做的两件事是"发一个简单请求"和"读响应"。它**读不到** `HttpOnly` Cookie（所以走 Cookie 的接口它调不动），也**加不上** `X-Ds-Token` 这种自定义头（浏览器会先发 CORS 预检，服务端不回 CORS 头就等于拒绝）。query `t=` 那一路是给"程序自己打开浏览器"用的首访。
 - **580-584 的注释写得非常克制**，值得原样学：这是对一份第三方逆向报告的回应，结论是"抬成本、不承诺防住"。**585 那句诚实说明是重点**：同机进程仍然能拿到能力，所以这套设计的目标只是"挡住浏览器里随便一个坏网页顺手调我的接口"，不是"挡住本机攻击者"。把这个边界写在注释里，比写一句"本模块安全可靠"有用得多。
-- **586-589** 四个全局。**`g_token_raw` 的存在时间就是从 `token_generate()` 到 `web_clear_launch_secrets()`**，前台 CLI 模式下这个窗口是"拉起浏览器 + 立刻擦"（`2236`），窗口模式下是"Navigate 返回后"（`src/appwin.c:264`）。
+- **586-589** 四个全局。**`g_token_raw` 的存在时间就是从 `token_generate()` 到 `web_clear_launch_secrets()`**，前台 CLI 模式下这个窗口是"拉起浏览器 + 立刻擦"（`2236`），窗口模式下是"Navigate 返回后"（`src/appwin.c:412`）。
 
 ```c
 591  static int token_generate(void)

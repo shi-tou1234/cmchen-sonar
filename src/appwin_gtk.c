@@ -67,6 +67,7 @@ int app_run(void)
 
     g_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_default_size(GTK_WINDOW(g_win), 1240, 860);
+    gtk_window_maximize(GTK_WINDOW(g_win));   /* 三平台口径一致：打开即满屏，还原后落回默认尺寸 */
     gtk_window_set_title(GTK_WINDOW(g_win), "cmchen Sonar");
     g_signal_connect(g_win, "destroy", G_CALLBACK(on_destroy), NULL);
 

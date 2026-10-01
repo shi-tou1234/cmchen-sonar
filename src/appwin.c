@@ -18,6 +18,7 @@
 #include "webserver.h"
 #include "xplat.h"
 #include <windows.h>
+#include <winreg.h>          /* WIN32_LEAN_AND_MEAN 不带它：读 AppsUseLightTheme 要用 */
 #include <shellapi.h>
 #include <objbase.h>
 #include <tlhelp32.h>
@@ -26,6 +27,12 @@
 #include <string.h>
 #include <wchar.h>
 #include "WebView2.h"
+
+/* WM_DPICHANGED 是 Win10 的消息，老 MinGW 头文件可能没带：缺了就地补。
+ * 值 0x02E0 是 SDK 定数；用到它的 API（SetWindowPos 等）都是老 API，不依赖头文件版本。 */
+#ifndef WM_DPICHANGED
+#define WM_DPICHANGED 0x02E0
+#endif
 
 typedef HRESULT(STDAPICALLTYPE *FnCreateEnv)(
     PCWSTR, PCWSTR, ICoreWebView2EnvironmentOptions *,
@@ -259,6 +266,32 @@ static void exit_scrub(HMODULE *ld)
     fflush(stdout);
 }
 
+/* ---------- 界面底色：窗口/WebView2 表面的兜底色，跟页面底色一致 ----------
+ * WebView2 的合成表面默认是**纯白**：首帧没铺满客户区时（时序、缩放、跨屏都有可能），
+ * 用户看到的就是窗边一条白的缝——v2.0.x 用"定时器做三次 1px 推-回逼全量重绘"去赌它，
+ * 赌输的机器（换了块屏、首帧来得慢）白条就复发。根治是把兜底色本身换成页面底色：
+ *   ① 控制器默认底色（ICoreWebView2Controller2::put_DefaultBackgroundColor）——
+ *     这是 Electron 系应用"窗口背景色=页面背景色"约定在 WebView2 里的对应物；
+ *   ② 窗口类背景刷——webview 就绪前那零点几秒用的也是同一款。
+ * 缝还在，但颜色和页面一样，肉眼不可见，白条从"白色"变成"看不见"。
+ * 跟哪一款？页面 prefers-color-scheme 默认跟随系统"应用模式"（style.css :root 的
+ * --bg-0 暖纸 / --dark-bg-0 暖黑），这里读同一个设置；读不到按亮色兜底。
+ * 注意 app.js 里用户手动切的主题存 localStorage，C 侧无从得知——那种组合下首帧
+ * 可能闪一下另一款的底色，比闪白/白条好一个量级。 */
+static COLORREF theme_base_rgb(void)
+{
+    DWORD light = 1, size = sizeof light;
+    HKEY k;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER,
+                      L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                      0, KEY_READ, &k) == ERROR_SUCCESS) {
+        if (RegQueryValueExW(k, L"AppsUseLightTheme", NULL, NULL, (LPBYTE)&light, &size) != ERROR_SUCCESS)
+            light = 1;
+        RegCloseKey(k);
+    }
+    return light ? RGB(0xF4, 0xEB, 0xD4) : RGB(0x17, 0x12, 0x08);
+}
+
 /* ---------- 回调对象 ---------- */
 static HRESULT STDMETHODCALLTYPE ctl_qi(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *t, REFIID r, void **p);
 static ULONG STDMETHODCALLTYPE ctl_addref(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *t);
@@ -326,6 +359,22 @@ static HRESULT STDMETHODCALLTYPE ctl_invoke(ICoreWebView2CreateCoreWebView2Contr
     GetClientRect(g_hwnd, &rc);
     g_ctl->lpVtbl->put_Bounds(g_ctl, rc);
     g_ctl->lpVtbl->put_IsVisible(g_ctl, TRUE);
+    /* 白条根治（见 theme_base_rgb）：控制器默认底色换成页面底色。
+     * 老的"定时器 1px 推-回"保留在下面当第二道保险，但它只是逼重绘——
+     * 这里才是让"没画到的缝"不可见的那一刀。 */
+    {
+        ICoreWebView2Controller2 *c2 = NULL;
+        if (SUCCEEDED(g_ctl->lpVtbl->QueryInterface(g_ctl, &IID_ICoreWebView2Controller2, (void **)&c2)) && c2) {
+            COLORREF base = theme_base_rgb();
+            COREWEBVIEW2_COLOR col;
+            col.A = 0xFF;
+            col.R = GetRValue(base);
+            col.G = GetGValue(base);
+            col.B = GetBValue(base);
+            c2->lpVtbl->put_DefaultBackgroundColor(c2, col);
+            c2->lpVtbl->Release(c2);
+        }
+    }
     if (FAILED(g_ctl->lpVtbl->get_CoreWebView2(g_ctl, &g_wv)) || !g_wv) {
         g_failed = 1;
         PostMessageW(g_hwnd, WM_CLOSE, 0, 0);
@@ -417,46 +466,69 @@ static ULONG STDMETHODCALLTYPE nw_release(ICoreWebView2NewWindowRequestedEventHa
 
 /* ---------- 窗口 ---------- */
 
-/* 窗口尺寸换算用的 DPI：有窗口问窗口（跟随它所在屏），没窗口问主屏当前生效值。
- * 逐级退回、全部动态取，老系统不拖累启动也不至于算崩：
- *   ① GetDpiForWindow（Win10 1703+）——最准，问的就是这个窗口所在屏；
- *   ② GetDpiForMonitor（shcore, Win8.1+）——建窗前没有窗口时的主路径。特意不用
- *      GetDpiForSystem：那个拿的是"登录那一刻"的系统 DPI，用户登录后把缩放从 100%
- *      拖到 150% 不注销就还是旧值，修复会失效；GetDpiForMonitor 返回主屏**当前**值；
- *   ③ GetDpiForSystem（Win10 1607+）——shcore 都没有的老机器；
- *   ④ GetDeviceCaps——最后兜底，都不行按 96（=不缩放，行为同修复前）。 */
-static int dpi_now(HWND h)
+/* 问某块屏**当前**生效的 DPI。逐级退回、全部动态取，老系统不拖累启动也不至于算崩：
+ *   ① GetDpiForMonitor（shcore, Win8.1+）——主路径。特意不用 GetDpiForSystem：
+ *      那个拿的是"登录那一刻"的系统 DPI，用户登录后把缩放从 100% 拖到 150% 不注销
+ *      就还是旧值，换算会失效；GetDpiForMonitor 返回这块屏**当前**值；
+ *   ② GetDpiForSystem（Win10 1607+）——shcore 都没有的老机器；
+ *   ③ GetDeviceCaps——最后兜底，都不行按 96（=不缩放，行为同修复前）。 */
+static int dpi_for_monitor(HMONITOR mon)
 {
-    typedef UINT (WINAPI *PfnGfw)(HWND);
-    typedef UINT (WINAPI *PfnGfs)(void);
     typedef HRESULT (WINAPI *PfnGdm)(HMONITOR, int, UINT *, UINT *);
-    HMODULE u = GetModuleHandleW(L"user32.dll");
-    if (u && h) {
-        PfnGfw pfw = (PfnGfw)(void *)GetProcAddress(u, "GetDpiForWindow");
-        if (pfw) { UINT d = pfw(h); if (d > 0) return (int)d; }
-    }
-    HMODULE sc = LoadLibraryW(L"shcore.dll");
-    if (sc) {
-        PfnGdm pg = (PfnGdm)(void *)GetProcAddress(sc, "GetDpiForMonitor");
-        if (pg) {
-            POINT pt = { 0, 0 };
-            HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
-            UINT dx = 0, dy = 0;
-            if (mon && SUCCEEDED(pg(mon, 0 /* MDT_EFFECTIVE_DPI */, &dx, &dy)) && dx > 0) {
-                FreeLibrary(sc);
-                return (int)dx;
+    typedef UINT (WINAPI *PfnGfs)(void);
+    if (mon) {
+        HMODULE sc = LoadLibraryW(L"shcore.dll");
+        if (sc) {
+            PfnGdm pg = (PfnGdm)(void *)GetProcAddress(sc, "GetDpiForMonitor");
+            if (pg) {
+                UINT dx = 0, dy = 0;
+                if (SUCCEEDED(pg(mon, 0 /* MDT_EFFECTIVE_DPI */, &dx, &dy)) && dx > 0) {
+                    FreeLibrary(sc);
+                    return (int)dx;
+                }
             }
+            FreeLibrary(sc);
         }
-        FreeLibrary(sc);
     }
+    HMODULE u = GetModuleHandleW(L"user32.dll");
     if (u) {
         PfnGfs pfs = (PfnGfs)(void *)GetProcAddress(u, "GetDpiForSystem");
         if (pfs) { UINT d = pfs(); if (d > 0) return (int)d; }
     }
-    HDC dc = GetDC(h);                       /* h 为 NULL 时是屏幕 DC */
+    HDC dc = GetDC(NULL);
     int d = 0;
-    if (dc) { d = GetDeviceCaps(dc, LOGPIXELSX); ReleaseDC(h, dc); }
+    if (dc) { d = GetDeviceCaps(dc, LOGPIXELSX); ReleaseDC(NULL, dc); }
     return d > 0 ? d : 96;
+}
+
+/* 窗口尺寸换算用的 DPI：有窗口问窗口（跟随它所在屏），没窗口问主屏当前生效值。
+ * GetDpiForWindow（Win10 1703+）最准，问的就是这个窗口所在的屏；没有窗口（建窗前）
+ * 才退到 dpi_for_monitor 的主屏链。 */
+static int dpi_now(HWND h)
+{
+    typedef UINT (WINAPI *PfnGfw)(HWND);
+    if (h) {
+        HMODULE u = GetModuleHandleW(L"user32.dll");
+        if (u) {
+            PfnGfw pfw = (PfnGfw)(void *)GetProcAddress(u, "GetDpiForWindow");
+            if (pfw) { UINT d = pfw(h); if (d > 0) return (int)d; }
+        }
+    }
+    POINT pt = { 0, 0 };
+    return dpi_for_monitor(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY));
+}
+
+/* 某个窗口所在屏的工作区（任务栏之内的可用区域）。
+ * SystemParametersInfo(SPI_GETWORKAREA) 只答主屏——双屏机器上窗口在副屏时，
+ * 拿主屏工作区去钳最小尺寸就会算错，这里按窗口实际所在的屏来。 */
+static int work_area_of(HWND h, RECT *out)
+{
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    if (!GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi)) return 0;
+    *out = mi.rcWork;
+    return 1;
 }
 
 /* 已经有了就把旧窗口拎到前面，别开第二个（重复双击不该开出一堆窗口）。
@@ -499,16 +571,34 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
             MINMAXINFO *mm = (MINMAXINFO *)l;
             /* 最小尺寸 900×620 同样是 96DPI 设计值，按 DPI 等比放大——
              * 不放大的话 150% 机器上最小窗口只剩 ≈600 CSS px，比默认窗口还容易跌破 920 断点。
-             * 再钳到工作区：屏幕比最小值还小时（1024×768 @125% 就会）不许把窗口顶出屏幕。 */
+             * 工作区取窗口**所在屏**的（work_area_of；SPI_GETWORKAREA 只答主屏），
+             * 再钳进去：屏幕比最小值还小时（1024×768 @125% 就会）不许把窗口顶出屏幕。 */
             int d = dpi_now(h);
             int minw = MulDiv(900, d, 96), minh = MulDiv(620, d, 96);
             RECT wa;
-            if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
+            if (work_area_of(h, &wa)) {
                 if (minw > wa.right - wa.left) minw = wa.right - wa.left;
                 if (minh > wa.bottom - wa.top) minh = wa.bottom - wa.top;
             }
             mm->ptMinTrackSize.x = minw;
             mm->ptMinTrackSize.y = minh;
+            return 0;
+        }
+        case WM_DPICHANGED: {
+            /* 拖到缩放不同的另一块屏（或在某块屏上改了缩放）：系统按新 DPI 给了
+             * 建议矩形，照它重摆窗口；然后立刻把 WebView2 边界贴回**新**客户区——
+             * 不贴的话 webview 还按旧屏的物理像素摆着，接缝就是一条没画到的边。
+             * （这是"白条换个屏就复发"的另一半根源：WM_SIZE 只管窗口本身变大小，
+             * 管不了"窗口没变、屏幕的 DPI 变了"。） */
+            RECT *sug = (RECT *)l;
+            SetWindowPos(h, NULL, sug->left, sug->top,
+                         sug->right - sug->left, sug->bottom - sug->top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            if (g_ctl) {
+                RECT rc;
+                GetClientRect(h, &rc);
+                g_ctl->lpVtbl->put_Bounds(g_ctl, rc);
+            }
             return 0;
         }
         case WM_TIMER:
@@ -646,19 +736,27 @@ int app_run(void)
     wc.hInstance = GetModuleHandleW(NULL);
     wc.lpszClassName = L"SonarApp";
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
-    wc.hbrBackground = CreateSolidBrush(RGB(0xF4, 0xEB, 0xD4));   /* 纸色：与 style.css 的 --bg-0 同色——窗口任何未画满的缝都不闪白 */
+    wc.hbrBackground = CreateSolidBrush(theme_base_rgb());   /* 底色跟页面走（亮纸/暗黑，见 theme_base_rgb）：窗口任何未画满的缝都不闪白 */
     wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1));
     wc.hIconSm = wc.hIcon;
     RegisterClassExW(&wc);
-    /* 居中显示：按工作区算，别盖住任务栏。
-     * 1240×860 是 96DPI 的设计值，按主屏 DPI 换算成物理像素——高缩放机器（Win10 笔记本
-     * 常见 150%）若也开 1240 物理像素，页面视口只剩 ≈816 CSS px，跌破 style.css 的 920px
-     * 断点、目录栏翻成顶部横条。换算后各缩放档打开的页面宽度都和 100% 机器一致。
-     * 同时钳到工作区：屏幕装不下（1366×768 类小屏）就贴边居中，不许 y 算成负值顶出屏幕。 */
+    /* 打开在哪块屏：跟光标走，不再死盯主屏。
+     * 双屏缩放不同的机器上，"人在这块屏"窗口却总开在另一块，而且换算用的是主屏
+     * DPI——落到当前屏就错一档，这是"白条/排版错乱换个屏就复发"的另一半根源。
+     * 取光标所在屏（探测不到退主屏）的**当前** DPI 与工作区：设计尺寸 1240×860
+     * 等比换算、钳到这块屏的任务栏之内再居中。 */
+    POINT cpt = { 0, 0 };
+    GetCursorPos(&cpt);
+    HMONITOR hmon = MonitorFromPoint(cpt, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    int have_wa = GetMonitorInfoW(hmon, &mi);
     RECT wa;
-    int d = dpi_now(NULL);
+    if (have_wa) wa = mi.rcWork;
+    int d = dpi_for_monitor(hmon);
     int w = MulDiv(1240, d, 96), h = MulDiv(860, d, 96);
-    if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
+    if (have_wa) {
         int ww = wa.right - wa.left, wh = wa.bottom - wa.top;
         if (w > ww) w = ww;
         if (h > wh) h = wh;
@@ -672,7 +770,11 @@ int app_run(void)
                                  NULL, NULL, wc.hInstance, NULL);
     }
     if (!g_hwnd) { printf("APP_FALLBACK create window failed\n"); return 1; }
-    ShowWindow(g_hwnd, SW_SHOW);
+    /* 打开即最大化铺满整屏（成熟应用的默认观感）：内容铺满客户区，不再有"框旁边
+     * 总剩一条没用的地"。还原/拖小之后内容跟着窗口走——WM_SIZE→put_Bounds 管
+     * 窗口自身变大小，WM_DPICHANGED 管跨屏，前端 920/760 两档响应式断点管排版；
+     * 上面换算好的尺寸是"还原"那一档的落点，不白算。 */
+    ShowWindow(g_hwnd, SW_SHOWMAXIMIZED);
     UpdateWindow(g_hwnd);
     /* 黑窗藏起来：这是个应用窗口，不该同时杵着一个控制台。调试时设 DS_CONSOLE=1 留着 */
     const char *keepc = getenv("DS_CONSOLE");
