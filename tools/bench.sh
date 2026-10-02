@@ -102,4 +102,56 @@ print("""
 """ % out)
 PYRUN
 
-if [ "$KEEP" != "1" ]; then rm -rf "$DATA" build/bench_meta.json; echo "（基准数据已清理；--keep 可保留）"; fi
+# ---- 同尺寸重灾场：分组与打开开销的专属考点 ----
+# 通用数据集（随机大小）里同尺寸撞车有限。这里 10,000 个文件全部 4KB：8,000 个内容
+# 互不相同 + 500 组 × 4 份同内容——把"候选表 / 抽样组 / 全量组"三段分组和打开开销
+# 同时打满。实测教训（2026-10-02）：它揭穿过"分组是 O(n²) 热点"的判断——8 秒的大头
+# 是 10 万次文件打开，分组只占零头；小规模（1 万级）上量的是分配与路径的常数开销。
+echo "== 生成同尺寸重灾数据（10,000 个 4KB 文件）=="
+DATA2=build/bench_same
+rm -rf "$DATA2"
+$PY - "$DATA2" <<'PYGEN2'
+import os, random, sys, json
+root = sys.argv[1]
+rng = random.Random(4242)
+nfiles = 0
+os.makedirs(root, exist_ok=True)
+for d in range(10):                        # 10 个目录 × 800 = 8,000 个同尺寸、内容互不相同
+    dd = os.path.join(root, "s%02d" % d)
+    os.makedirs(dd, exist_ok=True)
+    for f in range(800):
+        with open(os.path.join(dd, "u%04d.bin" % f), "wb") as fh:
+            fh.write(rng.randbytes(4096))
+        nfiles += 1
+for g in range(500):                       # 500 组 × 4 份同内容：抽样/全量两段的真实重复负载
+    blob = rng.randbytes(4096)
+    for c in range(4):
+        with open(os.path.join(root, "dup%04d_c%d.bin" % (g, c)), "wb") as fh:
+            fh.write(blob)
+        nfiles += 1
+json.dump({"files": nfiles}, open("build/bench_same_meta.json", "w"))
+print("   文件 %d 个，全部 4KB 同尺寸" % nfiles)
+PYGEN2
+
+echo "== 跑同尺寸去重（dup-json ×4，热跑中位）=="
+$PY - "$EXE" "$DATA2" <<'PYRUN2'
+import json, subprocess, sys, time
+exe, data = sys.argv[1], sys.argv[2]
+meta = json.load(open("build/bench_same_meta.json"))
+def timed():
+    t0 = time.perf_counter()
+    r = subprocess.run([exe, "--dup-json", data, "build/bench_same_dup.json"], capture_output=True)
+    dt = time.perf_counter() - t0
+    if r.returncode != 0:
+        print("RUN FAIL:", r.stderr.decode("utf-8", "replace")[:300]); sys.exit(1)
+    return dt
+runs = [timed() for _ in range(4)]
+med = sorted(runs[1:])[len(runs[1:]) // 2]
+print("""
+== 同尺寸重灾结果（build/bench_same_meta.json：%d 文件）==
+去重·热跑     %.2f s  = %d 文件/s（10,000 个 4KB 同尺寸，3 趟中位）
+              ↑ 这一档专门量"分组"的账：文件小、内容读得快，分组占比被放到最大
+""" % (meta["files"], med, meta["files"] / med))
+PYRUN2
+
+if [ "$KEEP" != "1" ]; then rm -rf "$DATA" build/bench_meta.json "$DATA2" build/bench_same_meta.json; echo "（基准数据已清理；--keep 可保留）"; fi

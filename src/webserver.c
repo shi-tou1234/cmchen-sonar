@@ -44,7 +44,12 @@
 #define TM_CANVAS_H 600
 #define TM_DEFAULT_N 30
 #define TM_MAX_N 64
-#define TM_MERGE_TRIES 8     /* 布局后复查的最大重排次数（见 handle_treemap） */
+#define TM_MERGE_TRIES 8     /* 布局后复查的最大重排次数（见 handle_treemap）。
+                              * 为什么是 8：每轮重排至少把一个真块并进"其余"
+                              * （shrink_to < keep 是硬保证），最坏情形就是一路并到
+                              * 只剩一块，所以它不是收敛证明、只是留足余量的上限。
+                              * 次数用尽也不会坏局——循环因此多跑一轮，把最后一次
+                              * 合并真正落到矩形上：退化布局同样完整可画。 */
 
 /* ---------- 内存字符串 ---------- */
 typedef struct { char *buf; size_t len, cap; } SB;
@@ -1047,6 +1052,17 @@ static int cmp_gref(const void *a, const void *b)
     if (x->g->hash != y->g->hash) return x->g->hash < y->g->hash ? -1 : 1;
     return x->root_idx - y->root_idx;
 }
+/* 重复组成员路径排序：NULL（abs_of_node 分配失败）视作最大、沉到末尾——与
+ * 2026-10 前那段插入排序语义一致（NULL 输出为空串，位置无可见差别）。非 NULL
+ * 路径来自互不相同的文件节点，不会相等 → 全序无并列，qsort 结果确定。 */
+static int cmp_ps(const void *a, const void *b)
+{
+    const char *x = *(const char *const *)a, *y = *(const char *const *)b;
+    if (!x && !y) return 0;
+    if (!x) return 1;
+    if (!y) return -1;
+    return strcmp(x, y);
+}
 typedef struct { uint64_t size; const char *path; } TopEnt;
 static int cmp_topent(const void *a, const void *b)
 {
@@ -1636,21 +1652,26 @@ static void handle_treemap(xsock c, const char *query)
     /* 整数取整会把极小的块挤成 0 像素（经典 squarified 的已知性质，tests/test_treemap.c 的
      * --bad 里也标了"几何长尾不收敛于 <2"）。接口层的规矩：宁可少画几个，也不让任何真有字节的
      * 块画不出来——查出来谁被挤成 0 面积，就把最小的那些并进"其余"重排。 */
-    for (int attempt = 0; attempt < TM_MERGE_TRIES; attempt++) {
-        naggn = nk - keep;
-        agg_size = 0;
-        for (int i = keep; i < nk; i++) agg_size += kids[i].size;
-        cnt = keep + (naggn > 0 ? 1 : 0);
-        for (int i = 0; i < cnt; i++) {
-            if (i < keep) {
-                outs[i].kid = kids[i].idx; outs[i].size = kids[i].size; outs[i].agg = 0;
-            } else {
-                outs[i].kid = -1; outs[i].size = agg_size; outs[i].agg = 1;
-            }
-            items[i].size = outs[i].size;    /* size=0 由 tm_squarify 内部按 1 兜底 */
-        }
-        tm_squarify(items, cnt, canvas);     /* 只在参数非法时返回非 0；上面已夹好参数 */
-        int shrink_to = -1;
+/* 循环多跑一轮（attempt == TM_MERGE_TRIES）：次数用尽时，上面刚按最后一次
+       * 合并好的 keep 落了一版布局——之前在这里直接 break，最后一次收缩只改了
+       * 账面（keep）没落到矩形上，真有字节的块可能画成 0 面积。现在"8 次内收敛"
+       * 是余量不是承诺，"用尽也完整可画"才是承诺。 */
+      for (int attempt = 0; attempt <= TM_MERGE_TRIES; attempt++) {
+          naggn = nk - keep;
+          agg_size = 0;
+          for (int i = keep; i < nk; i++) agg_size += kids[i].size;
+          cnt = keep + (naggn > 0 ? 1 : 0);
+          for (int i = 0; i < cnt; i++) {
+              if (i < keep) {
+                  outs[i].kid = kids[i].idx; outs[i].size = kids[i].size; outs[i].agg = 0;
+              } else {
+                  outs[i].kid = -1; outs[i].size = agg_size; outs[i].agg = 1;
+              }
+              items[i].size = outs[i].size;    /* size=0 由 tm_squarify 内部按 1 兜底 */
+          }
+          tm_squarify(items, cnt, canvas);     /* 只在参数非法时返回非 0；上面已夹好参数 */
+          if (attempt == TM_MERGE_TRIES) break;   /* 用尽：上面这份布局定稿，够画 */
+          int shrink_to = -1;
         for (int i = 0; i < cnt; i++) {
             if (items[i].rect.w > 0 && items[i].rect.h > 0) continue;   /* 看得见 */
             if (outs[i].agg) {
@@ -1888,12 +1909,11 @@ static void report_build_locked(SB *out)
                 for (int k = i; k < j; k++) {
                     char **ps = (char **)malloc((size_t)refs[k].g->n * sizeof(char *));
                     if (!ps) continue;
-                    for (int m = 0; m < refs[k].g->n; m++) ps[m] = abs_of_node(refs[k].s, refs[k].g->members[m]);
-                    for (int a = 1; a < refs[k].g->n; a++) {
-                        char *v = ps[a]; int b2 = a - 1;
-                        while (b2 >= 0 && (!ps[b2] || (v && strcmp(ps[b2], v) > 0))) { ps[b2 + 1] = ps[b2]; b2--; }
-                        ps[b2 + 1] = v;
-                    }
+for (int m = 0; m < refs[k].g->n; m++) ps[m] = abs_of_node(refs[k].s, refs[k].g->members[m]);
+                      /* 组内路径升序、NULL 沉底。2026-10 前这段是手写插入排序：
+                       * 重复组恰恰最容易是大组（一份全盘备份几千份同一文件），
+                       * O(组²) 就是 2500 万次 strcmp；qsort 后同一输出。 */
+                      qsort(ps, (size_t)refs[k].g->n, sizeof(char *), cmp_ps);
                     for (int m = 0; m < refs[k].g->n; m++) {
                         if (!first) sb_add(out, ",");
                         first = 0;

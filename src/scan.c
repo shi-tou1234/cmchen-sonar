@@ -12,6 +12,8 @@
 typedef struct {
     XDir *dir;           /* 平台目录枚举句柄（首个条目由它自己缓冲，帧只管句柄） */
     int node;            /* 对应目录节点 */
+    char *full;          /* 该目录的全路径（'/' 风格、无尾分隔符；帧所有，弹出/scan_free 释放） */
+    char *low;           /* 上一行的小写版（排除前缀匹配用；与 full 等长同构） */
 } Frame;
 
 /* 与 scan.h 内联 stack 字段对齐：重定义内部栈 */
@@ -100,56 +102,57 @@ char *scan_full_path_impl(ScanImpl *s, int node)
     for (int i = 0; i < depth; i++) need += strlen(name_of(s, chain[i])) + 2;
     char *out = (char *)malloc(need);
     if (out) {
-        out[0] = 0;
+        /* 拼接用偏移量累加（memcpy），不用 strcat——strcat 每段都要从头找 NUL，
+         * 深目录是 O(深度²) 字符扫描；need 已按"每段 +2"预算好，偏移量正好够放。 */
+        size_t off = 0;
         for (int i = 0; i < depth; i++) {
-            if (i) strcat(out, "/");
-            strcat(out, name_of(s, chain[i]));
+            const char *nm = name_of(s, chain[i]);
+            size_t l = strlen(nm);
+            if (i) out[off++] = '/';
+            memcpy(out + off, nm, l);
+            off += l;
         }
+        out[off] = 0;
     }
     free(chain);
     return out;
 }
 
-/* 打开目录 node（全路径 full_utf8）开始枚举：成功=压栈；失败=denied */
-static int push_dir(ScanImpl *s, int node, const char *full_utf8)
+/* 打开目录 node（全路径 full）开始枚举：成功=压栈；失败=denied。
+ * full/low 的所有权随帧走：压栈成功归帧持有（弹出/scan_free 时释放），
+ * 打不开（denied）或栈扩不动就在本函数就地释放。 */
+static int push_dir(ScanImpl *s, int node, char *full, char *low)
 {
-    XDir *d = xdir_open(full_utf8);
+    XDir *d = xdir_open(full);
     if (!d) {
         s->nodes[node].is_denied = 1;
         s->denied++;
+        free(full); free(low);
         return 0;
     }
     if (s->sp >= s->stack_cap) {
         int nc = s->stack_cap ? s->stack_cap * 2 : 64;
         Frame *p = (Frame *)realloc(s->stack, (size_t)nc * sizeof(Frame));
-        if (!p) { xdir_close(d); return 0; }
+        if (!p) { xdir_close(d); free(full); free(low); return 0; }
         s->stack = p; s->stack_cap = nc;
     }
     Frame *fr = &s->stack[s->sp++];
     fr->dir = d; fr->node = node;
+    fr->full = full; fr->low = low;
     return 1;
 }
 
 /* 排除前缀匹配：full 形如 "c:/windows"（小写、'/' 风格、无尾分隔符）。
- * 命中=目录全路径等于前缀，或前缀后紧跟 '/'（防 "C:/WindowsFoo" 误伤）。 */
-static int path_excluded(const ScanImpl *s, const char *full_utf8)
+ * 命中=目录全路径等于前缀，或前缀后紧跟 '/'（防 "C:/WindowsFoo" 误伤）。
+ * low 由帧增量维护（父串继承 + 只小写化新增段），不再每次分配并重算整条路径。 */
+static int path_excluded(const ScanImpl *s, const char *low)
 {
     if (s->nex <= 0) return 0;
-    size_t n = strlen(full_utf8);
-    char *low = (char *)malloc(n + 1);
-    if (!low) return 0;
-    for (size_t i = 0; i < n; i++) {
-        char c = full_utf8[i] == '\\' ? '/' : full_utf8[i];
-        low[i] = (char)tolower((unsigned char)c);
-    }
-    low[n] = 0;
-    int hit = 0;
-    for (int i = 0; i < s->nex && !hit; i++) {
+    for (int i = 0; i < s->nex; i++) {
         size_t l = strlen(s->ex[i]);
-        if (strncmp(low, s->ex[i], l) == 0 && (low[l] == 0 || low[l] == '/')) hit = 1;
+        if (strncmp(low, s->ex[i], l) == 0 && (low[l] == 0 || low[l] == '/')) return 1;
     }
-    free(low);
-    return hit;
+    return 0;
 }
 
 static void handle_entry(ScanImpl *s, int dir_node, const XDirEnt *e)
@@ -166,19 +169,34 @@ static void handle_entry(ScanImpl *s, int dir_node, const XDirEnt *e)
         int ch = new_node(s, dir_node, nm, 1);
         if (ch >= 0) {
             s->dirs++; /* 目录节点计数与能否打开无关；denied ⊆ dirs */
-            char *rel = scan_rel_path((Scanner *)s, ch);
-            if (rel) {
-                char *par = fs_path_join(s->abspath, rel);
-                free(rel);
-                if (par) {
-                    if (path_excluded(s, par)) {
+            /* 子目录全路径 = 父全路径 + '/' + 名字：父串就挂在栈顶帧上，增量拼出来。
+             * 旧版每遇到一个目录要交三笔税——爬树重建 rel（1 次 malloc）、join 出全路径
+             * （再 1 次 malloc）、整条路径重新小写化（再 1 次）——目录多的树
+             * （node_modules 一类）按目录数全款付。现在父路径只算一次挂在帧上，
+             * 孩子只拼新增段、只小写化新增段，排除匹配直接用继承来的小写串。 */
+            Frame *pf = &s->stack[s->sp - 1];   /* 调用方约定：dir_node 就是当前栈顶帧 */
+            size_t pl = strlen(pf->full), nl = strlen(nm);
+            char *full = (char *)malloc(pl + 1 + nl + 1);
+            if (full) {
+                memcpy(full, pf->full, pl);
+                full[pl] = '/';
+                memcpy(full + pl + 1, nm, nl + 1);
+                char *low = (char *)malloc(pl + 1 + nl + 1);
+                if (low) {
+                    memcpy(low, pf->low, pl);
+                    low[pl] = '/';
+                    for (size_t k = 0; k <= nl; k++) {   /* k=nl 时 nm[k]=0，顺手补 NUL */
+                        char c = nm[k] == '\\' ? '/' : nm[k];
+                        low[pl + 1 + k] = (char)tolower((unsigned char)c);
+                    }
+                    if (path_excluded(s, low)) {
                         s->nodes[ch].is_trunc = 1; /* 整棵跳过：标记同 reparse 口径，不入栈 */
                         s->excluded++;
+                        free(full); free(low);
                     } else {
-                        push_dir(s, ch, par);
+                        push_dir(s, ch, full, low);   /* 所有权随帧走 */
                     }
-                    free(par);
-                }
+                } else free(full);
             }
         }
     } else {
@@ -224,7 +242,18 @@ Scanner *scan_begin(const char *root_path_utf8)
     s->dirs = 1;
     for (size_t k = 0; rp[k]; k++) if (rp[k] == '\\') rp[k] = '/'; /* 统一内部风格 */
     s->abspath = rp; /* 所有权入 s */
-    push_dir(s, root, rp);
+    /* 根帧的全路径：abspath 本体归 s 所有，帧里挂一份拷贝（弹出/scan_free 释放）；
+     * 小写版一次性算好——之后所有目录的小写路径都从它增量继承。 */
+    char *rootfull = (char *)malloc(l + 1);
+    char *rootlow = (char *)malloc(l + 1);
+    if (!rootfull || !rootlow) {
+        free(rootfull); free(rootlow);
+        s->done = 1; s->err = "OOM";
+        return (Scanner *)s;
+    }
+    memcpy(rootfull, rp, l + 1);
+    for (size_t k = 0; k <= l; k++) rootlow[k] = (char)tolower((unsigned char)rootfull[k]);
+    push_dir(s, root, rootfull, rootlow);
     if (s->sp == 0) { s->done = 1; s->err = "root not enumerable"; }
     return (Scanner *)s;
 }
@@ -243,6 +272,8 @@ int scan_step_ms(Scanner *hs, int budget_ms)
         } else {
             xdir_close(fr->dir);
             fr->dir = NULL;
+            free(fr->full); free(fr->low);
+            fr->full = NULL; fr->low = NULL;
             s->sp--;
             dirs_finished++;
             if (rc < 0) {   /* 中途出错（对应旧 ERROR_NO_MORE_FILES 之外的失败） */
@@ -327,107 +358,6 @@ void scan_recent(const Scanner *hs, char *out, size_t outsz)
     out[off] = 0;
 }
 
-/* ---- 预测量（进度分母）：显式栈 DFS，只累加文件大小，不建树 ---- */
-typedef struct { unsigned char v; } unused_t;
-
-static void measure_normalize_ex(const char *src, char **out, size_t cap)
-{
-    size_t l = strlen(src);
-    while (l > 0 && (src[l - 1] == '/' || src[l - 1] == 92)) l--;
-    if (l > cap - 1) l = cap - 1;
-    for (size_t k = 0; k < l; k++) {
-        char c = src[k] == 92 ? '/' : src[k];
-        out[0][k] = (char)tolower((unsigned char)c);
-    }
-    out[0][l] = 0;
-}
-
-static int measure_excluded(const char *full_low, char **ex, int nex)
-{
-    for (int i = 0; i < nex; i++) {
-        size_t l = strlen(ex[i]);
-        if (strncmp(full_low, ex[i], l) == 0 && (full_low[l] == 0 || full_low[l] == '/')) return 1;
-    }
-    return 0;
-}
-
-uint64_t scan_measure_root(const char *root_path_utf8, const char *const *excludes_utf8, int n,
-                           scan_measure_cb cb, void *cb_ctx)
-{
-    /* 排除前缀归一化 */
-    char **ex = NULL; int nex = 0;
-    if (n > 0 && excludes_utf8) {
-        ex = (char **)calloc((size_t)n, sizeof(char *));
-        if (ex) {
-            for (int i = 0; i < n; i++) {
-                if (!excludes_utf8[i] || !excludes_utf8[i][0]) continue;
-                char *d = (char *)malloc(strlen(excludes_utf8[i]) + 1);
-                if (!d) continue;
-                measure_normalize_ex(excludes_utf8[i], &d, strlen(excludes_utf8[i]) + 1);
-                ex[nex++] = d;
-            }
-        }
-    }
-    uint64_t total = 0;
-    /* 待枚举目录栈（堆字符串，'/' 风格，无尾分隔符） */
-    char **stack = NULL; size_t sn = 0, scap = 0;
-    char *rp0 = xpath_abs(root_path_utf8);
-    if (rp0) {
-        for (char *q = rp0; *q; q++) if (*q == '\\') *q = '/';
-        size_t l = strlen(rp0);
-        while (l > 1 && rp0[l - 1] == '/') rp0[--l] = 0;
-        scap = 16;
-        stack = (char **)malloc(scap * sizeof(char *));
-        if (stack) stack[sn++] = rp0; else free(rp0);
-    }
-    while (sn > 0) {
-        char *dir = stack[--sn];
-        XDir *d = xdir_open(dir);
-        if (!d) { free(dir); continue; }
-        XDirEnt e;
-        while (xdir_next(d, &e) > 0) {
-            const char *nm = e.name;
-            if (!nm || !nm[0]) continue;
-            if (nm[0] == '.' && (nm[1] == 0 || (nm[1] == '.' && nm[2] == 0))) continue;
-            size_t dl = strlen(dir), nl = strlen(nm);
-            char *child = (char *)malloc(dl + 1 + nl + 1);
-            if (child) {
-                memcpy(child, dir, dl); child[dl] = '/'; memcpy(child + dl + 1, nm, nl + 1);
-                char *clow = (char *)malloc(dl + nl + 2);
-                if (clow) {
-                    for (size_t k = 0; k <= dl + nl; k++) {
-                        char c = child[k] == '\\' ? '/' : child[k];
-                        clow[k] = (char)tolower((unsigned char)c);
-                    }
-                    int exc = measure_excluded(clow, ex, nex);
-                    free(clow);
-                    if (exc) { free(child); continue; }
-                }
-                if (e.is_dir && !e.is_link) {
-                    if (sn == scap) {
-                        scap *= 2;
-                        char **ns = (char **)realloc(stack, scap * sizeof(char *));
-                        if (!ns) { free(child); continue; }
-                        stack = ns;
-                    }
-                    stack[sn++] = child;
-                } else if (!e.is_link) {
-                    total += e.size;
-                    free(child);
-                } else free(child);
-            }
-        }
-        xdir_close(d);
-        free(dir);
-        if (cb) cb(cb_ctx, total); /* 每完成一个目录，把迄今累计报出去（进度可见） */
-    }
-    for (int i = 0; i < nex; i++) free(ex[i]);
-    free(ex);
-    for (size_t i = 0; i < sn; i++) free(stack[i]);
-    free(stack);
-    return total;
-}
-
 const char *scan_name(const Scanner *hs, int node) { return name_of((const ScanImpl *)hs, node); }
 char *scan_full_path(const Scanner *hs, int node) { return scan_full_path_impl((ScanImpl *)hs, node); }
 
@@ -445,11 +375,17 @@ char *scan_rel_path(const Scanner *hs, int node)
     for (int i = 0; i < depth; i++) need += strlen(name_of(s, chain[i])) + 2;
     char *out = (char *)malloc(need);
     if (out) {
-        out[0] = 0;
+        /* 拼接用偏移量累加（memcpy），不用 strcat——strcat 每段都要从头找 NUL，
+         * 深目录是 O(深度²) 字符扫描；need 已按"每段 +2"预算好，偏移量正好够放。 */
+        size_t off = 0;
         for (int i = 0; i < depth; i++) {
-            if (i) strcat(out, "/");
-            strcat(out, name_of(s, chain[i]));
+            const char *nm = name_of(s, chain[i]);
+            size_t l = strlen(nm);
+            if (i) out[off++] = '/';
+            memcpy(out + off, nm, l);
+            off += l;
         }
+        out[off] = 0;
     }
     free(chain);
     return out;
@@ -657,7 +593,11 @@ void scan_free(Scanner *hs)
 {
     ScanImpl *s = (ScanImpl *)hs;
     if (!s) return;
-    for (int i = 0; i < s->sp; i++) if (s->stack[i].dir) xdir_close(s->stack[i].dir);
+    for (int i = 0; i < s->sp; i++) {
+        if (s->stack[i].dir) xdir_close(s->stack[i].dir);
+        free(s->stack[i].full);
+        free(s->stack[i].low);
+    }
     for (int i = 0; i < s->nex; i++) free(s->ex[i]);
     free(s->ex);
     free(s->stack); free(s->nodes); free(s->pool); free(s->abspath); free(s);

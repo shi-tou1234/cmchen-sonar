@@ -10,8 +10,8 @@
 - `src/dsight.c:45` `TopK t; tk_init(&t, heap, K);`——CLI 版的 Top-K 收集（`--dump-json` 走这里）
 - `src/dsight.c:53` `int acc = tk_push_ex(&t, nd->size, path, &ev);`——灌数据
 - `src/dsight.c:59` `int cnt = tk_sorted(&t, sorted, t.n);`——出榜
-- `src/webserver.c:1805` `TopK t; tk_init(&t, heap, TOPK);`——网页报告的排行榜，`TOPK` 定义在 `src/webserver.c:39` 为 20
-- `src/webserver.c:1816` / `1822`——同上两处调用
+- `src/webserver.c:1826` `TopK t; tk_init(&t, heap, TOPK);`——网页报告的排行榜，`TOPK` 定义在 `src/webserver.c:39` 为 20
+- `src/webserver.c:1837` / `1822`——同上两处调用
 - `tests/test_topk.c:73` `tk_init(t, buf, K);`——单测直接对着这个文件编
 
 ### 数据结构
@@ -120,7 +120,7 @@
 - **38** 满了之后的唯一准入条件：`size > t->buf[0].size`，**严格大于**。`buf[0]` 是小顶堆的堆顶，也就是这 K 个里最小的那个，新来的必须严格比它大才值得换。写成 `>=` 会在同大小文件之间反复换手：同大小换进去、再被别人换出来，榜单顺序全靠后面的排序兜底，而指针的所有权交接会多出一堆来回收。`tests/test_topk.c:156` 的 `equal_size_rejected` 就是专门盯这一条。
 - **39** 交还所有权。**这是本文件最容易被写错的一行**：新元素马上要占据 `buf[0]`，那么原来 `buf[0]` 那个指针就悬空了，必须在覆盖之前把它交给调用方去 `free`。顺序写成"先覆盖再赋值 evicted"就是一个必现的 use-after-free。判据 `tests/test_topk.c:153` 的 `evicted_pointer_identity` 断言到**指针同一性**（`ev.path == p1`），而不只是"内容相等"。
 - **40-41** 就地覆盖堆顶，然后 `sift_down` 把它捋下去。这一步不重新入堆、不做上浮，因为新值比整个堆里除自己以外的所有值都大，它只可能往下走。
-- **44** 拒收。**拒收时 `evicted` 一个字节都不写**——这是契约的一部分（`src/topk.h:16`：*"返回 0=被拒(evicted 不写)"*）。调用方据此判断 `path` 的所有权没转移，于是自己 `free`（`src/dsight.c:54`、`src/webserver.c:1817`）。如果这里图省事先把 `*evicted` 清零，语义上没错但会给调用方一个"路径是空指针"的假象，反而容易写错。
+- **44** 拒收。**拒收时 `evicted` 一个字节都不写**——这是契约的一部分（`src/topk.h:16`：*"返回 0=被拒(evicted 不写)"*）。调用方据此判断 `path` 的所有权没转移，于是自己 `free`（`src/dsight.c:54`、`src/webserver.c:1838`）。如果这里图省事先把 `*evicted` 清零，语义上没错但会给调用方一个"路径是空指针"的假象，反而容易写错。
 
 **三条返回码合起来构成一套完整的所有权协议**：`1` 和 `2` 之后 `path` 归堆，`0` 之后 `path` 归调用方。`src/dsight.c:53-55` 是它的标准用法：
 
@@ -132,7 +132,7 @@
 
 三个分支里没有 `acc == 1`——入堆成功的话指针已经在堆里，**什么都不用做**。而 55 行把旧项释放掉，这就是"被挤出的项按所有权约定交还指针"的兑现处。
 
-`src/webserver.c:1810-1819` 多做了一件事：**先比后建**。
+`src/webserver.c:1831-1840` 多做了一件事：**先比后建**。
 
 ```c
 1810                      /* 先比后建：确定能入堆（堆未满或大于堆顶）才构建完整路径，
@@ -175,7 +175,7 @@
 66  }
 ```
 
-- **47-48** 元素个数 `min(n, outcap)`。**这个 `min` 是个陷阱，不是特性**，`src/topk.h:19-21` 专门写了一段警告：小顶堆的 `buf` 只是个无序数组，`buf[0]` 恰好是这 K 个里**最小**的那个，所以 `outcap < n` 时拿到的不是"最大的 outcap 个"，而是"堆数组前 outcap 个排完序"。`outcap=1` 时返回的恰恰是**最小项**，跟"top-1"正好反过来。`tests/test_topk.c:169-177` 用一个 1/2/3/4 的例子把真实行为钉死（期望 `2,1` 而不是 `4,3`），免得下一个调用方误读。**契约是 `outcap >= t->n`**，两个真实调用点都守住了：`src/dsight.c:59` 传 `t.n`，`src/webserver.c:1822` 传 `TOPK`（20，堆容量也是 20）。
+- **47-48** 元素个数 `min(n, outcap)`。**这个 `min` 是个陷阱，不是特性**，`src/topk.h:19-21` 专门写了一段警告：小顶堆的 `buf` 只是个无序数组，`buf[0]` 恰好是这 K 个里**最小**的那个，所以 `outcap < n` 时拿到的不是"最大的 outcap 个"，而是"堆数组前 outcap 个排完序"。`outcap=1` 时返回的恰恰是**最小项**，跟"top-1"正好反过来。`tests/test_topk.c:169-177` 用一个 1/2/3/4 的例子把真实行为钉死（期望 `2,1` 而不是 `4,3`），免得下一个调用方误读。**契约是 `outcap >= t->n`**，两个真实调用点都守住了：`src/dsight.c:59` 传 `t.n`，`src/webserver.c:1843` 传 `TOPK`（20，堆容量也是 20）。
 - **50** 先把堆数组**拷贝**到 `out`。这一步是"排序不改动堆本身"的全部秘密：**堆排不在原数组上做，先搬到一份副本上，副本被当成新堆**。`tests/test_topk.c:197-201` 用 `memcmp` 字节级比对排序前后的堆数组来盯这一条。
 - **51** 在栈上造一个"影子堆" `cp`：`buf` 指向 `out`、`n` 设为 `cnt`。**它是 `TopK` 类型的，不是新类型**——直接复用 7 行的 `sift_down`，一行重复代码都没有。栈上这个 `TopK` 只有三个标量字段，几十字节，用完就消失。
 - **52** 建堆。**从 `cnt/2 - 1` 倒着往下走**，这是 Floyd 建堆法：完全二叉树里下标 ≥ n/2 的都是叶子、单个元素天然满足堆性质、从那里开始 sift_down 是空转；从 `n/2 - 1`（最后一个非叶）开始往上扫一遍就得到一个合法堆。`i >= 0` 且 `i` 是有符号 `int`，所以能数到 0。
@@ -190,22 +190,22 @@
 - **溢出与精度**：函数全程用 `int` 存下标，`cap` 也是 `int`，K 上限实际上是 `INT_MAX`；两个真实调用点传的都是 20 和配置算出来的 K，离天花板差着七个数量级，**不需要额外防御**。
 - **`size` 相同的处理是"严格大于才换"**：同大小的文件里只有"先来的"能留下，后来的同大小副本被拒收。对 Top 榜来说这是对的（同大小挑谁都是对的，挑最先遇到的最稳定）；但对"列出所有同大小文件"这种需求，这个堆给不了。
 - **`tk_sorted` 的 `outcap` 契约**是全文件最容易被误用的地方，头文件里已经用三行把真实行为写死。**这个函数不检查 `outcap`**，它给什么你就收什么。
-- **线程安全**：完全没有。`TopK` 是不加锁的可变结构。v2.3.0 之后 `webserver.c` 里的 Top-K 汇总仍然跑在扫描完成的发布路径上（`src/webserver.c:1794-1833`），每根盘各建一个局部 `TopK`，跨根的合并是**先各根出榜、再 `qsort` 全部候选**（`src/webserver.c:1829-1832`）——所以不存在多个线程同时写同一个堆的情况。
+- **线程安全**：完全没有。`TopK` 是不加锁的可变结构。v2.3.0 之后 `webserver.c` 里的 Top-K 汇总仍然跑在扫描完成的发布路径上（`src/webserver.c:1815-1854`），每根盘各建一个局部 `TopK`，跨根的合并是**先各根出榜、再 `qsort` 全部候选**（`src/webserver.c:1850-1853`）——所以不存在多个线程同时写同一个堆的情况。
 - **平台差异**：无。`topk.c` 是纯 C99，不含任何 `#ifdef`，`Makefile:53` 把它和其它内核源文件一起编，三平台行为完全一致。
 
 ### 哪些判据盯着它
 
 | 判据 / 脚本 | 位置 | 盯的是什么 |
 |---|---|---|
-| T2.5 `topk_unit` | `tools/run_tests.sh:53-64` | 单独编 `tests/test_topk.c` + `src/topk.c`，要求 `TK_PASS ≥ 24` 且 `TK_FAIL == 0`。**它和被测文件一起编**，是这个模块唯一的单元级入口 |
-| T2.5 `topk_bad_mode` | `tools/run_tests.sh:65` | 反向验证：`test_topk --bad` 往正确结果里注入错项（打乱相邻两项、给首项 size +1），判据必须抓红。反过来，`--bad` 模式下要求**全部 PASS**——它测的是"判据会不会失灵"，不是"实现对不对" |
+| T2.5 `topk_unit` | `tools/run_tests.sh:80-91` | 单独编 `tests/test_topk.c` + `src/topk.c`，要求 `TK_PASS ≥ 24` 且 `TK_FAIL == 0`。**它和被测文件一起编**，是这个模块唯一的单元级入口 |
+| T2.5 `topk_bad_mode` | `tools/run_tests.sh:92` | 反向验证：`test_topk --bad` 往正确结果里注入错项（打乱相邻两项、给首项 size +1），判据必须抓红。反过来，`--bad` 模式下要求**全部 PASS**——它测的是"判据会不会失灵"，不是"实现对不对" |
 | K=0 全拒 | `tests/test_topk.c:130-134` | `cap<=0` 那条早退不是装饰，是被要求的 |
 | 满堆三条契约 | `tests/test_topk.c:141-157` | 装满→拒小→换大；`evicted_pointer_identity` 断言**指针同一性**；`equal_size_rejected` 钉死"严格大于才换" |
 | K > n 与 outcap 陷阱 | `tests/test_topk.c:166-177` | `sorted_outcap_is_heap_prefix` 明确断言 `outcap<n` 时返回的是**堆数组前缀**（2,1）而不是 top-2（4,3） |
 | 同 size 次级键 | `tests/test_topk.c:183-194` | `tie_path_ascending` 钉死"降序 + 同 size 路径升序"的完整顺序 |
 | 排序不改堆 | `tests/test_topk.c:197-202` | `memcmp` 字节级比对排序前后的堆数组；外加 `sorted_nondestructive` 两次排序结果一致 |
 | 流式对账 | `tests/test_topk.c:70-106` | 512 个伪随机文件灌 K=8，与 O(n·K) 慢速参照逐条比对（`same_set`），另查堆形状 `heap_ok` |
-| T3 `topk_lists` | `tools/run_tests.sh:67-69` + `tools/fixture_check.py:89-92` | 走真实 CLI（`--dump-json` → `dsight.c`），把整份 `top_files`/`top_dirs` 与 `tests/fixture_data/manifest.json:35-198` 的冻结清单逐项比相等 |
+| T3 `topk_lists` | `tools/run_tests.sh:94-96` + `tools/fixture_check.py:89-92` | 走真实 CLI（`--dump-json` → `dsight.c`），把整份 `top_files`/`top_dirs` 与 `tests/fixture_data/manifest.json:35-198` 的冻结清单逐项比相等 |
 | 冻结指纹 | `frozen.sha256:9` | `tests/test_topk.c` 的 sha256 登记在案——**判卷文件是规格，改了等于改考卷** |
 | 接口层非空 | `tools/accept_web.sh:230` | 报告里 `top_files`/`top_dirs` 至少各一项 |
 | 参与链接 | `Makefile:53` | `src/topk.c` 在内核源文件列表里 |
@@ -215,11 +215,11 @@
 
 ## 4 · squarified 矩形树图（`src/treemap.c`）
 
-**这个文件负责什么**：`src/treemap.c`（114 行）是一个**纯函数**：给它 n 个带权重的块和一个父矩形，它把这 n 个块的矩形坐标算好，写回调用方的数组里。它不认识文件系统、不认识窗口、不认识 raylib——正是这份"什么都不认识"让它能被单独编译成单测（`tools/run_tests.sh:47` 只把 `tests/test_treemap.c` 和 `src/treemap.c` 交给 gcc）。
+**这个文件负责什么**：`src/treemap.c`（114 行）是一个**纯函数**：给它 n 个带权重的块和一个父矩形，它把这 n 个块的矩形坐标算好，写回调用方的数组里。它不认识文件系统、不认识窗口、不认识 raylib——正是这份"什么都不认识"让它能被单独编译成单测（`tools/run_tests.sh:74` 只把 `tests/test_treemap.c` 和 `src/treemap.c` 交给 gcc）。
 
 **谁在用它**：
 
-- `src/webserver.c:1651` `tm_squarify(items, cnt, canvas);`——`/api/treemap` 接口的布局入口，画布固定 `TMRect canvas = { 0, 0, TM_CANVAS_W, TM_CANVAS_H }`（`src/webserver.c:1631`，`TM_CANVAS_W=1000`、`TM_CANVAS_H=600` 定义在 `src/webserver.c:43-44`）
+- `src/webserver.c:1674` `tm_squarify(items, cnt, canvas);`——`/api/treemap` 接口的布局入口，画布固定 `TMRect canvas = { 0, 0, TM_CANVAS_W, TM_CANVAS_H }`（`src/webserver.c:1647`，`TM_CANVAS_W=1000`、`TM_CANVAS_H=600` 定义在 `src/webserver.c:43-44`）
 - `tests/test_treemap.c:56` `int rc = tm_squarify(it, n, p);`——单测
 - `tests/test_treemap.c:24` `double a = tm_aspect(r);`——`tm_aspect` 只被单测用（`src/treemap.h:18` 注释也这么写：*"长宽比辅助（单测用）"*）
 - `Makefile:53`——参与内核链接
@@ -238,7 +238,7 @@
 （`src/treemap.h:7-8`）
 
 - `TMRect` 全是 `int`：**布局域是 1000×600 的逻辑像素坐标，不是真实窗口尺寸**。前端 SVG 用 `viewBox="0 0 1000 600"` 等比缩放，所以布局结果和窗口多大无关，同一份数据在任何机器上画出来的比例完全一样，**也能照着公式手算验证**。代价是 1000×600 下面最小只能画出 1 像素的块——这个代价后面会变成一整节"边界与坑"的内容。
-- `TMItem.id` 是 `void *`，本文件从头到尾**不碰它**——`src/treemap.c` 里搜不到一次 `id` 的读写。它存在的唯一理由是让调用方能在布局之后按"我自己的东西"回认每一格（`tests/test_treemap.c:55` 塞的是下标转成的指针 `(void *)(intptr_t)i`）。把布局和"这块是谁"解耦，是这个纯函数能独立测试的前提。**两个真实调用点里只有单测用 `id`**：`src/webserver.c` 干脆不设它，改用一个与 `items` 平行的 `Out outs[]` 数组（`src/webserver.c:1620-1623`、`1643-1650`）记住每一格对应哪个子节点，布局完再按下标配对。两种做法效果一样，前者少一个数组。
+- `TMItem.id` 是 `void *`，本文件从头到尾**不碰它**——`src/treemap.c` 里搜不到一次 `id` 的读写。它存在的唯一理由是让调用方能在布局之后按"我自己的东西"回认每一格（`tests/test_treemap.c:55` 塞的是下标转成的指针 `(void *)(intptr_t)i`）。把布局和"这块是谁"解耦，是这个纯函数能独立测试的前提。**两个真实调用点里只有单测用 `id`**：`src/webserver.c` 干脆不设它，改用一个与 `items` 平行的 `Out outs[]` 数组（`src/webserver.c:1636-1639`、`1643-1650`）记住每一格对应哪个子节点，布局完再按下标配对。两种做法效果一样，前者少一个数组。
 - `TMItem.size` 是权重（字节数），`TMItem.rect` 是**输出**。
 
 内部多了一个只在 `.c` 里可见的工作结构：
@@ -349,7 +349,7 @@
 62      qsort(cs, (size_t)n, sizeof(Cell), cmp_desc);
 ```
 
-- **50** 三种非法输入：负数个块、宽或高非正。**返回 -1 而不是 0**，因为 0 在 `src/treemap.h:11` 里是"成功"。调用方 `src/webserver.c:1651` 干脆不检查返回值（注释写着"只在参数非法时返回非 0；上面已夹好参数"），而 `tests/test_treemap.c:57` 把它钉成一条 `rc` 判据。
+- **50** 三种非法输入：负数个块、宽或高非正。**返回 -1 而不是 0**，因为 0 在 `src/treemap.h:11` 里是"成功"。调用方 `src/webserver.c:1674` 干脆不检查返回值（注释写着"只在参数非法时返回非 0；上面已夹好参数"），而 `tests/test_treemap.c:57` 把它钉成一条 `rc` 判据。
 - **51** `n == 0` 返回 0（成功且什么都没做）。**这一条不能省**：0 个块时 `calloc(0, ...)` 的返回值可能是 `NULL` 也可能是非 `NULL` 的唯一指针，各家 C 库不一样，直接往下走会撞上 52/53 行的失败路径。**先判 `n==0` 再分配，是把平台差异挡在门外**。
 - **52-53** 唯一的动态内存。`calloc` 而不是 `malloc`，是为了让 `rect` 字段在"万一某格没被赋到坐标"时是全 0 而不是垃圾——67-70 行的兜底路径正好会显式赋 0，但 52 行这层保险让"未初始化的矩形"永远不可能流出这个函数。
 - **56** **`size == 0` 一律按 1 兜底**（`src/treemap.h:10`：*"size>0；0 视为 1 保底可见"*）。为什么：0 字节的文件如果真分到 0 面积，它在图上就彻底消失了，而接口层的验收判据之一正是"看不见的字节 < 1%"。**先给它一个最小正权重，至少分到一格。**
@@ -446,7 +446,7 @@
 
 ### 边界与坑
 
-- **它不做什么**：`tm_squarify` 只算矩形，**不管颜色、不管标签、不管点击、不管父子嵌套**。整棵目录树**不参与布局**——点一层、画一层，底下有多少文件都不影响速度（`docs/课程设计报告.md:459`）。"哪些块该画、画不下怎么办"是接口层的事（`src/webserver.c:1635-1666`），不是这个函数的事。这条边界划得很干净，也是它能被单独编译单测的前提。
+- **它不做什么**：`tm_squarify` 只算矩形，**不管颜色、不管标签、不管点击、不管父子嵌套**。整棵目录树**不参与布局**——点一层、画一层，底下有多少文件都不影响速度（`docs/课程设计报告.md:459`）。"哪些块该画、画不下怎么办"是接口层的事（`src/webserver.c:1659-1687`），不是这个函数的事。这条边界划得很干净，也是它能被单独编译单测的前提。
 
 - **退化情形**：
   - `n == 0` → 返回 0，什么都不做（51 行的专门分支，理由见上）。
@@ -454,11 +454,11 @@
   - 单个权重远大于其余之和 → 它自己独占一行（74 行的 `rn=1` 兜底），拿到接近整块画布，**长宽比会非常难看**。这是算法性质，不是 bug。
   - **几何长尾序列**（512/256/128/…/1）→ 单测 `--bad` 专门证明这时 squarified **不收敛于长宽比 < 2**（`tests/test_treemap.c:92-99`）。`src/treemap.h:12-14` 把这件事写进了头文件注释，接口层验收判据因此从"长宽比 < 2.01"改成"**面积误差 ≤ 5%**"。真实数据也印证了这个改动：fixture 的 `green` 目录里有一个占 25% 面积的大块长宽比 **2.28**（`docs/课程设计报告.md:465`）。
 
-- **整数取整会挤死小块**：这是本文件最真实的一个性质。经典 squarified 的浮点输出里每个块都严格按比例，而 1000×600 的整数画布上，一个只占 0.03% 面积的块四舍五入后就是 0 像素。**处理规则必须偏袒"真有内容的"，而不是偏袒"最小的"**（`docs/课程设计报告.md:473`）。接口层为此加了两条规矩（`src/webserver.c:1652-1666`）：
+- **整数取整会挤死小块**：这是本文件最真实的一个性质。经典 squarified 的浮点输出里每个块都严格按比例，而 1000×600 的整数画布上，一个只占 0.03% 面积的块四舍五入后就是 0 像素。**处理规则必须偏袒"真有内容的"，而不是偏袒"最小的"**（`docs/课程设计报告.md:473`）。接口层为此加了两条规矩（`src/webserver.c:1675-1687`）：
   - 谁真有字节却被挤成 0 面积，就把最小的那些并进「其余」重排（最多 `TM_MERGE_TRIES = 8` 次，`src/webserver.c:47`）；
   - **几字节的碎屑桶被挤没就算了，真实块一个都不许给它让位**。这条方向是被实测纠正过的：第一版为了给一个 **6 字节**的 `note.txt` 腾地方，把 **17.6% 的 `sub` 文件夹**并进了「其余」——真实块给碎屑让位，方向反了。现在有专门的"窄目录"专测盯着（`tools/test_treemap_api.py:362-391`）。
 
-- **「其余」桶参与布局**：子项多于 n 时只画最大的 n-1 个，其余合成一块，它的**面积等于那些项大小之和**（`src/webserver.c:1641-1647`）。所以"面积＝大小"对没画出来的项同样成立，`Σ项大小 == 这一层总大小` 是可断言的（`tools/test_treemap_api.py:88-90`）。**算法本体一行没改**，全在接口层。
+- **「其余」桶参与布局**：子项多于 n 时只画最大的 n-1 个，其余合成一块，它的**面积等于那些项大小之和**（`src/webserver.c:1660-1668`）。所以"面积＝大小"对没画出来的项同样成立，`Σ项大小 == 这一层总大小` 是可断言的（`tools/test_treemap_api.py:88-90`）。**算法本体一行没改**，全在接口层。
 
 - **平台差异**：无。`qsort` 在各平台都可用（MSVCRT 与 glibc 的排序算法不同，但因为 `cmp_desc` 是完全确定的三级比较，**结果一致**）。文件不含任何 `#ifdef`，`frozen.sha256:1` 登记了它的 sha256。
 
@@ -469,20 +469,20 @@
 | 判据 / 脚本 | 位置 | 盯的是什么 |
 |---|---|---|
 | 冻结指纹 | `frozen.sha256:1` | **`src/treemap.c` 本身**在冻结名单里——它是"规格"文件，交付时 `sha256sum -c` 必须过 |
-| T2 `treemap_normal` | `tools/run_tests.sh:39-50` | 只把 `tests/test_treemap.c` + `src/treemap.c` 交给 gcc（`run_tests.sh:47`），要求 `TT_PASS ≥ 9` 且 `TT_FAIL == 0` |
-| T2 `treemap_bad_mode` | `tools/run_tests.sh:51` | 反向验证。两个反例：①几何长尾序列 `512..1`（`tests/test_treemap.c:93-94`）——要求既"仍铺满"（`geom_tail_cover`）**又"长宽比确实 ≥ 2 抓了红"**（`geom_tail_red`）；②人为注入 10×1 的畸形矩形。`--bad` 模式要求全 PASS |
+| T2 `treemap_normal` | `tools/run_tests.sh:66-77` | 只把 `tests/test_treemap.c` + `src/treemap.c` 交给 gcc（`run_tests.sh:74`），要求 `TT_PASS ≥ 9` 且 `TT_FAIL == 0` |
+| T2 `treemap_bad_mode` | `tools/run_tests.sh:78` | 反向验证。两个反例：①几何长尾序列 `512..1`（`tests/test_treemap.c:93-94`）——要求既"仍铺满"（`geom_tail_cover`）**又"长宽比确实 ≥ 2 抓了红"**（`geom_tail_red`）；②人为注入 10×1 的畸形矩形。`--bad` 模式要求全 PASS |
 | 面积和 = 父面积 | `tests/test_treemap.c:58-64` | `diff <= 1`（`caseA` 100×60、`caseB` 150×90 各一组权重）——97/88/83 行那三条锚点规则的直接产物 |
 | 像素级覆盖 | `tests/test_treemap.c:31-49` + `:68` | `exact_cover` 用一张 `w×h` 的字节网格逐像素 `++g[...] != 1` 检查，再全表扫一遍必须都是 1。**面积和相等只能证明总量对，覆盖法才能排除"重叠 + 留洞互相抵消"**（文件头 3-4 行自己说了这个理由） |
 | 长宽比 | `tests/test_treemap.c:65-67` | 正常模式下 `wa < 2.0`；`--bad` 模式用长尾序列证明这条判据**会红**（即它不是永远绿的假绿灯） |
 | 手算小例 | `tests/test_treemap.c:83-89` | 两个等大 cell 铺 2×1 → 两个 1×1，`tiny_exact` 同时查面积和与覆盖 |
 | `tm_aspect` 边界 | `tests/test_treemap.c:23`、`src/treemap.h:18-19` | `w<=0 \|\| h<=0` 的 0 面积块被跳过；这个辅助函数不进布局决策，只服务单测 |
-| T9 `treemap_api` | `tools/run_tests.sh:155-157` | 起服务真扫 fixture 跑 `/api/treemap`，要求 `TM_PASS ≥ 12` 且**无任何 `TM_FAIL`** |
-| T9 `treemap_selftest` | `tools/run_tests.sh:159` | 离线自检：内置"好响应"必须零失败，六种坏响应（`move`/`aspect`/`distort`/`size_sum`/`invisible`/`agg`，见 `tools/test_treemap_api.py:179-196`）必须**全部被抓红** |
+| T9 `treemap_api` | `tools/run_tests.sh:182-184` | 起服务真扫 fixture 跑 `/api/treemap`，要求 `TM_PASS ≥ 12` 且**无任何 `TM_FAIL`** |
+| T9 `treemap_selftest` | `tools/run_tests.sh:186` | 离线自检：内置"好响应"必须零失败，六种坏响应（`move`/`aspect`/`distort`/`size_sum`/`invisible`/`agg`，见 `tools/test_treemap_api.py:179-196`）必须**全部被抓红** |
 | 接口 11 条数值判据 | `tools/test_treemap_api.py:61-159` | ①`Σ面积 == 1000×600`（`:71-73`）②矩形都在画布内 + **有面积的块互不重叠**（`:76-85`）③`Σ项大小 == 目录总大小`（`:88-90`）④面积最大的块 = size 最大的项（`:93-98`）⑤**看不见的字节 < 1%**、且千分之一以上的真实块不许没面积（`:102-107`）⑥真实块面积误差 ≤ 5%（`:112-119`）⑦「其余」桶 ≤ 50% ⑧大块长宽比 < 3（`:122-124`）⑨与 `/api/list` 对拍 size/tier ⑩「其余」块 count/size 自洽（`:147-158`） |
 | 多目录巡检 | `tools/test_treemap_api.py:316-343` | 8 个子目录（`green`、`green/temp`、`s`、`dup`、`yellow`、`red`、`locked`、`g`）逐个过一遍，并记录真实块最大面积误差 / 其余桶最大误差 / 最大长宽比——报告里 2.80% 这个数就是这条打印出来的 |
 | 窄目录专测 | `tools/test_treemap_api.py:362-391` | 4 个子项里塞一个 **6 字节**碎屑，断言真实块不许被挤掉，且看不见的字节 `6/510030` |
 | 同一脚本在接口验收里再跑一遍 | `tools/accept_web.sh:642-650` | `treemap_api` 与 `treemap_selftest` |
-| 接口层的合并重排 | `src/webserver.c:1635-1666` | 「其余」桶聚合、0 面积块复查、最多 8 次重排、碎屑桶挤没就算了 |
+| 接口层的合并重排 | `src/webserver.c:1659-1687` | 「其余」桶聚合、0 面积块复查、最多 8 次重排、碎屑桶挤没就算了 |
 | 画布尺寸常量 | `src/webserver.c:43-47` | `TM_CANVAS_W/H = 1000/600`、`TM_DEFAULT_N = 30`、`TM_MAX_N = 64`、`TM_MERGE_TRIES = 8` |
 | 参与链接 | `Makefile:53` | `src/treemap.c` 在内核源文件列表里 |
 

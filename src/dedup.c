@@ -119,20 +119,51 @@ static void ia_push(IArr *a, int x)
     a->v[a->n++] = x;
 }
 
-/* 槽链中所有精确等于 key 的成员 */
-static void slot_members(HK *chain, uint64_t key, IArr *out)
+/* ---------- 分组 = 排序聚合 ----------
+ * 旧版对每个分组用哈希表分桶，再从槽链上"回头找同键成员"。实测（2026-10-02，本机，
+ * 10 万个同尺寸 4KB 文件）证明它**并不是 O(n²)**：earlier 检查命中同键立即 break，
+ * 同键成串时每节点 O(1) 退出、只有链头做一遍数数+摊平，整链线性——真踩中 O(m²) 的
+ * "多个不同键挤进同一槽"在 mix64 + 0.5 负载下几乎不存在，且 8 秒的开销大头是
+ * 10 万次文件打开（见文件头注释），分组根本排不上号。
+ * 仍换成排序聚合的理由是**常数与结构**（同一实测里 2 万文件去重 0.35→0.30s）：
+ * 分桶要为每条候选 malloc 一个 HK、建两张 N 级哈希表、再在链上三段回扫；排序聚合
+ * 把 (键,节点) 摊平成一个数组、一次 qsort 后相邻同键即同组——零逐条分配、缓存友好、
+ * 三个分组函数共用一套形状，HMap 从此只剩硬链接判定这一处罕见键在用。
+ * 比较器自带"同键按节点升序"的次序，旧版"组内成员升序"的口径原样保留。 */
+typedef struct { uint64_t key; int node; } GKV;
+static int cmp_gkv(const void *a, const void *b)
 {
-    for (HK *q = chain; q; q = q->next) if (q->key == key) ia_push(out, q->node);
+    const GKV *x = (const GKV *)a, *y = (const GKV *)b;
+    if (x->key != y->key) return x->key < y->key ? -1 : 1;
+    return x->node < y->node ? -1 : (x->node > y->node ? 1 : 0);
 }
 
+/* ---------- 打开文件的上下文：扫描树 + 候选路径缓存 ----------
+ * rel 路径挂在缓存上：同一候选文件在初筛、校验两幕各要开一次，旧版每次都从树上爬到根
+ * 重建路径（还带两次 malloc）；现在整个去重周期每条候选路径只算一次，第二幕直接命中。
+ * cand 数组里节点不重复，缓存只在各自的幕里被写过一次，并行下没有写竞争。 */
+typedef struct {
+    const Scanner *s;
+    int *cand_idx;      /* 节点 → 候选下标（NULL=缓存建不起来，退回每次现算） */
+    char **cand_rel;    /* 候选 rel 路径（懒填一次；随 DupSc 统一释放） */
+} DupCtx;
+
 /* 节点 → 只读句柄：rel 路径拼到根上，走平台层打开（占用/不存在返回 NULL） */
-static XFile *open_node(const Scanner *s, int node)
+static XFile *open_node(const DupCtx *c, int node)
 {
-    char *rel = scan_rel_path(s, node);
-    if (!rel) return NULL;
+    const Scanner *s = c->s;
+    int ci = c->cand_idx ? c->cand_idx[node] : -1;
+    char *rel = (ci >= 0 && c->cand_rel) ? c->cand_rel[ci] : NULL;
+    char *owned = NULL;
+    if (!rel) {
+        rel = scan_rel_path(s, node);
+        if (!rel) return NULL;
+        if (ci >= 0 && c->cand_rel) c->cand_rel[ci] = rel;   /* 缓存收编，随 DupSc 统一释放 */
+        else owned = rel;
+    }
     if (g_progress) g_progress(rel, g_progress_ctx);   /* 界面文件流："正在比对谁" */
     char *full = fs_path_join(scan_abspath(s), rel);
-    free(rel);
+    if (owned) free(owned);
     if (!full) return NULL;
     XFile *f = xfile_open_ro(full);
     free(full);
@@ -146,11 +177,11 @@ static XFile *open_node(const Scanner *s, int node)
     return f;
 }
 
-static int sample_hash(const Scanner *s, int node, uint64_t *out)
+static int sample_hash(const DupCtx *c, int node, uint64_t *out)
 {
-    uint64_t size = scan_node(s, node)->self;
+    uint64_t size = scan_node(c->s, node)->self;
     if (size == 0) return 0;
-    XFile *f = open_node(s, node);
+    XFile *f = open_node(c, node);
     if (!f) return 0;
     unsigned char buf[SAMPLE_BYTES * 2];
     size_t got = 0, rd = 0;
@@ -166,16 +197,44 @@ static int sample_hash(const Scanner *s, int node, uint64_t *out)
     return ok;
 }
 
-static int full_hash(const Scanner *s, int node, uint64_t *out, uint64_t *idkey)
+/* 每工作线程一份的复用读缓冲 + 哈希状态。旧版每读一个文件 malloc 64KB + 建一次
+ * XXH state——百万候选就是百万次分配；打开文件才是大头（见文件头注释），分配是白交的税。
+ * 建不起来（OOM）也不致命：full_hash 检测到空指针就退回"每次现建"，行为同旧版。 */
+typedef struct { unsigned char *buf; XXH64_state_t *st; } FullScratch;
+
+static void scratch_init(FullScratch *sc)
 {
-    uint64_t want = scan_node(s, node)->self;   /* 扫描时记录的大小：必须读满才算完整 */
-    XFile *f = open_node(s, node);
+    sc->buf = (unsigned char *)malloc(65536);
+    sc->st = sc->buf ? XXH64_createState() : NULL;
+    if (!sc->buf || !sc->st) {   /* 建一半失败：整份作废，full_hash 会走现建退路 */
+        free(sc->buf);
+        if (sc->st) XXH64_freeState(sc->st);
+        sc->buf = NULL; sc->st = NULL;
+    }
+}
+
+static void scratch_free(FullScratch *sc)
+{
+    if (sc->st) XXH64_freeState(sc->st);
+    free(sc->buf);
+    sc->buf = NULL; sc->st = NULL;
+}
+
+static int full_hash(const DupCtx *c, int node, uint64_t *out, uint64_t *idkey, FullScratch *sc)
+{
+    uint64_t want = scan_node(c->s, node)->self;   /* 扫描时记录的大小：必须读满才算完整 */
+    XFile *f = open_node(c, node);
     if (!f) return 0;
     if (idkey && !xfile_ident(f, idkey)) *idkey = 0;
-    unsigned char *buf = (unsigned char *)malloc(65536);
-    if (!buf) { xfile_close(f); return 0; }
-    XXH64_state_t *st = XXH64_createState();
-    if (!st) { free(buf); xfile_close(f); return 0; }
+    unsigned char *buf = sc->buf;
+    XXH64_state_t *st = sc->st;
+    int own = 0;
+    if (!buf || !st) {   /* 复用缓冲没建起来（OOM 退路）：行为同旧版，每个文件现建现毁 */
+        buf = (unsigned char *)malloc(65536);
+        st = buf ? XXH64_createState() : NULL;
+        if (!buf || !st) { free(buf); if (st) XXH64_freeState(st); xfile_close(f); return 0; }
+        own = 1;
+    }
     XXH64_reset(st, 0);
     uint64_t off = 0;
     int io_ok = 1;
@@ -191,20 +250,14 @@ static int full_hash(const Scanner *s, int node, uint64_t *out, uint64_t *idkey)
      * 一律不进分组（否则空/前缀摘要会把不同内容误并成"重复"）。 */
     if (off != want) io_ok = 0;
     *out = XXH64_digest(st);
-    XXH64_freeState(st);
-    free(buf);
+    if (own) { XXH64_freeState(st); free(buf); }
     xfile_close(f);
     return io_ok;
 }
 
-static int cmp_int_asc(const void *a, const void *b)
-{
-    return (*(const int *)a - *(const int *)b);
-}
-
 /* ---------- 并行工作单元：原子取号，静态数组收集结果，主线程不持锁 ---------- */
 typedef struct {
-    const Scanner *s;
+    DupCtx c;                      /* 扫描树 + 候选路径缓存（两幕共用） */
     const int *nodes;              /* 输入：节点下标数组 */
     int n;
     int mode;                      /* 0=初筛（抽样哈希） 1=校验（全量哈希 + 硬链接 id） */
@@ -218,6 +271,8 @@ typedef struct {
 static void *dup_worker(void *p)
 {
     DupJob *j = (DupJob *)p;
+    FullScratch sc = { NULL, NULL };
+    if (j->mode == 1) scratch_init(&sc);   /* 建不起来也照跑：full_hash 内部走现建退路 */
     for (;;) {
         if (dup_cancelled()) break;
         int i = xatomic_inc32(j->next) - 1;
@@ -225,16 +280,17 @@ static void *dup_worker(void *p)
         uint64_t h = 0;
         unsigned char ok;
         if (j->mode == 0) {
-            ok = (unsigned char)(sample_hash(j->s, j->nodes[i], &h) ? 1 : 0);
+            ok = (unsigned char)(sample_hash(&j->c, j->nodes[i], &h) ? 1 : 0);
         } else {
             uint64_t id = 0;
-            ok = (unsigned char)(full_hash(j->s, j->nodes[i], &h, &id) ? 1 : 0);
+            ok = (unsigned char)(full_hash(&j->c, j->nodes[i], &h, &id, &sc) ? 1 : 0);
             if (j->fid) j->fid[i] = id;
         }
         j->hash[i] = h;
         j->ok[i] = ok;
         xatomic_inc32(j->done);
     }
+    if (j->mode == 1) scratch_free(&sc);
     return NULL;
 }
 
@@ -274,29 +330,30 @@ static int dup_run_job(DupJob *job, int nt)
 }
 
 /* 一个盘的候选表：size>0 且同大小出现 ≥2 的文件（与旧版 dup_run 的口径一致）。
- * 纯内存活：把大小分桶建出来、把组内成员摊平成一个数组，桶本身即刻释放。 */
+ * 纯内存活：排序聚合法按 (大小, 节点) 排开后，相邻同大小游程就是一组（见 cmp_gkv 处的说明）。 */
 static int *dup_flatten_candidates(const Scanner *s, int *out_n)
 {
     int N = scan_node_count(s), root = scan_root(s);
-    HMap bySize; hm_init(&bySize, (unsigned)N * 2);
+    GKV *kv = (GKV *)malloc((size_t)(N > 0 ? N : 1) * sizeof(GKV));
+    if (!kv) { *out_n = 0; return NULL; }
+    int n = 0;
     for (int i = 0; i < N; i++) {
         const Node *nd = scan_node(s, i);
         if (i == root || !nd || nd->is_dir || nd->is_trunc || nd->self == 0) continue;
-        hm_add(&bySize, nd->self, i);
+        kv[n].key = nd->self;
+        kv[n].node = i;
+        n++;
     }
+    qsort(kv, (size_t)n, sizeof(GKV), cmp_gkv);
     IArr out; out.v = NULL; out.n = out.cap = 0;
-    for (unsigned b = 0; b < bySize.cap; b++) {
-        for (HK *k = bySize.slots[b]; k; k = k->next) {
-            int earlier = 0;
-            for (HK *q = bySize.slots[b]; q != k; q = q->next) if (q->key == k->key) { earlier = 1; break; }
-            if (earlier) continue;
-            int cnt = 0;
-            for (HK *q = k; q; q = q->next) if (q->key == k->key) cnt++;
-            if (cnt < 2) continue;
-            for (HK *q = k; q; q = q->next) if (q->key == k->key) ia_push(&out, q->node);
-        }
+    int run = 0;
+    for (int i = 1; i <= n; i++) {
+        if (i < n && kv[i].key == kv[i - 1].key) continue;
+        if (i - run >= 2)
+            for (int j = run; j < i; j++) ia_push(&out, kv[j].node);
+        run = i;
     }
-    hm_free(&bySize);
+    free(kv);
     *out_n = out.n;
     return out.v;
 }
@@ -308,78 +365,84 @@ typedef struct {
     uint64_t *h; unsigned char *ok;         /* 初筛结果 */
     int *surv;  int nsurv;                  /* 校验：候选节点（组内已升序） */
     uint64_t *fh; unsigned char *fok; uint64_t *fid;   /* 校验结果 */
+    int *cand_idx;                          /* 节点 → 候选下标（路径缓存寻址；NULL=退化不缓存） */
+    char **cand_rel;                        /* 候选 rel 路径缓存（懒填一次，两幕共用） */
     DupGroup *groups; int ngroups;          /* 产出（该盘） */
 } DupSc;
 
 /* 抽样分组（顺序，纯内存）：键=(抽样哈希, 大小)——大小必须进键：不同大小可能头尾
  * 恰好同样字节，混进同一组只会白读全量（结果不会错，但白干）。
- * 产出幸存者数组：每个"抽样相同"的组，组内先按节点升序再摊平（与旧版一致）。 */
+ * 产出幸存者数组：每个"抽样相同"的组摊平接在后面，组内节点升序（比较器次序保证，与旧版一致）。 */
 static int *dup_sample_groups(const Scanner *s, const DupSc *sc, int *out_n)
 {
-    HMap m; hm_init(&m, (unsigned)sc->ncand * 2);
+    GKV *kv = (GKV *)malloc((size_t)(sc->ncand > 0 ? sc->ncand : 1) * sizeof(GKV));
+    if (!kv) { *out_n = 0; return NULL; }
+    int n = 0;
     for (int i = 0; i < sc->ncand; i++) {
         if (!sc->ok[i]) continue;
         uint64_t size = scan_node(s, sc->cand[i])->self;
-        hm_add(&m, sc->h[i] ^ (size * 0x9E3779B97F4A7C15ULL), sc->cand[i]);
+        kv[n].key = sc->h[i] ^ (size * 0x9E3779B97F4A7C15ULL);
+        kv[n].node = sc->cand[i];
+        n++;
     }
+    qsort(kv, (size_t)n, sizeof(GKV), cmp_gkv);
     IArr out; out.v = NULL; out.n = out.cap = 0;
-    for (unsigned b = 0; b < m.cap; b++) {
-        for (HK *k = m.slots[b]; k; k = k->next) {
-            int earlier = 0;
-            for (HK *q = m.slots[b]; q != k; q = q->next) if (q->key == k->key) { earlier = 1; break; }
-            if (earlier) continue;
-            IArr mem; mem.v = NULL; mem.n = mem.cap = 0;
-            slot_members(m.slots[b], k->key, &mem);
-            if (mem.n >= 2) {
-                qsort(mem.v, (size_t)mem.n, sizeof(int), cmp_int_asc);
-                for (int j = 0; j < mem.n; j++) ia_push(&out, mem.v[j]);
-            }
-            free(mem.v);
-        }
+    int run = 0;
+    for (int i = 1; i <= n; i++) {
+        if (i < n && kv[i].key == kv[i - 1].key) continue;
+        if (i - run >= 2)
+            for (int j = run; j < i; j++) ia_push(&out, kv[j].node);
+        run = i;
     }
-    hm_free(&m);
+    free(kv);
     *out_n = out.n;
     return out.v;
 }
 
 /* 全量分组（顺序，纯内存）：键=(全量哈希, 大小)——大小必须进键（与抽样键同构）：
  * xxh64 非抗碰撞，只按 64 位哈希分组会被构造出"不同大小不同内容"的假重复组；
- * 硬链接（同 id）只留首个；组内成员按节点升序输出（与旧版一致，给报告用）。 */
+ * 硬链接（同 id）只留首个——这一步仍走哈希集合：硬链接是罕见键，链表开销可忽略，
+ * 而且"首个"必须按 surv 的原序定义，这个循环的顺序不能动；组内成员按节点升序输出
+ * （比较器次序保证，与旧版一致，给报告用）。 */
 static void dup_full_groups(const Scanner *s, const DupSc *sc, DupGroup **out, int *out_n)
 {
-    HMap byFull; hm_init(&byFull, (unsigned)sc->nsurv * 2);
     HMap ids; hm_init(&ids, (unsigned)sc->nsurv * 2);
+    GKV *kv = (GKV *)malloc((size_t)(sc->nsurv > 0 ? sc->nsurv : 1) * sizeof(GKV));
+    if (!kv) { hm_free(&ids); *out = NULL; *out_n = 0; return; }
+    int n = 0;
     for (int i = 0; i < sc->nsurv; i++) {
         if (!sc->fok[i]) continue;
         uint64_t idk = sc->fid ? sc->fid[i] : 0;
         if (idk && hm_seen(&ids, idk)) continue;   /* 硬链接只留首个 */
         if (idk) hm_add(&ids, idk, sc->surv[i]);
         uint64_t sz = scan_node(s, sc->surv[i])->self;
-        hm_add(&byFull, sc->fh[i] ^ (sz * 0x9E3779B97F4A7C15ULL), sc->surv[i]);
+        kv[n].key = sc->fh[i] ^ (sz * 0x9E3779B97F4A7C15ULL);
+        kv[n].node = sc->surv[i];
+        n++;
     }
+    qsort(kv, (size_t)n, sizeof(GKV), cmp_gkv);
     DupGroup *groups = NULL;
     int ng = 0;
-    for (unsigned b = 0; b < byFull.cap; b++) {
-        for (HK *k = byFull.slots[b]; k; k = k->next) {
-            int earlier = 0;
-            for (HK *q = byFull.slots[b]; q != k; q = q->next) if (q->key == k->key) { earlier = 1; break; }
-            if (earlier) continue;
-            IArr mem; mem.v = NULL; mem.n = mem.cap = 0;
-            slot_members(byFull.slots[b], k->key, &mem);
-            if (mem.n >= 2) {
-                DupGroup *ngrp = (DupGroup *)realloc(groups, (size_t)(ng + 1) * sizeof(DupGroup));
-                if (!ngrp) { free(mem.v); continue; }   /* 内存不够：这一组不放，旧表原样留着 */
-                groups = ngrp;
-                groups[ng].size = scan_node(s, mem.v[0])->self;
-                groups[ng].hash = k->key;
-                qsort(mem.v, (size_t)mem.n, sizeof(int), cmp_int_asc);
-                groups[ng].members = mem.v;
-                groups[ng].n = mem.n;
-                ng++;
-            } else free(mem.v);
-        }
+    int run = 0;
+    for (int i = 1; i <= n; i++) {
+        if (i < n && kv[i].key == kv[i - 1].key) continue;
+        int start = run, len = i - run;
+        run = i;
+        if (len < 2) continue;
+        int *mem = (int *)malloc((size_t)len * sizeof(int));
+        if (!mem) continue;   /* 内存不够：这一组不放，旧表原样留着 */
+        for (int j = 0; j < len; j++) mem[j] = kv[start + j].node;
+        DupGroup *ngrp = (DupGroup *)realloc(groups, (size_t)(ng + 1) * sizeof(DupGroup));
+        if (!ngrp) { free(mem); continue; }
+        groups = ngrp;
+        groups[ng].size = scan_node(s, mem[0])->self;
+        groups[ng].hash = kv[start].key;
+        groups[ng].members = mem;
+        groups[ng].n = len;
+        ng++;
     }
-    hm_free(&byFull); hm_free(&ids);
+    free(kv);
+    hm_free(&ids);
     *out = groups;
     *out_n = ng;
 }
@@ -395,13 +458,25 @@ int dup_run_all(const Scanner *const *ss, int n, DupGroup ***out_groups, int **o
     dup_progress_reset();
     int nt = dup_threads();
 
-    /* ① 候选表：每盘一张，整机一次算齐（进度分母从此固定，不再随"第几块盘"变） */
+    /* ① 候选表：每盘一张，整机一次算齐（进度分母从此固定，不再随"第几块盘"变）。
+     * 顺带把"节点 → 候选下标"的反查表和 rel 路径缓存建出来（4 字节/节点，
+     * 百万节点 4MB——换来两幕不再重复爬树重建路径，见 DupCtx 注释）。 */
     uint64_t total1 = 0;
     for (int i = 0; i < n; i++) {
         sc[i].s = ss[i];
         sc[i].cand = dup_flatten_candidates(ss[i], &sc[i].ncand);
         total1 += (uint64_t)sc[i].ncand;
         if (dup_cancelled()) goto abort;
+        int nn = scan_node_count(ss[i]);
+        sc[i].cand_idx = (int *)malloc((size_t)(nn > 0 ? nn : 1) * sizeof(int));
+        sc[i].cand_rel = (char **)calloc((size_t)(sc[i].ncand > 0 ? sc[i].ncand : 1), sizeof(char *));
+        if (sc[i].cand_idx && sc[i].cand_rel) {
+            for (int k = 0; k < nn; k++) sc[i].cand_idx[k] = -1;
+            for (int k = 0; k < sc[i].ncand; k++) sc[i].cand_idx[sc[i].cand[k]] = k;
+        } else {   /* 缓存建不起来就整份退掉：open_node 走"每次现算"的老路，行为不变 */
+            free(sc[i].cand_idx); sc[i].cand_idx = NULL;
+            free(sc[i].cand_rel); sc[i].cand_rel = NULL;
+        }
     }
     xatomic_store32(&g_p_c1_total, total1 > 0x7FFFFFFFULL ? 0x7FFFFFFF : (int32_t)total1);
 
@@ -417,7 +492,8 @@ int dup_run_all(const Scanner *const *ss, int n, DupGroup ***out_groups, int **o
             continue;
         }
         DupJob job;
-        job.s = ss[i]; job.nodes = sc[i].cand; job.n = sc[i].ncand; job.mode = 0;
+        job.c.s = ss[i]; job.c.cand_idx = sc[i].cand_idx; job.c.cand_rel = sc[i].cand_rel;
+        job.nodes = sc[i].cand; job.n = sc[i].ncand; job.mode = 0;
         job.next = NULL; job.done = &g_p_c1_done;
         job.hash = sc[i].h; job.ok = sc[i].ok; job.fid = NULL;
         if (!dup_run_job(&job, nt)) goto abort;
@@ -448,7 +524,8 @@ int dup_run_all(const Scanner *const *ss, int n, DupGroup ***out_groups, int **o
             continue;
         }
         DupJob job;
-        job.s = ss[i]; job.nodes = sc[i].surv; job.n = sc[i].nsurv; job.mode = 1;
+        job.c.s = ss[i]; job.c.cand_idx = sc[i].cand_idx; job.c.cand_rel = sc[i].cand_rel;
+        job.nodes = sc[i].surv; job.n = sc[i].nsurv; job.mode = 1;
         job.next = NULL; job.done = &g_p_c2_done;
         job.hash = sc[i].fh; job.ok = sc[i].fok; job.fid = sc[i].fid;
         if (!dup_run_job(&job, nt)) goto abort;
@@ -464,6 +541,8 @@ int dup_run_all(const Scanner *const *ss, int n, DupGroup ***out_groups, int **o
     for (int i = 0; i < n; i++) { gs[i] = sc[i].groups; cn[i] = sc[i].ngroups; }
     for (int i = 0; i < n; i++) {   /* 中间数组在成功路径也要逐盘释放（与 abort 分支对称） */
         free(sc[i].cand); free(sc[i].h); free(sc[i].ok);
+        if (sc[i].cand_rel) for (int k = 0; k < sc[i].ncand; k++) free(sc[i].cand_rel[k]);
+        free(sc[i].cand_rel); free(sc[i].cand_idx);
         free(sc[i].surv); free(sc[i].fh); free(sc[i].fok); free(sc[i].fid);
     }
     free(sc);
@@ -475,6 +554,8 @@ int dup_run_all(const Scanner *const *ss, int n, DupGroup ***out_groups, int **o
 abort:
     for (int i = 0; i < n; i++) {
         free(sc[i].cand); free(sc[i].h); free(sc[i].ok);
+        if (sc[i].cand_rel) for (int k = 0; k < sc[i].ncand; k++) free(sc[i].cand_rel[k]);
+        free(sc[i].cand_rel); free(sc[i].cand_idx);
         free(sc[i].surv); free(sc[i].fh); free(sc[i].fok); free(sc[i].fid);
         if (sc[i].groups) dup_free(sc[i].groups, sc[i].ngroups);
     }
@@ -512,59 +593,70 @@ static int cmp_p(const void *a, const void *b)
     return strcmp(*(const char **)a, *(const char **)b);
 }
 
+/* 报告排序键 = (组大小降序，组内字典序最小的路径升序)。大小与"最小路径"唯一确定一个
+ * 组（成员是互不相同的文件，最小路径不可能撞），全序无并列 → qsort 结果确定，
+ * 与旧版插入排序的产出逐字节一致——旧版是 O(组²) 且比较器里带 strcmp，
+ * 上千个重复组（整盘照片备份那种）能把这一段吃出秒级。 */
+typedef struct { const DupGroup *g; char **ps; } GOrd;
+static int cmp_gord(const void *a, const void *b)
+{
+    const GOrd *x = (const GOrd *)a, *y = (const GOrd *)b;
+    if (x->g->size != y->g->size) return x->g->size > y->g->size ? -1 : 1;
+    return strcmp(x->ps[0], y->ps[0]);
+}
+
+/* 成员路径只算一遍：旧版先算一遍取"最小路径"排组序、写报告时再算一遍
+ * （每成员两次爬树 + 两次 malloc）；现在整份路径数组缓存下来，排序与输出共用。 */
+static void report_free(const DupGroup *groups, GOrd *ord, char ***ps_all, int n)
+{
+    for (int i = 0; i < n; i++) {
+        if (ps_all && ps_all[i]) {
+            for (int j = 0; j < groups[i].n; j++) free(ps_all[i][j]);
+            free(ps_all[i]);
+        }
+    }
+    free(ps_all);
+    free(ord);
+}
+
 int dup_report_json(const Scanner *s, const DupGroup *groups, int n, const char *path_utf8)
 {
-    char **first = (char **)calloc((size_t)(n ? n : 1), sizeof(char *));
-    int *order = (int *)malloc((size_t)(n ? n : 1) * sizeof(int));
-    if (!first || !order) { free(first); free(order); return -1; }
+    GOrd *ord = (GOrd *)calloc((size_t)(n ? n : 1), sizeof(GOrd));
+    char ***ps_all = (char ***)calloc((size_t)(n ? n : 1), sizeof(char **));
+    FILE *f = NULL;
+    if (!ord || !ps_all) goto oom;
     for (int i = 0; i < n; i++) {
         const DupGroup *g = &groups[i];
         char **ps = (char **)malloc((size_t)g->n * sizeof(char *));
-        if (!ps) { for (int k = 0; k < i; k++) free(first[k]); free(first); free(order); return -1; }
+        if (!ps) goto oom;
         for (int j = 0; j < g->n; j++) ps[j] = scan_rel_path(s, g->members[j]);
         qsort(ps, (size_t)g->n, sizeof(char *), cmp_p);
-        first[i] = ps[0];
-        for (int j = 1; j < g->n; j++) free(ps[j]);
-        free(ps);
-        order[i] = i;
+        ps_all[i] = ps;
+        ord[i].g = g;
+        ord[i].ps = ps;
     }
-    for (int i = 1; i < n; i++) {
-        int key = order[i];
-        int j = i - 1;
-        while (j >= 0 && (groups[order[j]].size < groups[key].size ||
-               (groups[order[j]].size == groups[key].size && strcmp(first[order[j]], first[key]) > 0))) {
-            order[j + 1] = order[j]; j--;
-        }
-        order[j + 1] = key;
-    }
-    FILE *f = xfile_fopen(path_utf8, "wb");
-    if (!f) { for (int i = 0; i < n; i++) free(first[i]); free(first); free(order); return -1; }
+    qsort(ord, (size_t)n, sizeof(GOrd), cmp_gord);
+    f = xfile_fopen(path_utf8, "wb");
+    if (!f) goto oom;
     fputs("{\"v\":1,\"groups\":[", f);
     for (int oi = 0; oi < n; oi++) {
-        const DupGroup *g = &groups[order[oi]];
-        char **ps = (char **)malloc((size_t)g->n * sizeof(char *));
-        if (!ps) {   /* 内存不够：报告写一半也只能收尾退出，交回 -1 让上层报错 */
-            fclose(f);
-            for (int i = 0; i < n; i++) free(first[i]);
-            free(first); free(order);
-            return -1;
-        }
-        for (int j = 0; j < g->n; j++) ps[j] = scan_rel_path(s, g->members[j]);
-        qsort(ps, (size_t)g->n, sizeof(char *), cmp_p);
+        const DupGroup *g = ord[oi].g;
+        char **ps = ord[oi].ps;
         fprintf(f, "%s{\"size\":%llu,\"members\":[", oi ? "," : "", (unsigned long long)g->size);
         for (int j = 0; j < g->n; j++) {
             fprintf(f, "%s\"", j ? "," : "");
             const char *p = ps[j];
             for (; *p; p++) { if (*p == '"' || *p == '\\') fputc('\\', f); fputc(*p, f); }
             fputc('"', f);
-            free(ps[j]);
         }
-        free(ps);
         fputs("]}", f);
     }
     fputs("]}\n", f);
     fclose(f);
-    for (int i = 0; i < n; i++) free(first[i]);
-    free(first); free(order);
+    report_free(groups, ord, ps_all, n);
     return 0;
+oom:   /* 内存不够：报告写一半也只能收尾退出，交回 -1 让上层报错（与旧口径一致） */
+    if (f) fclose(f);
+    report_free(groups, ord, ps_all, n);
+    return -1;
 }

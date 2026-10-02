@@ -170,6 +170,18 @@ for fname, sym in FILES:
                        "seed": seed}
 
 parts.append("const WebAsset ds_web_assets[] = {\n" + "\n".join(emits) + "\n  { NULL, NULL, 0, 0, 0 },\n};\n")
-OUT.write_text("\n".join(parts), encoding="utf-8", newline="\n")
-MANIFEST.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
-print(f"written {OUT}\nwritten {MANIFEST}")
+# 内容没变就不落盘：web/ 没改时 webassets.c 的 mtime 不动，增量编译才能真正跳过
+# 这个 6900 行的大文件（否则每次构建都重编它，.o 规则形同虚设）。产物本身字节级可复现
+# （gzip mtime=0 + 文件名派生种子），所以"内容相同"就能保证"构建结果相同"。
+new_out = "\n".join(parts)
+if not OUT.exists() or OUT.read_text(encoding="utf-8") != new_out:
+    OUT.write_text(new_out, encoding="utf-8", newline="\n")
+    print(f"written {OUT}")
+else:
+    print(f"unchanged {OUT}")
+new_manifest = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+if not MANIFEST.exists() or MANIFEST.read_text(encoding="utf-8") != new_manifest:
+    MANIFEST.write_text(new_manifest, encoding="utf-8", newline="\n")
+    print(f"written {MANIFEST}")
+else:
+    print(f"unchanged {MANIFEST}")

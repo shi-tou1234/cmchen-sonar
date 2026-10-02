@@ -36,12 +36,6 @@ void scan_progress(const Scanner *s, uint64_t *files, uint64_t *dirs, uint64_t *
 /* 最近条目名（环形缓冲，'\n' 分隔，旧→新）——网页"扫描文件流"动画的数据源。
  * 只能由正在推进扫描的线程调用。 */
 void scan_recent(const Scanner *s, char *out, size_t outsz);
-/* 预测量：只枚举指定范围的大小（不建树、不占内存），返回总字节数。
- * 曾经用作网页百分比的分母——后来改成"盘根用卷已用、自定义根用上次快照的根大小"，
- * 因为这趟完整枚举等于把树扫两遍。保留给 CLI/教学参考。 */
-typedef void (*scan_measure_cb)(void *ctx, uint64_t total_so_far);
-uint64_t scan_measure_root(const char *root_path_utf8, const char *const *excludes_utf8, int n,
-                           scan_measure_cb cb, void *cb_ctx);
 /* 推进扫描直到预算毫秒耗尽或完成；返回本次完成枚举的目录数 */
 int scan_step_ms(Scanner *s, int budget_ms);
 int scan_done(const Scanner *s);

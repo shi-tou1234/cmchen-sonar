@@ -17,6 +17,33 @@ ok()  { PASS=$((PASS+1)); CHECKS=$((CHECKS+${2:-1})); echo "PASS $1"; }
 bad() { FAIL=$((FAIL+1)); echo "FAIL $1"; }
 say() { echo "--- $1"; }
 
+# ---------- 并发锁：同一时刻只许一轮验收在跑 ----------
+# 两轮并发会互相破坏：三件事全是同工程同机器——① fixture 被对方重建（make_fixture
+# 会清掉对方正扫的目录）；② 单实例互斥让窗口探针摸到对方的窗口；③ 残留判据被
+# 对方进程攥着的自管目录句柄污染。2026-10-02 的 CI 假红与本地两轮连跑的失败项，
+# 全是这一类"幽灵红"。mkdir 是原子的，天然互斥原语：
+#   拿不到锁 → 看锁里记的 PID 是不是还活着（kill -0，并发的双方都是 bash，
+#   MSYS 进程表看得见）且锁龄 < 30 分钟；两条都满足就是真有人在跑，劝退；
+#   否则视为残锁（硬杀/断电留下），清掉重拿。正常退出与失败退出都经 trap 收锁。
+mkdir -p build
+SUITE_LOCK=build/.suite.lock
+if ! mkdir "$SUITE_LOCK" 2>/dev/null; then
+    lock_pid=""; lock_ts=""
+    read -r lock_pid lock_ts < "$SUITE_LOCK/pid" 2>/dev/null || true
+    now=$(date +%s)
+    age=$((now - ${lock_ts:-$now}))
+    if [ -n "$lock_pid" ] && kill -0 "$lock_pid" 2>/dev/null && [ "$age" -lt 1800 ]; then
+        echo "LOCKED: 另一轮验收正在跑（PID $lock_pid，已持锁 $age 秒）。"
+        echo "        并发跑会互相吃 fixture、撞单实例、污染残留判据——等它结束再来。"
+        exit 1
+    fi
+    echo "残锁清理解除（持锁进程已不在，或锁龄 ${age}s 超限），重新拿锁"
+    rm -rf "$SUITE_LOCK"
+    mkdir "$SUITE_LOCK" 2>/dev/null || { echo "LOCKED: 残锁清不掉，手工删 build/.suite.lock 后重试"; exit 1; }
+fi
+echo "$$ $(date +%s)" > "$SUITE_LOCK/pid"
+trap 'rm -rf "$SUITE_LOCK"' EXIT
+
 say "build"
 if [ -n "$IS_WIN" ]; then
   if cmd //c forge.bat cli 2>&1 | grep -q BUILD_OK; then ok build_cli; else bad build_cli; fi

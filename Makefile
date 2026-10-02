@@ -19,10 +19,11 @@ OBJCOPY ?= objcopy
 PY      ?= python
 EXE     := build/cmchen-sonar.exe
 # 与旧 forge.bat 逐字一致：MinGW printf 宏、Win10 API 门槛、PE 加固三件套
+# （-flto 见下面公共段落的说明）
 CPPFLAGS += -D__USE_MINGW_ANSI_STDIO=1 -D_WIN32_WINNT=0x0A00
-CFLAGS   += -std=c99 -O2 -Wall -Wextra
+CFLAGS   += -std=c99 -O2 -Wall -Wextra -flto
 HARDEN   := -fno-ident -fno-asynchronous-unwind-tables -fno-unwind-tables -ffunction-sections -fdata-sections
-LDFLAGS  := -mwindows -static -s -Wl,--gc-sections -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va
+LDFLAGS  := -mwindows -static -s -flto -Wl,--gc-sections -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va
 LDLIBS   := -lbcrypt -lshell32 -lole32 -luuid -lws2_32 -ladvapi32
 PLATFORM_SRC := src/xplat_win.c src/trash.c src/pickdir.c src/appwin.c
 RES      := build/resources.o
@@ -33,16 +34,17 @@ PY      ?= python3
 EXE     := build/cmchen-sonar
 # gnu99：POSIX 函数（strdup/strcasecmp/localtime_r…）默认可见，不加特性宏
 # （macOS 上加 _POSIX_C_SOURCE 会把 arc4random 这类 Darwin 扩展藏起来）
-CFLAGS  += -std=gnu99 -O2 -Wall -Wextra
+# （-flto 见下面公共段落的说明）
+CFLAGS  += -std=gnu99 -O2 -Wall -Wextra -flto
 RES     :=
 ifeq ($(UNAME_S),Darwin)
-LDFLAGS := -Wl,-dead_strip
+LDFLAGS := -Wl,-dead_strip -flto
 LDLIBS  := -framework Cocoa -framework WebKit
 PLATFORM_SRC := src/xplat_posix.c src/trash_posix.c src/pickdir_mac.m src/appwin_mac.m
 else
 WEBKIT_PKG := $(shell pkg-config --exists webkit2gtk-4.1 && echo webkit2gtk-4.1 || echo webkit2gtk-4.0)
 CFLAGS  += $(shell pkg-config --cflags gtk+-3.0 $(WEBKIT_PKG))
-LDFLAGS := -Wl,--gc-sections
+LDFLAGS := -Wl,--gc-sections -flto
 LDLIBS  := $(shell pkg-config --libs gtk+-3.0 $(WEBKIT_PKG))
 PLATFORM_SRC := src/xplat_posix.c src/trash_posix.c src/pickdir_gtk.c src/appwin_gtk.c
 endif
@@ -65,11 +67,28 @@ assets:
 	$(PY) -c "import os; os.makedirs('build', exist_ok=True)"
 	$(PY) tools/embed_assets.py
 
-$(EXE): $(SRCS) $(RES)
-	$(CC) $(CFLAGS) $(CPPFLAGS) $(HARDEN) -Ithird_party $(SRCS) $(RES) $(LDFLAGS) -o $@ $(LDLIBS)
+# LTO（-flto）说明：跨模块内联对这种小函数密集的代码是零风险免费收益（编译/链接两头都要带）；
+# 刻意不加 -march=native——产物要分发给别人的，按本机指令集编译会在别人的机器上非法指令。
+# 增量编译：每源文件一个 .o（-MMD 依赖文件让头文件改动也正确触发重编），改一个文件只重编
+# 那一个——全量重编 1.7 万行的时代改一行 webserver.c 也要整编一遍。基名各不相同
+#（xplat_win/xplat_posix、appwin/appwin_gtk/appwin_mac…），build/ 下平铺不会撞名。
+OBJS := $(addprefix build/,$(notdir $(SRCS)))
+OBJS := $(OBJS:.c=.o)
+OBJS := $(OBJS:.m=.o)
+
+build/%.o: src/%.c
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(HARDEN) -Ithird_party -MMD -MP -c $< -o $@
+
+build/%.o: src/%.m
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(HARDEN) -Ithird_party -MMD -MP -c $< -o $@
+
+$(EXE): $(OBJS) $(RES)
+	$(CC) $(OBJS) $(RES) $(LDFLAGS) -o $@ $(LDLIBS)
 ifdef OS
 	$(OBJCOPY) --remove-section=.comment --remove-section=.note.gnu.gold-version $(EXE) || echo harden skipped
 endif
+
+-include $(OBJS:.o=.d)
 
 # Windows 的图标+版本资源（$(EXE) 把它当前置依赖，链接前自动先编它）
 ifdef OS
