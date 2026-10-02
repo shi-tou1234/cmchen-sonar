@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" style="font-family:'Microsoft YaHei'">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#F4EBD4"/>
+
+  <g id="p5-title" data-pptx-bounds="80 80 1120 70">
+    <text x="80" y="128" font-size="46" font-weight="bold" fill="#2A2114">我们不做清理器</text>
+    <rect x="80" y="150" width="70" height="5" fill="#A97E24"/>
+  </g>
+
+  <g id="p5-contrast" data-pptx-bounds="80 182 1120 150">
+    <rect x="80" y="182" width="520" height="146" rx="14" fill="#EADFC0"/>
+    <text x="110" y="222" font-size="22" font-weight="bold" fill="#B4503C"><tspan x="110" dy="0">清理软件的逻辑</tspan><tspan x="110" dy="42" font-size="22" fill="#3D3323">我替你决定删什么。</tspan>
+<tspan x="110" dy="42" font-size="22" fill="#3D3323">你只有“同意”和“拒绝”两个选项。</tspan>
+</text>
+
+    <rect x="660" y="182" width="540" height="146" rx="14" fill="#2A2114"/>
+    <text x="690" y="222" font-size="22" font-weight="bold" fill="#A97E24"><tspan x="690" dy="0">我们的逻辑（空间分析师）</tspan><tspan x="690" dy="42" font-size="22" fill="#FBF6E6">账本摊给你看，每个数字可追问。</tspan>
+<tspan x="690" dy="42" font-size="22" fill="#FBF6E6">删不删、删哪一笔，永远是你自己点。</tspan>
+</text>
+  </g>
+
+  <g id="p5-rules" data-pptx-bounds="80 352 1120 262">
+    <rect x="80" y="352" width="1120" height="42" fill="#EADFC0"/>
+    <text x="100" y="380" font-size="20" font-weight="bold" fill="#2A2114">三条铁规矩</text>
+    <text x="440" y="380" font-size="20" font-weight="bold" fill="#2A2114">落在哪里</text>
+    <text x="820" y="380" font-size="20" font-weight="bold" fill="#2A2114">怎么保证</text>
+
+    <rect x="80" y="394" width="1120" height="72" fill="#FBF6E6"/>
+    <text x="100" y="424" font-size="19" font-weight="bold" fill="#2A2114"><tspan x="100" dy="0">一、程序永远不碰你的数据</tspan><tspan x="100" dy="30" font-size="19" fill="#3D3323">只读、只算、只展示</tspan>
+</text>
+    <text x="440" y="424" font-size="19" fill="#3D3323"><tspan x="440" dy="0">代码里根本没有“永久删除”这个动作；</tspan><tspan x="440" dy="30" font-size="19" fill="#3D3323">所有删除一律走系统回收站，能捞回来</tspan>
+</text>
+    <text x="820" y="439" font-size="19" fill="#3D3323">红线上有守卫，越线就报红</text>
+
+    <rect x="80" y="466" width="1120" height="72" fill="#F4EBD4"/>
+    <text x="100" y="496" font-size="19" font-weight="bold" fill="#2A2114"><tspan x="100" dy="0">二、每个数字都要能点开看证据</tspan><tspan x="100" dy="30" font-size="19" fill="#3D3323">界面说的每一处占用</tspan>
+</text>
+    <text x="440" y="496" font-size="19" fill="#3D3323"><tspan x="440" dy="0">说这里占 674KB，就必须能列出</tspan><tspan x="440" dy="30" font-size="19" fill="#3D3323">具体是哪几个文件夹里的哪几个文件</tspan>
+</text>
+    <text x="820" y="511" font-size="19" fill="#3D3323">不允许追问的数字＝不可信的数字</text>
+
+    <rect x="80" y="538" width="1120" height="72" fill="#FBF6E6"/>
+    <text x="100" y="568" font-size="19" font-weight="bold" fill="#2A2114"><tspan x="100" dy="0">三、宁可少报，绝不报错</tspan><tspan x="100" dy="30" font-size="19" fill="#3D3323">找重复文件</tspan>
+</text>
+    <text x="440" y="568" font-size="19" fill="#3D3323"><tspan x="440" dy="0">只报“有把握”的组：三级筛选</tspan><tspan x="440" dy="30" font-size="19" fill="#3D3323">大小 → 抽样 → 全量，拿不准不算</tspan>
+</text>
+    <text x="820" y="583" font-size="19" fill="#3D3323">误报比漏报可怕得多</text>
+
+    <line x1="80" y1="352" x2="80" y2="610" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="1200" y1="352" x2="1200" y2="610" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="420" y1="352" x2="420" y2="610" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="800" y1="352" x2="800" y2="610" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="80" y1="610" x2="1200" y2="610" stroke="#D6C8A4" stroke-width="1"/>
+  </g>
+
+  <g id="p5-note" data-pptx-bounds="80 630 1120 60">
+    <text x="80" y="664" font-size="22" fill="#3D3323">这三条不是口号，是后面每一处技术选择的判据——讲技术的时候我会挨个对回来。</text>
+  </g>
+</svg>

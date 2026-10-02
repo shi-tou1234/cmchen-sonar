@@ -1,0 +1,1100 @@
+
+=== 2026-10-02T12:00:39.706Z NOTE id=cfe06b1e3501 ===
+Project initialized: profile=default; path=D:\项目\作业\数据结构设计\projects\sonar_defense_20261002
+
+=== 2026-10-02T12:01:04.024Z PYTHON run=3d17aae2bdf9 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/project_manager.py", "import-sources", "projects/sonar_defense_20261002", "docs/答辩发言稿.md"]
+stdout:
+  [OK] Imported sources into: projects/sonar_defense_20261002
+=== 2026-10-02T12:01:04.575Z END run=3d17aae2bdf9 elapsed_ms=551 output_lines=5 retained=1 omitted=4 ===
+
+=== 2026-10-02T12:10:59.233Z PYTHON run=d8ff7c31f4b1 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/project_manager.py", "validate", "projects/sonar_defense_20261002"]
+stdout:
+  [WARN]
+  [OK] Project structure is valid, with warnings.
+=== 2026-10-02T12:10:59.878Z END run=d8ff7c31f4b1 elapsed_ms=644 output_lines=7 retained=2 omitted=5 ===
+
+=== 2026-10-02T12:12:40.314Z PYTHON run=3544674500aa ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "first", "--json"]
+stdout:
+  [ERROR] Unsupported quality-check stage: first
+=== 2026-10-02T12:12:41.054Z END run=3544674500aa elapsed_ms=740 output_lines=1 retained=1 omitted=0 ===
+
+=== 2026-10-02T12:13:30.941Z PYTHON run=da0b9b6f6c19 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "first-page", "--format", "ppt169"]
+stdout:
+  [ERROR] 01_cover.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] spec_lock typography sizes must be positive finite unitless px values; found cover_title: 72px, page_title: 46px, section_title: 44px, subtitle: 30px, lead: 32px (+4 more).
+  [SUMMARY] Check Summary
+  Total files: 1
+    [OK] Fully passed: 0 (0%)
+    [WARN] With warnings: 0 (0%)
+    [ERROR] With errors: 2 (100%)
+  Provenance categories:
+    blocking: 2          hard findings; gate also requires exit 0
+    introduced: 0        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 1 | text: 7 | images: 0 | icons: 0
+    Geometry: SVG elements 9 | native presets 0 | page-frame elements 2 | marker uses 0
+    Native objects: charts 0 | tables 0 | formulas 0
+    Presets: (none)
+  Issue categories:
+    Other: 1
+  [OK] spec_lock anchor comparison: no additional contextual colors/fonts or out-of-band font sizes
+    [ERROR] Master export requires spec_lock.md typography rows: title
+    1. XML well-formedness: write typography as raw Unicode (—, ©, →, NBSP); escape XML reserved chars as &amp; &lt; &gt; &quot; &apos; — never use HTML named entities like &nbsp; &mdash; &copy;
+    2. viewBox issues: root viewBox is the canvas authority (see references/canvas-formats.md)
+    3. Paint recommendation: generated SVG prefers uppercase #RRGGBB plus channel-specific opacity; compatible alternatives remain non-blocking
+    4. foreignObject: Use <text> + <tspan> for manual line breaks
+=== 2026-10-02T12:13:31.746Z END run=da0b9b6f6c19 elapsed_ms=805 output_lines=33 retained=26 omitted=7 ===
+
+=== 2026-10-02T12:14:07.720Z PYTHON run=2327bf7134d8 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "first-page", "--format", "ppt169"]
+stdout:
+  [ERROR] 01_cover.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] spec_lock typography sizes must be positive finite unitless px values; found cover_title: 72px, title: 46px, page_title: 46px, section_title: 44px, subtitle: 30px (+5 more).
+  [SUMMARY] Check Summary
+  Total files: 1
+    [OK] Fully passed: 0 (0%)
+    [WARN] With warnings: 0 (0%)
+    [ERROR] With errors: 2 (100%)
+  Provenance categories:
+    blocking: 2          hard findings; gate also requires exit 0
+    introduced: 0        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 1 | text: 7 | images: 0 | icons: 0
+    Geometry: SVG elements 9 | native presets 0 | page-frame elements 2 | marker uses 0
+    Native objects: charts 0 | tables 0 | formulas 0
+    Presets: (none)
+  Issue categories:
+    Other: 1
+  [OK] spec_lock anchor comparison: no additional contextual colors/fonts or out-of-band font sizes
+    [ERROR] spec_lock.md typography title must be a numeric px value: '46px'
+    1. XML well-formedness: write typography as raw Unicode (—, ©, →, NBSP); escape XML reserved chars as &amp; &lt; &gt; &quot; &apos; — never use HTML named entities like &nbsp; &mdash; &copy;
+    2. viewBox issues: root viewBox is the canvas authority (see references/canvas-formats.md)
+    3. Paint recommendation: generated SVG prefers uppercase #RRGGBB plus channel-specific opacity; compatible alternatives remain non-blocking
+    4. foreignObject: Use <text> + <tspan> for manual line breaks
+=== 2026-10-02T12:14:08.507Z END run=2327bf7134d8 elapsed_ms=787 output_lines=33 retained=26 omitted=7 ===
+
+=== 2026-10-02T12:14:54.993Z PYTHON run=a4511a883e2e ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "first-page", "--format", "ppt169"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [SUMMARY] Check Summary
+  Total files: 1
+    [OK] Fully passed: 1 (100%)
+    [WARN] With warnings: 0 (0%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 0        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 1 | text: 7 | images: 0 | icons: 0
+    Geometry: SVG elements 9 | native presets 0 | page-frame elements 2 | marker uses 0
+=== 2026-10-02T12:14:55.791Z END run=a4511a883e2e elapsed_ms=797 output_lines=21 retained=14 omitted=7 ===
+
+=== 2026-10-02T12:19:13.871Z PYTHON run=46e7ac339d2a ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "final", "--format", "ppt169"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [WARN] 03_problem.svg - Passed (with warnings)
+     [WARN] <text> (x=100, y=424; text='我点了那个按钮，桌面文件、课程资料，全没…') exceeds <g id="p3-conflict"> data-pptx-bounds on the vertical axis: content (100.0, 398.5)-(760.0, 434.5), container (100.0, 230.0)-(1180.0, 430.0), overflow horizontal 0.0%, vertical 2.2%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 1 paragraph-like line run(s) split across sibling <text> elements (<g id="p3-other"> x=748.0, y=524.0..600.0, 3 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [ERROR] 05_explicit_stack.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=350, y=560; text='目录套目录 = 父子关系 = 一棵树') exceeds <g id="p5-tree"> data-pptx-bounds on the horizontal axis: content (350.0, 541.3)-(664.6, 567.7), container (110.0, 220.0)-(590.0, 620.0), overflow horizontal 15.5%, vertical 0.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=350, y=596; text='每个节点存：名字 / 大小 / 父节点') exceeds <g id="p5-tree"> data-pptx-bounds on the horizontal axis: content (350.0, 577.3)-(686.6, 603.7), container (110.0, 220.0)-(590.0, 620.0), overflow horizontal 20.1%, vertical 0.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=660, y=648; text='是我们代码里注释最长的一段。') exceeds <g id="p5-bottom"> data-pptx-bounds on the vertical axis: content (660.0, 629.3)-(968.0, 655.7), container (660.0, 570.0)-(1180.0, 650.0), overflow horizontal 0.0%, vertical 7.1%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] <text> (x=120, y=504; text='课程') exceeds <g id="p5-tree"> data-pptx-bounds on the horizontal axis: content (102.0, 488.7)-(138.0, 510.3), container (110.0, 220.0)-(590.0, 620.0), overflow horizontal 1.7%, vertical 0.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 4 paragraph-like line run(s) split across sibling <text> elements (<g id="p5-tree"> x=350.0, y=560.0..596.0, 2 lines; <g id="p5-compare"> x=690.0, y=262.0..304.0, 2 lines; <g id="p5-compare"> x=690.0, y=422.0..464.0, 2 lines; +1 more). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [OK] 06_funnel.svg - Passed
+     viewBox: 0 0 1280 720
+  [ERROR] 07_treemap.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=370, y=656; text='每个文件夹画成一个矩形') exceeds <g id="p7-treemap"> data-pptx-bounds on the vertical axis: content (370.0, 637.3)-(612.0, 663.7), container (110.0, 220.0)-(630.0, 620.0), overflow horizontal 0.0%, vertical 10.9%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=370, y=692; text='面积正比于它占用的空间') exceeds <g id="p7-treemap"> data-pptx-bounds on the vertical axis: content (370.0, 673.3)-(612.0, 699.7), container (110.0, 220.0)-(630.0, 620.0), overflow horizontal 0.0%, vertical 19.9%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 4 paragraph-like line run(s) split across sibling <text> elements (<g id="p7-treemap"> x=370.0, y=656.0..692.0, 2 lines; <g id="p7-points"> x=700.0, y=300.0..336.0, 2 lines; <g id="p7-points"> x=700.0, y=386.0..422.0, 2 lines; +1 more). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [ERROR] 08_topk.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=110, y=456; text='容量为 10 的小顶堆，扫一遍就够') exceeds <g id="p8-hero"> data-pptx-bounds on the vertical axis: content (110.0, 430.5)-(551.0, 466.5), container (110.0, 240.0)-(670.0, 440.0), overflow horizontal 0.0%, vertical 13.2%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] <text> (x=740, y=534; text='不需要把所有文件都排序') exceeds <g id="p8-heap"> data-pptx-bounds on the vertical axis: content (740.0, 515.3)-(982.0, 541.7), container (740.0, 240.0)-(1180.0, 540.0), overflow horizontal 0.0%, vertical 0.6%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 1 paragraph-like line run(s) split across sibling <text> elements (<g id="p8-heap"> x=740.0, y=500.0..534.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [WARN] 09_lesson_measure.svg - Passed (with warnings)
+     viewBox: 0 0 1280 720
+     [WARN] Detected 4 paragraph-like line run(s) split across sibling <text> elements (<g id="p9-thought"> x=130.0, y=344.0..380.0, 2 lines; <g id="p9-thought"> x=690.0, y=262.0..304.0, 2 lines; <g id="p9-number-1"> x=320.0, y=614.0..648.0, 2 lines; +1 more). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [SUMMARY] Check Summary
+  Total files: 12
+    [OK] Fully passed: 5 (41%)
+    [WARN] With warnings: 4 (33%)
+    [ERROR] With errors: 3 (25%)
+  Provenance categories:
+    blocking: 6          hard findings; gate also requires exit 0
+    introduced: 11       advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 12 | text: 163 | images: 0 | icons: 0
+    Geometry: SVG elements 89 | native presets 0 | page-frame elements 14 | marker uses 0
+=== 2026-10-02T12:19:14.772Z END run=46e7ac339d2a elapsed_ms=901 output_lines=72 retained=39 omitted=33 ===
+
+=== 2026-10-02T12:19:43.022Z PYTHON run=b3dad134f41b ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "final", "--format", "ppt169"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [WARN] 03_problem.svg - Passed (with warnings)
+     [WARN] <text> (x=100, y=424; text='我点了那个按钮，桌面文件、课程资料，全没…') exceeds <g id="p3-conflict"> data-pptx-bounds on the vertical axis: content (100.0, 398.5)-(760.0, 434.5), container (100.0, 230.0)-(1180.0, 430.0), overflow horizontal 0.0%, vertical 2.2%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 1 paragraph-like line run(s) split across sibling <text> elements (<g id="p3-other"> x=748.0, y=524.0..600.0, 3 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [ERROR] 05_explicit_stack.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=350, y=560; text='目录套目录 = 父子关系 = 一棵树') exceeds <g id="p5-tree"> data-pptx-bounds on the horizontal axis: content (350.0, 541.3)-(664.6, 567.7), container (110.0, 220.0)-(590.0, 620.0), overflow horizontal 15.5%, vertical 0.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=350, y=596; text='每个节点存：名字 / 大小 / 父节点') exceeds <g id="p5-tree"> data-pptx-bounds on the horizontal axis: content (350.0, 577.3)-(686.6, 603.7), container (110.0, 220.0)-(590.0, 620.0), overflow horizontal 20.1%, vertical 0.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=660, y=648; text='是我们代码里注释最长的一段。') exceeds <g id="p5-bottom"> data-pptx-bounds on the vertical axis: content (660.0, 629.3)-(968.0, 655.7), container (660.0, 570.0)-(1180.0, 650.0), overflow horizontal 0.0%, vertical 7.1%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] <text> (x=120, y=504; text='课程') exceeds <g id="p5-tree"> data-pptx-bounds on the horizontal axis: content (102.0, 488.7)-(138.0, 510.3), container (110.0, 220.0)-(590.0, 620.0), overflow horizontal 1.7%, vertical 0.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 4 paragraph-like line run(s) split across sibling <text> elements (<g id="p5-tree"> x=350.0, y=560.0..596.0, 2 lines; <g id="p5-compare"> x=690.0, y=262.0..304.0, 2 lines; <g id="p5-compare"> x=690.0, y=422.0..464.0, 2 lines; +1 more). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [OK] 06_funnel.svg - Passed
+     viewBox: 0 0 1280 720
+  [ERROR] 07_treemap.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=370, y=656; text='每个文件夹画成一个矩形') exceeds <g id="p7-treemap"> data-pptx-bounds on the vertical axis: content (370.0, 637.3)-(612.0, 663.7), container (110.0, 220.0)-(630.0, 620.0), overflow horizontal 0.0%, vertical 10.9%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=370, y=692; text='面积正比于它占用的空间') exceeds <g id="p7-treemap"> data-pptx-bounds on the vertical axis: content (370.0, 673.3)-(612.0, 699.7), container (110.0, 220.0)-(630.0, 620.0), overflow horizontal 0.0%, vertical 19.9%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 4 paragraph-like line run(s) split across sibling <text> elements (<g id="p7-treemap"> x=370.0, y=656.0..692.0, 2 lines; <g id="p7-points"> x=700.0, y=300.0..336.0, 2 lines; <g id="p7-points"> x=700.0, y=386.0..422.0, 2 lines; +1 more). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [ERROR] 08_topk.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=110, y=456; text='容量为 10 的小顶堆，扫一遍就够') exceeds <g id="p8-hero"> data-pptx-bounds on the vertical axis: content (110.0, 430.5)-(551.0, 466.5), container (110.0, 240.0)-(670.0, 440.0), overflow horizontal 0.0%, vertical 13.2%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] <text> (x=740, y=534; text='不需要把所有文件都排序') exceeds <g id="p8-heap"> data-pptx-bounds on the vertical axis: content (740.0, 515.3)-(982.0, 541.7), container (740.0, 240.0)-(1180.0, 540.0), overflow horizontal 0.0%, vertical 0.6%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 1 paragraph-like line run(s) split across sibling <text> elements (<g id="p8-heap"> x=740.0, y=500.0..534.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [WARN] 09_lesson_measure.svg - Passed (with warnings)
+     viewBox: 0 0 1280 720
+     [WARN] Detected 4 paragraph-like line run(s) split across sibling <text> elements (<g id="p9-thought"> x=130.0, y=344.0..380.0, 2 lines; <g id="p9-thought"> x=690.0, y=262.0..304.0, 2 lines; <g id="p9-number-1"> x=320.0, y=614.0..648.0, 2 lines; +1 more). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [SUMMARY] Check Summary
+  Total files: 12
+    [OK] Fully passed: 5 (41%)
+    [WARN] With warnings: 4 (33%)
+    [ERROR] With errors: 3 (25%)
+  Provenance categories:
+    blocking: 6          hard findings; gate also requires exit 0
+    introduced: 11       advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 12 | text: 163 | images: 0 | icons: 0
+    Geometry: SVG elements 89 | native presets 0 | page-frame elements 14 | marker uses 0
+=== 2026-10-02T12:19:43.893Z END run=b3dad134f41b elapsed_ms=871 output_lines=72 retained=39 omitted=33 ===
+
+=== 2026-10-02T12:21:17.549Z PYTHON run=73218cac8c0b ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "final", "--format", "ppt169"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [WARN] 03_problem.svg - Passed (with warnings)
+     [WARN] <text> (x=100, y=424; text='我点了那个按钮，桌面文件、课程资料，全没…') exceeds <g id="p3-conflict"> data-pptx-bounds on the vertical axis: content (100.0, 398.5)-(760.0, 434.5), container (100.0, 230.0)-(1180.0, 430.0), overflow horizontal 0.0%, vertical 2.2%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 1 paragraph-like line run(s) split across sibling <text> elements (<g id="p3-other"> x=748.0, y=524.0..600.0, 3 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [WARN] 05_explicit_stack.svg - Passed (with warnings)
+  [SUMMARY] Check Summary
+  Total files: 12
+    [OK] Fully passed: 5 (41%)
+    [WARN] With warnings: 7 (58%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 11       advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 12 | text: 155 | images: 0 | icons: 0
+    Geometry: SVG elements 89 | native presets 0 | page-frame elements 14 | marker uses 0
+=== 2026-10-02T12:21:18.426Z END run=73218cac8c0b elapsed_ms=877 output_lines=64 retained=18 omitted=46 ===
+
+=== 2026-10-02T12:21:35.993Z PYTHON run=eb07119c7585 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "final", "--format", "ppt169"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [WARN] 03_problem.svg - Passed (with warnings)
+     [WARN] <text> (x=100, y=424; text='我点了那个按钮，桌面文件、课程资料，全没…') exceeds <g id="p3-conflict"> data-pptx-bounds on the vertical axis: content (100.0, 398.5)-(760.0, 434.5), container (100.0, 230.0)-(1180.0, 430.0), overflow horizontal 0.0%, vertical 2.2%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 1 paragraph-like line run(s) split across sibling <text> elements (<g id="p3-other"> x=748.0, y=524.0..600.0, 3 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [WARN] 05_explicit_stack.svg - Passed (with warnings)
+  [SUMMARY] Check Summary
+  Total files: 12
+    [OK] Fully passed: 5 (41%)
+    [WARN] With warnings: 7 (58%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 11       advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 12 | text: 155 | images: 0 | icons: 0
+    Geometry: SVG elements 89 | native presets 0 | page-frame elements 14 | marker uses 0
+=== 2026-10-02T12:21:36.886Z END run=eb07119c7585 elapsed_ms=893 output_lines=64 retained=18 omitted=46 ===
+
+=== 2026-10-02T12:22:21.040Z PYTHON run=cf5313c9d641 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "final", "--format", "ppt169"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [WARN] 03_problem.svg - Passed (with warnings)
+     [WARN] Cannot verify root viewBox bounds for visible text with unsupported or unresolved geometry: <text> (x=748, y=524; text='反过来更尴尬：有些软件扫描半天， 最后说…'); use supported explicit text positioning when page fit matters
+     [WARN] <text> (x=100, y=424; text='我点了那个按钮，桌面文件、课程资料，全没…') exceeds <g id="p3-conflict"> data-pptx-bounds on the vertical axis: content (100.0, 398.5)-(760.0, 434.5), container (100.0, 230.0)-(1180.0, 430.0), overflow horizontal 0.0%, vertical 2.2%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+  [WARN] 05_explicit_stack.svg - Passed (with warnings)
+  [SUMMARY] Check Summary
+  Total files: 12
+    [OK] Fully passed: 5 (41%)
+    [WARN] With warnings: 7 (58%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 10       advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 12 | text: 152 | images: 0 | icons: 0
+    Geometry: SVG elements 89 | native presets 0 | page-frame elements 14 | marker uses 0
+=== 2026-10-02T12:22:21.917Z END run=cf5313c9d641 elapsed_ms=877 output_lines=63 retained=18 omitted=45 ===
+
+=== 2026-10-02T12:25:08.420Z PYTHON run=0cc214fb6dfa ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/total_md_split.py", "projects/sonar_defense_20261002"]
+stdout:
+  [OK] SVG files and notes have one-to-one correspondence
+  [Done] Successfully generated 12/12 file(s)
+  [Done] Notes splitting complete
+=== 2026-10-02T12:25:08.434Z END run=0cc214fb6dfa elapsed_ms=14 output_lines=21 retained=3 omitted=18 ===
+
+=== 2026-10-02T12:25:53.586Z PYTHON run=fa189b2e92c7 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/finalize_svg.py", "projects/sonar_defense_20261002"]
+stdout:
+  [OK] Done!
+=== 2026-10-02T12:25:54.015Z END run=fa189b2e92c7 elapsed_ms=429 output_lines=12 retained=1 omitted=11 ===
+
+=== 2026-10-02T12:26:16.361Z PYTHON run=41b750807a92 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_to_pptx.py", "projects/sonar_defense_20261002"]
+stderr:
+  Error: default release export requires a passing final SVG quality report for the current svg_output/; found not-provided.
+  Run: python3 skills/ppt-master/scripts/svg_quality_checker.py "projects\sonar_defense_20261002" --stage final --json
+=== 2026-10-02T12:26:17.219Z END run=41b750807a92 elapsed_ms=858 output_lines=2 retained=2 omitted=0 ===
+
+=== 2026-10-02T12:26:44.053Z PYTHON run=a7b3f903fa1e ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "final", "--format", "ppt169", "--json"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [WARN] 03_problem.svg - Passed (with warnings)
+     [WARN] Cannot verify root viewBox bounds for visible text with unsupported or unresolved geometry: <text> (x=748, y=524; text='反过来更尴尬：有些软件扫描半天， 最后说…'); use supported explicit text positioning when page fit matters
+     [WARN] <text> (x=100, y=424; text='我点了那个按钮，桌面文件、课程资料，全没…') exceeds <g id="p3-conflict"> data-pptx-bounds on the vertical axis: content (100.0, 398.5)-(760.0, 434.5), container (100.0, 230.0)-(1180.0, 430.0), overflow horizontal 0.0%, vertical 2.2%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+  [WARN] 05_explicit_stack.svg - Passed (with warnings)
+  [SUMMARY] Check Summary
+  Total files: 12
+    [OK] Fully passed: 5 (41%)
+    [WARN] With warnings: 7 (58%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 10       advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 12 | text: 152 | images: 0 | icons: 0
+    Geometry: SVG elements 89 | native presets 0 | page-frame elements 14 | marker uses 0
+  [REPORT] JSON quality report exported: projects\sonar_defense_20261002\validation\svg_quality_report.json
+=== 2026-10-02T12:26:44.935Z END run=a7b3f903fa1e elapsed_ms=882 output_lines=64 retained=19 omitted=45 ===
+
+=== 2026-10-02T12:26:45.284Z PYTHON run=1c39292bc578 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_to_pptx.py", "projects/sonar_defense_20261002"]
+stderr:
+  Exception in thread Thread-1 (_readerthread):
+  Traceback (most recent call last):
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 1044, in _bootstrap_inner
+      self.run()
+      ~~~~~~~~^^
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 995, in run
+      self._target(*self._args, **self._kwargs)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+stdout:
+  [Done] Saved: projects\sonar_defense_20261002\exports\sonar_defense_20261002_202646.pptx
+    [POSTFLIGHT] status=passed-with-warnings quality_gate=passed slides=12 warning_categories=1
+    [POSTFLIGHT][WARNING] quality_introduced_warnings=10
+    [PPTX] projects\sonar_defense_20261002\exports\sonar_defense_20261002_202646.pptx
+    [REPORT] projects\sonar_defense_20261002\validation\sonar_defense_20261002_202646.report.json
+stderr-tail:
+      buffer.append(fh.read())
+                    ~~~~~~~^^
+    File "<frozen codecs>", line 325, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+=== 2026-10-02T12:26:46.577Z END run=1c39292bc578 elapsed_ms=1293 output_lines=64 retained=17 omitted=47 ===
+
+=== 2026-10-02T12:30:25.293Z PYTHON run=b73fdfd48535 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "final", "--format", "ppt169", "--json"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [WARN] 03_problem.svg - Passed (with warnings)
+     [WARN] Cannot verify root viewBox bounds for visible text with unsupported or unresolved geometry: <text> (x=748, y=524; text='反过来更尴尬：有些软件扫描半天， 最后说…'); use supported explicit text positioning when page fit matters
+  [WARN] 05_explicit_stack.svg - Passed (with warnings)
+     [WARN] Cannot verify root viewBox bounds for visible text with unsupported or unresolved geometry: <text> (x=350, y=560; text='目录套目录 = 父子关系 = 一棵树 每…'), <text> (x=690, y=262; text='递归：函数自己调自己 目录深到几万层 →…'), <text> (x=690, y=422; text='显式栈：自己维护一张待办清单 走到哪层记…'), +1 more; use supported explicit text positioning when page fit matters
+  [SUMMARY] Check Summary
+  Total files: 12
+    [OK] Fully passed: 5 (41%)
+    [WARN] With warnings: 7 (58%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 9        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 12 | text: 150 | images: 0 | icons: 0
+    Geometry: SVG elements 89 | native presets 0 | page-frame elements 14 | marker uses 0
+  [REPORT] JSON quality report exported: projects\sonar_defense_20261002\validation\svg_quality_report.json
+=== 2026-10-02T12:30:26.212Z END run=b73fdfd48535 elapsed_ms=919 output_lines=63 retained=19 omitted=44 ===
+
+=== 2026-10-02T12:30:26.518Z PYTHON run=9d622b99574f ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/finalize_svg.py", "projects/sonar_defense_20261002"]
+stdout:
+  [OK] Done!
+=== 2026-10-02T12:30:26.933Z END run=9d622b99574f elapsed_ms=414 output_lines=12 retained=1 omitted=11 ===
+
+=== 2026-10-02T12:30:27.300Z PYTHON run=7b0c0528e949 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_to_pptx.py", "projects/sonar_defense_20261002"]
+stderr:
+  Exception in thread Thread-1 (_readerthread):
+  Traceback (most recent call last):
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 1044, in _bootstrap_inner
+      self.run()
+      ~~~~~~~~^^
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 995, in run
+      self._target(*self._args, **self._kwargs)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+stdout:
+  [Done] Saved: projects\sonar_defense_20261002\exports\sonar_defense_20261002_203028.pptx
+    [POSTFLIGHT] status=passed-with-warnings quality_gate=passed slides=12 warning_categories=1
+    [POSTFLIGHT][WARNING] quality_introduced_warnings=9
+    [PPTX] projects\sonar_defense_20261002\exports\sonar_defense_20261002_203028.pptx
+    [REPORT] projects\sonar_defense_20261002\validation\sonar_defense_20261002_203028.report.json
+stderr-tail:
+      buffer.append(fh.read())
+                    ~~~~~~~^^
+    File "<frozen codecs>", line 325, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+=== 2026-10-02T12:30:28.615Z END run=7b0c0528e949 elapsed_ms=1314 output_lines=64 retained=17 omitted=47 ===
+
+=== 2026-10-02T12:32:32.710Z PYTHON run=1d7b3c59e6b5 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "final", "--format", "ppt169", "--json"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [WARN] 03_problem.svg - Passed (with warnings)
+     [WARN] Cannot verify root viewBox bounds for visible text with unsupported or unresolved geometry: <text> (x=748, y=524; text='反过来更尴尬：有些软件扫描半天， 最后说…'); use supported explicit text positioning when page fit matters
+  [WARN] 05_explicit_stack.svg - Passed (with warnings)
+     [WARN] Cannot verify root viewBox bounds for visible text with unsupported or unresolved geometry: <text> (x=350, y=560; text='目录套目录 = 父子关系 = 一棵树 每…'), <text> (x=690, y=262; text='递归：函数自己调自己 目录深到几万层 →…'), <text> (x=690, y=422; text='显式栈：自己维护一张待办清单 走到哪层记…'), +1 more; use supported explicit text positioning when page fit matters
+  [SUMMARY] Check Summary
+  Total files: 12
+    [OK] Fully passed: 5 (41%)
+    [WARN] With warnings: 7 (58%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 9        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 12 | text: 150 | images: 0 | icons: 0
+    Geometry: SVG elements 89 | native presets 0 | page-frame elements 14 | marker uses 0
+  [REPORT] JSON quality report exported: projects\sonar_defense_20261002\validation\svg_quality_report.json
+=== 2026-10-02T12:32:33.598Z END run=1d7b3c59e6b5 elapsed_ms=887 output_lines=63 retained=19 omitted=44 ===
+
+=== 2026-10-02T12:32:33.915Z PYTHON run=8fcd55b669cf ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/finalize_svg.py", "projects/sonar_defense_20261002"]
+stdout:
+  [OK] Done!
+=== 2026-10-02T12:32:34.337Z END run=8fcd55b669cf elapsed_ms=421 output_lines=12 retained=1 omitted=11 ===
+
+=== 2026-10-02T12:32:34.661Z PYTHON run=43bd7ebafecd ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_to_pptx.py", "projects/sonar_defense_20261002"]
+stderr:
+  Exception in thread Thread-1 (_readerthread):
+  Traceback (most recent call last):
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 1044, in _bootstrap_inner
+      self.run()
+      ~~~~~~~~^^
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 995, in run
+      self._target(*self._args, **self._kwargs)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+stdout:
+  [Done] Saved: projects\sonar_defense_20261002\exports\sonar_defense_20261002_203235.pptx
+    [POSTFLIGHT] status=passed-with-warnings quality_gate=passed slides=12 warning_categories=1
+    [POSTFLIGHT][WARNING] quality_introduced_warnings=9
+    [PPTX] projects\sonar_defense_20261002\exports\sonar_defense_20261002_203235.pptx
+    [REPORT] projects\sonar_defense_20261002\validation\sonar_defense_20261002_203235.report.json
+stderr-tail:
+      buffer.append(fh.read())
+                    ~~~~~~~^^
+    File "<frozen codecs>", line 325, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+=== 2026-10-02T12:32:35.946Z END run=43bd7ebafecd elapsed_ms=1285 output_lines=64 retained=17 omitted=47 ===
+
+=== 2026-10-02T14:04:08.372Z PYTHON run=86a938e25fc8 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--format", "ppt169"]
+stdout:
+  [WARN] 01_cover.svg - Passed (with warnings)
+     [WARN] Detected 1 paragraph-like line run(s) split across sibling <text> elements (<g id="cover-meta"> x=96.0, y=452.0..496.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [OK] 02_agenda.svg - Passed
+  [WARN] 05_stance.svg - Passed (with warnings)
+     [WARN] Detected 2 paragraph-like line run(s) split across sibling <text> elements (<g id="p5-rules"> x=440.0, y=496.0..526.0, 2 lines; <g id="p5-rules"> x=440.0, y=568.0..598.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [ERROR] 07_lights.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=540, y=592; text='删了会怎样 / 怎么删）永远跟着判定一起…') exceeds <g id="p7-note"> data-pptx-bounds on the vertical axis: content (540.0, 575.9)-(921.5, 598.6), container (540.0, 490.0)-(1200.0, 580.0), overflow horizontal 0.0%, vertical 20.7%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] <text> (x=1000, y=305; text='只提示，点开自己看一眼') exceeds <g id="p7-table"> data-pptx-bounds on the horizontal axis: content (1000.0, 288.9)-(1208.3, 311.6), container (540.0, 166.0)-(1200.0, 472.0), overflow horizontal 1.3%, vertical 0.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] <text> (x=1000, y=369; text='默认折叠，建议走正规途径') exceeds <g id="p7-table"> data-pptx-bounds on the horizontal axis: content (1000.0, 352.9)-(1227.2, 375.6), container (540.0, 166.0)-(1200.0, 472.0), overflow horizontal 4.1%, vertical 0.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 2 paragraph-like line run(s) split across sibling <text> elements (<g id="p7-note"> x=540.0, y=524.0..592.0, 3 lines; <g id="p7-warn"> x=100.0, y=634.0..664.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [WARN] 08_structures.svg - Passed (with warnings)
+  [ERROR] 09_stack.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=80, y=462; text='目录套目录＝父子关系＝一棵多叉树。') exceeds <g id="p9-tree"> data-pptx-bounds on the vertical axis: content (80.0, 445.9)-(401.9, 468.6), container (80.0, 160.0)-(640.0, 440.0), overflow horizontal 0.0%, vertical 10.2%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=80, y=496; text='节点住在一个大数组（arena）里，关系…') exceeds <g id="p9-tree"> data-pptx-bounds on the vertical axis: content (80.0, 479.9)-(529.7, 502.6), container (80.0, 160.0)-(640.0, 440.0), overflow horizontal 0.0%, vertical 22.4%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=80, y=530; text='名字 / 大小 / 父节点 / 第一个孩…') exceeds <g id="p9-tree"> data-pptx-bounds on the vertical axis: content (80.0, 513.9)-(507.9, 536.6), container (80.0, 160.0)-(640.0, 440.0), overflow horizontal 0.0%, vertical 34.5%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=80, y=564; text='一次分配、遍历连续、随手可整体落盘（快照…') exceeds <g id="p9-tree"> data-pptx-bounds on the vertical axis: content (80.0, 547.9)-(496.5, 570.6), container (80.0, 160.0)-(640.0, 440.0), overflow horizontal 0.0%, vertical 46.7%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] <text> (x=96, y=413; text='课程') exceeds <g id="p9-tree"> data-pptx-bounds on the horizontal axis: content (78.0, 397.7)-(114.0, 419.3), container (80.0, 160.0)-(640.0, 440.0), overflow horizontal 0.4%, vertical 0.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 6 paragraph-like line run(s) split across sibling <text> elements (<g id="p9-tree"> x=80.0, y=496.0..530.0, 2 lines; <g id="p9-table"> x=1010.0, y=306.0..334.0, 2 lines; <g id="p9-table"> x=1010.0, y=378.0..406.0, 2 lines; +3 more). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [ERROR] 10_funnel.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=80, y=660; text='硬链接（同一物理文件的多个名字）用「卷号…') exceeds <g id="p10-foot"> data-pptx-bounds on the vertical axis: content (80.0, 643.9)-(726.6, 666.6), container (80.0, 592.0)-(1200.0, 652.0), overflow horizontal 0.0%, vertical 24.4%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 4 paragraph-like line run(s) split across sibling <text> elements (<g id="p10-table"> x=220.0, y=392.0..420.0, 2 lines; <g id="p10-table"> x=220.0, y=462.0..490.0, 2 lines; <g id="p10-table"> x=550.0, y=462.0..490.0, 2 lines; +1 more). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [WARN] 11_treemap.svg - Passed (with warnings)
+     viewBox: 0 0 1280 720
+     [WARN] Detected 2 paragraph-like line run(s) split across sibling <text> elements (<g id="p11-steps"> x=560.0, y=226.0..322.0, 4 lines; <g id="p11-foot"> x=80.0, y=608.0..638.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [ERROR] 15_verification.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=104, y=668; text='09-18 · 52') exceeds <g id="p15-chart"> data-pptx-bounds on the vertical axis: content (104.0, 652.7)-(194.0, 674.3), container (80.0, 396.0)-(1200.0, 626.0), overflow horizontal 0.0%, vertical 21.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=1030, y=668; text='09-29 · 240') exceeds <g id="p15-chart"> data-pptx-bounds on the vertical axis: content (1030.0, 652.7)-(1134.9, 674.3), container (80.0, 396.0)-(1200.0, 626.0), overflow horizontal 0.0%, vertical 21.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=80, y=668; text='52') exceeds <g id="p15-chart"> data-pptx-bounds on the vertical axis: content (80.0, 652.7)-(99.8, 674.3), container (80.0, 396.0)-(1200.0, 626.0), overflow horizontal 0.0%, vertical 21.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=80, y=700; text='真删真复核：删进回收站 → 重扫磁盘 →…') exceeds <g id="p15-foot"> data-pptx-bounds on the vertical axis: content (80.0, 683.9)-(1034.2, 706.6), container (80.0, 636.0)-(1200.0, 696.0), overflow horizontal 0.0%, vertical 17.7%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+  [OK] 16_timeline.svg - Passed
+     viewBox: 0 0 1280 720
+  [OK] 17_models.svg - Passed
+     viewBox: 0 0 1280 720
+  [SUMMARY] Check Summary
+  Total files: 18
+    [OK] Fully passed: 6 (33%)
+    [WARN] With warnings: 8 (44%)
+    [ERROR] With errors: 4 (22%)
+  Provenance categories:
+    blocking: 10         hard findings; gate also requires exit 0
+    introduced: 15       advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 18 | text: 445 | images: 5 | icons: 0
+    Geometry: SVG elements 265 | native presets 0 | page-frame elements 20 | marker uses 0
+=== 2026-10-02T14:04:09.763Z END run=86a938e25fc8 elapsed_ms=1391 output_lines=89 retained=50 omitted=39 ===
+
+=== 2026-10-02T14:04:27.718Z PYTHON run=95ac40eb330c ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--format", "ppt169"]
+stdout:
+  [WARN] 01_cover.svg - Passed (with warnings)
+     [WARN] Detected 1 paragraph-like line run(s) split across sibling <text> elements (<g id="cover-meta"> x=96.0, y=452.0..496.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [OK] 02_agenda.svg - Passed
+  [WARN] 05_stance.svg - Passed (with warnings)
+     [WARN] Detected 2 paragraph-like line run(s) split across sibling <text> elements (<g id="p5-rules"> x=440.0, y=496.0..526.0, 2 lines; <g id="p5-rules"> x=440.0, y=568.0..598.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [ERROR] 07_lights.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=540, y=592; text='删了会怎样 / 怎么删）永远跟着判定一起…') exceeds <g id="p7-note"> data-pptx-bounds on the vertical axis: content (540.0, 575.9)-(921.5, 598.6), container (540.0, 490.0)-(1200.0, 580.0), overflow horizontal 0.0%, vertical 20.7%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] <text> (x=1000, y=305; text='只提示，点开自己看一眼') exceeds <g id="p7-table"> data-pptx-bounds on the horizontal axis: content (1000.0, 288.9)-(1208.3, 311.6), container (540.0, 166.0)-(1200.0, 472.0), overflow horizontal 1.3%, vertical 0.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] <text> (x=1000, y=369; text='默认折叠，建议走正规途径') exceeds <g id="p7-table"> data-pptx-bounds on the horizontal axis: content (1000.0, 352.9)-(1227.2, 375.6), container (540.0, 166.0)-(1200.0, 472.0), overflow horizontal 4.1%, vertical 0.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 2 paragraph-like line run(s) split across sibling <text> elements (<g id="p7-note"> x=540.0, y=524.0..592.0, 3 lines; <g id="p7-warn"> x=100.0, y=634.0..664.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [WARN] 08_structures.svg - Passed (with warnings)
+  [ERROR] 09_stack.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=80, y=462; text='目录套目录＝父子关系＝一棵多叉树。') exceeds <g id="p9-tree"> data-pptx-bounds on the vertical axis: content (80.0, 445.9)-(401.9, 468.6), container (80.0, 160.0)-(640.0, 440.0), overflow horizontal 0.0%, vertical 10.2%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=80, y=496; text='节点住在一个大数组（arena）里，关系…') exceeds <g id="p9-tree"> data-pptx-bounds on the vertical axis: content (80.0, 479.9)-(529.7, 502.6), container (80.0, 160.0)-(640.0, 440.0), overflow horizontal 0.0%, vertical 22.4%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=80, y=530; text='名字 / 大小 / 父节点 / 第一个孩…') exceeds <g id="p9-tree"> data-pptx-bounds on the vertical axis: content (80.0, 513.9)-(507.9, 536.6), container (80.0, 160.0)-(640.0, 440.0), overflow horizontal 0.0%, vertical 34.5%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=80, y=564; text='一次分配、遍历连续、随手可整体落盘（快照…') exceeds <g id="p9-tree"> data-pptx-bounds on the vertical axis: content (80.0, 547.9)-(496.5, 570.6), container (80.0, 160.0)-(640.0, 440.0), overflow horizontal 0.0%, vertical 46.7%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] <text> (x=96, y=413; text='课程') exceeds <g id="p9-tree"> data-pptx-bounds on the horizontal axis: content (78.0, 397.7)-(114.0, 419.3), container (80.0, 160.0)-(640.0, 440.0), overflow horizontal 0.4%, vertical 0.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 6 paragraph-like line run(s) split across sibling <text> elements (<g id="p9-tree"> x=80.0, y=496.0..530.0, 2 lines; <g id="p9-table"> x=1010.0, y=306.0..334.0, 2 lines; <g id="p9-table"> x=1010.0, y=378.0..406.0, 2 lines; +3 more). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [ERROR] 10_funnel.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=80, y=660; text='硬链接（同一物理文件的多个名字）用「卷号…') exceeds <g id="p10-foot"> data-pptx-bounds on the vertical axis: content (80.0, 643.9)-(726.6, 666.6), container (80.0, 592.0)-(1200.0, 652.0), overflow horizontal 0.0%, vertical 24.4%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 4 paragraph-like line run(s) split across sibling <text> elements (<g id="p10-table"> x=220.0, y=392.0..420.0, 2 lines; <g id="p10-table"> x=220.0, y=462.0..490.0, 2 lines; <g id="p10-table"> x=550.0, y=462.0..490.0, 2 lines; +1 more). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [WARN] 11_treemap.svg - Passed (with warnings)
+     viewBox: 0 0 1280 720
+     [WARN] Detected 2 paragraph-like line run(s) split across sibling <text> elements (<g id="p11-steps"> x=560.0, y=226.0..322.0, 4 lines; <g id="p11-foot"> x=80.0, y=608.0..638.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [ERROR] 15_verification.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=104, y=668; text='09-18 · 52') exceeds <g id="p15-chart"> data-pptx-bounds on the vertical axis: content (104.0, 652.7)-(194.0, 674.3), container (80.0, 396.0)-(1200.0, 626.0), overflow horizontal 0.0%, vertical 21.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=1030, y=668; text='09-29 · 240') exceeds <g id="p15-chart"> data-pptx-bounds on the vertical axis: content (1030.0, 652.7)-(1134.9, 674.3), container (80.0, 396.0)-(1200.0, 626.0), overflow horizontal 0.0%, vertical 21.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=80, y=668; text='52') exceeds <g id="p15-chart"> data-pptx-bounds on the vertical axis: content (80.0, 652.7)-(99.8, 674.3), container (80.0, 396.0)-(1200.0, 626.0), overflow horizontal 0.0%, vertical 21.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=80, y=700; text='真删真复核：删进回收站 → 重扫磁盘 →…') exceeds <g id="p15-foot"> data-pptx-bounds on the vertical axis: content (80.0, 683.9)-(1034.2, 706.6), container (80.0, 636.0)-(1200.0, 696.0), overflow horizontal 0.0%, vertical 17.7%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+  [OK] 16_timeline.svg - Passed
+     viewBox: 0 0 1280 720
+  [OK] 17_models.svg - Passed
+     viewBox: 0 0 1280 720
+  [SUMMARY] Check Summary
+  Total files: 18
+    [OK] Fully passed: 6 (33%)
+    [WARN] With warnings: 8 (44%)
+    [ERROR] With errors: 4 (22%)
+  Provenance categories:
+    blocking: 10         hard findings; gate also requires exit 0
+    introduced: 15       advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 18 | text: 445 | images: 5 | icons: 0
+    Geometry: SVG elements 265 | native presets 0 | page-frame elements 20 | marker uses 0
+=== 2026-10-02T14:04:29.085Z END run=95ac40eb330c elapsed_ms=1367 output_lines=89 retained=50 omitted=39 ===
+
+=== 2026-10-02T14:04:57.713Z PYTHON run=c50f9bffa2c4 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--format", "ppt169"]
+stdout:
+  [WARN] 01_cover.svg - Passed (with warnings)
+     [WARN] Detected 1 paragraph-like line run(s) split across sibling <text> elements (<g id="cover-meta"> x=96.0, y=452.0..496.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [OK] 02_agenda.svg - Passed
+  [WARN] 05_stance.svg - Passed (with warnings)
+     [WARN] Detected 2 paragraph-like line run(s) split across sibling <text> elements (<g id="p5-rules"> x=440.0, y=496.0..526.0, 2 lines; <g id="p5-rules"> x=440.0, y=568.0..598.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [ERROR] 07_lights.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=540, y=592; text='删了会怎样 / 怎么删）永远跟着判定一起…') exceeds <g id="p7-note"> data-pptx-bounds on the vertical axis: content (540.0, 575.9)-(921.5, 598.6), container (540.0, 490.0)-(1200.0, 580.0), overflow horizontal 0.0%, vertical 20.7%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] <text> (x=1000, y=305; text='只提示，点开自己看一眼') exceeds <g id="p7-table"> data-pptx-bounds on the horizontal axis: content (1000.0, 288.9)-(1208.3, 311.6), container (540.0, 166.0)-(1200.0, 472.0), overflow horizontal 1.3%, vertical 0.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] <text> (x=1000, y=369; text='默认折叠，建议走正规途径') exceeds <g id="p7-table"> data-pptx-bounds on the horizontal axis: content (1000.0, 352.9)-(1227.2, 375.6), container (540.0, 166.0)-(1200.0, 472.0), overflow horizontal 4.1%, vertical 0.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 2 paragraph-like line run(s) split across sibling <text> elements (<g id="p7-note"> x=540.0, y=524.0..592.0, 3 lines; <g id="p7-warn"> x=100.0, y=634.0..664.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [WARN] 08_structures.svg - Passed (with warnings)
+  [ERROR] 09_stack.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=80, y=462; text='目录套目录＝父子关系＝一棵多叉树。') exceeds <g id="p9-tree"> data-pptx-bounds on the vertical axis: content (80.0, 445.9)-(401.9, 468.6), container (80.0, 160.0)-(640.0, 440.0), overflow horizontal 0.0%, vertical 10.2%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=80, y=496; text='节点住在一个大数组（arena）里，关系…') exceeds <g id="p9-tree"> data-pptx-bounds on the vertical axis: content (80.0, 479.9)-(529.7, 502.6), container (80.0, 160.0)-(640.0, 440.0), overflow horizontal 0.0%, vertical 22.4%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=80, y=530; text='名字 / 大小 / 父节点 / 第一个孩…') exceeds <g id="p9-tree"> data-pptx-bounds on the vertical axis: content (80.0, 513.9)-(507.9, 536.6), container (80.0, 160.0)-(640.0, 440.0), overflow horizontal 0.0%, vertical 34.5%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=80, y=564; text='一次分配、遍历连续、随手可整体落盘（快照…') exceeds <g id="p9-tree"> data-pptx-bounds on the vertical axis: content (80.0, 547.9)-(496.5, 570.6), container (80.0, 160.0)-(640.0, 440.0), overflow horizontal 0.0%, vertical 46.7%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] <text> (x=96, y=413; text='课程') exceeds <g id="p9-tree"> data-pptx-bounds on the horizontal axis: content (78.0, 397.7)-(114.0, 419.3), container (80.0, 160.0)-(640.0, 440.0), overflow horizontal 0.4%, vertical 0.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 6 paragraph-like line run(s) split across sibling <text> elements (<g id="p9-tree"> x=80.0, y=496.0..530.0, 2 lines; <g id="p9-table"> x=1010.0, y=306.0..334.0, 2 lines; <g id="p9-table"> x=1010.0, y=378.0..406.0, 2 lines; +3 more). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [ERROR] 10_funnel.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=80, y=660; text='硬链接（同一物理文件的多个名字）用「卷号…') exceeds <g id="p10-foot"> data-pptx-bounds on the vertical axis: content (80.0, 643.9)-(726.6, 666.6), container (80.0, 592.0)-(1200.0, 652.0), overflow horizontal 0.0%, vertical 24.4%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [WARN] Detected 4 paragraph-like line run(s) split across sibling <text> elements (<g id="p10-table"> x=220.0, y=392.0..420.0, 2 lines; <g id="p10-table"> x=220.0, y=462.0..490.0, 2 lines; <g id="p10-table"> x=550.0, y=462.0..490.0, 2 lines; +1 more). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [WARN] 11_treemap.svg - Passed (with warnings)
+     viewBox: 0 0 1280 720
+     [WARN] Detected 2 paragraph-like line run(s) split across sibling <text> elements (<g id="p11-steps"> x=560.0, y=226.0..322.0, 4 lines; <g id="p11-foot"> x=80.0, y=608.0..638.0, 2 lines). If each run is one prose paragraph, combine it into one <text>: keep its first line as direct text and use direct <tspan> children with the parent x and positive relative dy values for later lines. An all-<tspan> form may start with dy="0". Keep semantically independent text frames separate.
+  [ERROR] 15_verification.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=104, y=668; text='09-18 · 52') exceeds <g id="p15-chart"> data-pptx-bounds on the vertical axis: content (104.0, 652.7)-(194.0, 674.3), container (80.0, 396.0)-(1200.0, 626.0), overflow horizontal 0.0%, vertical 21.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=1030, y=668; text='09-29 · 240') exceeds <g id="p15-chart"> data-pptx-bounds on the vertical axis: content (1030.0, 652.7)-(1134.9, 674.3), container (80.0, 396.0)-(1200.0, 626.0), overflow horizontal 0.0%, vertical 21.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=80, y=668; text='52') exceeds <g id="p15-chart"> data-pptx-bounds on the vertical axis: content (80.0, 652.7)-(99.8, 674.3), container (80.0, 396.0)-(1200.0, 626.0), overflow horizontal 0.0%, vertical 21.0%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+     [ERROR] <text> (x=80, y=700; text='真删真复核：删进回收站 → 重扫磁盘 →…') exceeds <g id="p15-foot"> data-pptx-bounds on the vertical axis: content (80.0, 683.9)-(1034.2, 706.6), container (80.0, 636.0)-(1200.0, 696.0), overflow horizontal 0.0%, vertical 17.7%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+  [OK] 16_timeline.svg - Passed
+     viewBox: 0 0 1280 720
+  [OK] 17_models.svg - Passed
+     viewBox: 0 0 1280 720
+  [SUMMARY] Check Summary
+  Total files: 18
+    [OK] Fully passed: 6 (33%)
+    [WARN] With warnings: 8 (44%)
+    [ERROR] With errors: 4 (22%)
+  Provenance categories:
+    blocking: 10         hard findings; gate also requires exit 0
+    introduced: 15       advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 18 | text: 445 | images: 5 | icons: 0
+    Geometry: SVG elements 265 | native presets 0 | page-frame elements 20 | marker uses 0
+=== 2026-10-02T14:04:59.052Z END run=c50f9bffa2c4 elapsed_ms=1339 output_lines=89 retained=50 omitted=39 ===
+
+=== 2026-10-02T14:06:59.614Z PYTHON run=0e16ba873fbf ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--format", "ppt169"]
+stdout:
+  [WARN] 01_cover.svg - Passed (with warnings)
+     [WARN] Cannot verify root viewBox bounds for visible text with unsupported or unresolved geometry: <text> (x=96, y=252; text='cmchen Sonar 看看磁盘被什么…'), <text> (x=96, y=452; text='汇报人：李铭晨 · 2511060124…'); use supported explicit text positioning when page fit matters
+  [OK] 02_agenda.svg - Passed
+  [WARN] 03_problem.svg - Passed (with warnings)
+     [WARN] Cannot verify root viewBox bounds for visible text with unsupported or unresolved geometry: <text> (x=80, y=252; text='只剩 8G，它说能清 12.7G 我点了…'); use supported explicit text positioning when page fit matters
+  [SUMMARY] Check Summary
+  Total files: 18
+    [OK] Fully passed: 4 (22%)
+    [WARN] With warnings: 14 (77%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 16       advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 18 | text: 346 | images: 5 | icons: 0
+    Geometry: SVG elements 265 | native presets 0 | page-frame elements 20 | marker uses 0
+=== 2026-10-02T14:07:00.914Z END run=0e16ba873fbf elapsed_ms=1300 output_lines=78 retained=18 omitted=60 ===
+
+=== 2026-10-02T14:10:01.823Z PYTHON run=9077ac43adc9 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--format", "ppt169"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [WARN] 08_structures.svg - Passed (with warnings)
+     [WARN] <text> (x=860, y=588; text='程序也分了四层：界面只显示、服务只传话、…') exceeds <g id="p8-note"> data-pptx-bounds on the vertical axis: content (860.0, 571.9)-(1125.1, 662.6), container (860.0, 556.0)-(1208.0, 660.0), overflow horizontal 0.0%, vertical 2.5%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+  [ERROR] 09_stack.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=80, y=450; text='目录套目录＝父子关系＝一棵多叉树；节点住…') exceeds <g id="p9-tree"> data-pptx-bounds on the vertical axis: content (80.0, 433.9)-(496.5, 520.6), container (56.0, 160.0)-(640.0, 452.0), overflow horizontal 0.0%, vertical 23.5%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+  [ERROR] 10_funnel.svg - Failed
+     viewBox: 0 0 1280 720
+     [ERROR] <text> (x=80, y=620; text='思想：读硬盘是整条链里最贵的动作——能不…') exceeds <g id="p10-foot"> data-pptx-bounds on the vertical axis: content (80.0, 603.9)-(480.4, 694.6), container (80.0, 588.0)-(790.0, 666.0), overflow horizontal 0.0%, vertical 36.7%; expand the root module bounds into available non-overlapping space; otherwise reflow the text
+  [OK] 11_treemap.svg - Passed
+     viewBox: 0 0 1280 720
+  [OK] 12_topk.svg - Passed
+     viewBox: 0 0 1280 720
+  [SUMMARY] Check Summary
+  Total files: 18
+    [OK] Fully passed: 15 (83%)
+    [WARN] With warnings: 1 (5%)
+    [ERROR] With errors: 2 (11%)
+  Provenance categories:
+    blocking: 2          hard findings; gate also requires exit 0
+    introduced: 1        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 18 | text: 346 | images: 5 | icons: 0
+    Geometry: SVG elements 265 | native presets 0 | page-frame elements 20 | marker uses 0
+=== 2026-10-02T14:10:03.159Z END run=9077ac43adc9 elapsed_ms=1336 output_lines=67 retained=26 omitted=41 ===
+
+=== 2026-10-02T14:11:19.150Z PYTHON run=a8ca93f02965 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--format", "ppt169"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [SUMMARY] Check Summary
+  Total files: 18
+    [OK] Fully passed: 18 (100%)
+    [WARN] With warnings: 0 (0%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 0        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 18 | text: 346 | images: 5 | icons: 0
+    Geometry: SVG elements 265 | native presets 0 | page-frame elements 20 | marker uses 0
+=== 2026-10-02T14:11:20.519Z END run=a8ca93f02965 elapsed_ms=1369 output_lines=56 retained=14 omitted=42 ===
+
+=== 2026-10-02T14:12:49.689Z PYTHON run=c3d9a46fa1ab ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/animation_config.py", "list-groups", "projects/sonar_defense_20261002"]
+=== 2026-10-02T14:12:49.803Z END run=c3d9a46fa1ab elapsed_ms=113 output_lines=18 retained=0 omitted=18 ===
+
+=== 2026-10-02T14:13:33.642Z PYTHON run=d18042863016 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/animation_config.py", "validate", "projects/sonar_defense_20261002"]
+stderr:
+  Error: animations.json slides["11_treemap"].groups["p11-warn"].effects[1] has unknown animation effect: emphasis_pulse; valid effects: entrance_appear, entrance_fly, entrance_blinds, entrance_box, entrance_checkerboard, entrance_circle, entrance_crawl, entrance_diamond, entrance_dissolve, entrance_fade, entrance_flash_once, entrance_peek, entrance_plus, entrance_random_bars, entrance_spiral, entrance_split, entrance_stretch, entrance_strips, entrance_swivel, entrance_wedge, entrance_wheel, entrance_wipe, entrance_zoom, entrance_random_effects, entrance_boomerang, entrance_bounce, entrance_color_reveal, entrance_credits, entrance_ease_in, entrance_float, entrance_grow_and_turn, entrance_light_speed, entrance_pinwheel, entrance_rise_up, entrance_swish, entrance_thin_line, entrance_unfold, entrance_whip, entrance_ascend, entrance_center_revolve, entrance_faded_swivel, entrance_descend, entrance_sling, entrance_spinner, entrance_stretchy, entrance_zip, entrance_arc_up, entrance_faded_zoom, entrance_glide, entrance_expand, entrance_flip, entrance_fold, entrance_3d_arrive, emphasis_shimmer, emphasis_change_fill_color, emphasis_change_font, emphasis_change_font_color, emphasis_change_font_size, emphasis_change_font_style, emphasis_grow_shrink, emphasis_change_line_color, emphasis_spin, emphasis_transparency, emphasis_bold_flash, emphasis_blast, emphasis_bold_reveal, emphasis_brush_on_color, emphasis_brush_on_underline, emphasis_color_blend, emphasis_color_wave, emphasis_complementary_color, emphasis_complementary_color2, emphasis_contrasting_color, emphasis_darken, emphasis_desaturate, emphasis_flash_bulb, emphasis_flicker, emphasis_grow_with_color, emphasis_lighten, emphasis_style_emphasis, emphasis_teeter, emphasis_vertical_grow, emphasis_wave, emphasis_3d_turntable, emphasis_3d_swing, emphasis_3d_jump_and_turn, path_circle, path_right_triangle, path_diamond, path_hexagon, path_5_point_star, path_crescent_moon, path_square, path_trapezoid, path_heart, path_octagon, path_6_point_star, path_football, path_equal_triangle, path_parallelogram, path_pentagon, path_4_point_star, path_8_point_star, path_teardrop, path_pointy_star, path_curved_square, path_curved_x, path_vertical_figure8, path_curvy_star, path_loopde_loop, path_buzzsaw, path_horizontal_figure8, path_peanut, path_figure8_four, path_neutron, path_swoosh, path_bean, path_plus, path_inverted_triangle, path_inverted_square, path_left, path_turn_right, path_arc_down, path_zigzag, path_s_curve2, path_sine_wave, path_bounce_left, path_down, path_turn_up, path_arc_up, path_heartbeat, path_spiral_right, path_wave, path_curvy_left, path_diagonal_down_right, path_turn_down, path_arc_left, path_funnel, path_spring, path_bounce_right, path_spiral_left, path_diagonal_up_right, path_turn_up_right, path_arc_right, path_s_curve1, path_decaying_wave, path_curvy_right, path_stairs_down, path_up, path_right, exit_appear, exit_fly, exit_blinds, exit_box, exit_checkerboard, exit_circle, exit_crawl, exit_diamond, exit_dissolve, exit_fade, exit_flash_once, exit_peek, exit_plus, exit_random_bars, exit_spiral, exit_split, exit_stretch, exit_strips, exit_swivel, exit_wedge, exit_wheel, exit_wipe, exit_zoom, exit_random_effects, exit_boomerang, exit_bounce, exit_color_reveal, exit_credits, exit_ease_in, exit_float, exit_grow_and_turn, exit_light_speed, exit_pinwheel, exit_rise_up, exit_swish, exit_thin_line, exit_unfold, exit_whip, exit_ascend, exit_center_revolve, exit_faded_swivel, exit_descend, exit_sling, exit_spinner, exit_stretchy, exit_zip, exit_arc_up, exit_faded_zoom, exit_glide, exit_expand, exit_flip, exit_fold, exit_3d_arrive, appear, fade, fly, fly_left, fly_right, fly_top, cut, zoom, wipe, wipe_left, wipe_right, wipe_up, wipe_down, split, blinds, checkerboard, dissolve, random_bars, peek, wheel, box, circle, diamond, plus, strips, wedge, stretch, expand, swivel, auto, mixed, random, none
+  Error: animations.json slides["11_treemap"].groups["p11-warn"].effects[1]: unknown animation effect 'emphasis_pulse'; valid effects: entrance_appear, entrance_fly, entrance_blinds, entrance_box, entrance_checkerboard, entrance_circle, entrance_crawl, entrance_diamond, entrance_dissolve, entrance_fade, entrance_flash_once, entrance_peek, entrance_plus, entrance_random_bars, entrance_spiral, entrance_split, entrance_stretch, entrance_strips, entrance_swivel, entrance_wedge, entrance_wheel, entrance_wipe, entrance_zoom, entrance_random_effects, entrance_boomerang, entrance_bounce, entrance_color_reveal, entrance_credits, entrance_ease_in, entrance_float, entrance_grow_and_turn, entrance_light_speed, entrance_pinwheel, entrance_rise_up, entrance_swish, entrance_thin_line, entrance_unfold, entrance_whip, entrance_ascend, entrance_center_revolve, entrance_faded_swivel, entrance_descend, entrance_sling, entrance_spinner, entrance_stretchy, entrance_zip, entrance_arc_up, entrance_faded_zoom, entrance_glide, entrance_expand, entrance_flip, entrance_fold, entrance_3d_arrive, emphasis_shimmer, emphasis_change_fill_color, emphasis_change_font, emphasis_change_font_color, emphasis_change_font_size, emphasis_change_font_style, emphasis_grow_shrink, emphasis_change_line_color, emphasis_spin, emphasis_transparency, emphasis_bold_flash, emphasis_blast, emphasis_bold_reveal, emphasis_brush_on_color, emphasis_brush_on_underline, emphasis_color_blend, emphasis_color_wave, emphasis_complementary_color, emphasis_complementary_color2, emphasis_contrasting_color, emphasis_darken, emphasis_desaturate, emphasis_flash_bulb, emphasis_flicker, emphasis_grow_with_color, emphasis_lighten, emphasis_style_emphasis, emphasis_teeter, emphasis_vertical_grow, emphasis_wave, emphasis_3d_turntable, emphasis_3d_swing, emphasis_3d_jump_and_turn, path_circle, path_right_triangle, path_diamond, path_hexagon, path_5_point_star, path_crescent_moon, path_square, path_trapezoid, path_heart, path_octagon, path_6_point_star, path_football, path_equal_triangle, path_parallelogram, path_pentagon, path_4_point_star, path_8_point_star, path_teardrop, path_pointy_star, path_curved_square, path_curved_x, path_vertical_figure8, path_curvy_star, path_loopde_loop, path_buzzsaw, path_horizontal_figure8, path_peanut, path_figure8_four, path_neutron, path_swoosh, path_bean, path_plus, path_inverted_triangle, path_inverted_square, path_left, path_turn_right, path_arc_down, path_zigzag, path_s_curve2, path_sine_wave, path_bounce_left, path_down, path_turn_up, path_arc_up, path_heartbeat, path_spiral_right, path_wave, path_curvy_left, path_diagonal_down_right, path_turn_down, path_arc_left, path_funnel, path_spring, path_bounce_right, path_spiral_left, path_diagonal_up_right, path_turn_up_right, path_arc_right, path_s_curve1, path_decaying_wave, path_curvy_right, path_stairs_down, path_up, path_right, exit_appear, exit_fly, exit_blinds, exit_box, exit_checkerboard, exit_circle, exit_crawl, exit_diamond, exit_dissolve, exit_fade, exit_flash_once, exit_peek, exit_plus, exit_random_bars, exit_spiral, exit_split, exit_stretch, exit_strips, exit_swivel, exit_wedge, exit_wheel, exit_wipe, exit_zoom, exit_random_effects, exit_boomerang, exit_bounce, exit_color_reveal, exit_credits, exit_ease_in, exit_float, exit_grow_and_turn, exit_light_speed, exit_pinwheel, exit_rise_up, exit_swish, exit_thin_line, exit_unfold, exit_whip, exit_ascend, exit_center_revolve, exit_faded_swivel, exit_descend, exit_sling, exit_spinner, exit_stretchy, exit_zip, exit_arc_up, exit_faded_zoom, exit_glide, exit_expand, exit_flip, exit_fold, exit_3d_arrive, appear, fade, fly, fly_left, fly_right, fly_top, cut, zoom, wipe, wipe_left, wipe_right, wipe_up, wipe_down, split, blinds, checkerboard, dissolve, random_bars, peek, wheel, box, circle, diamond, plus, strips, wedge, stretch, expand, swivel, auto, mixed, random, none
+  Error: animations.json slides["13_measure"].groups["p13-fig1"].effects[1] has unknown animation effect: emphasis_pulse; valid effects: entrance_appear, entrance_fly, entrance_blinds, entrance_box, entrance_checkerboard, entrance_circle, entrance_crawl, entrance_diamond, entrance_dissolve, entrance_fade, entrance_flash_once, entrance_peek, entrance_plus, entrance_random_bars, entrance_spiral, entrance_split, entrance_stretch, entrance_strips, entrance_swivel, entrance_wedge, entrance_wheel, entrance_wipe, entrance_zoom, entrance_random_effects, entrance_boomerang, entrance_bounce, entrance_color_reveal, entrance_credits, entrance_ease_in, entrance_float, entrance_grow_and_turn, entrance_light_speed, entrance_pinwheel, entrance_rise_up, entrance_swish, entrance_thin_line, entrance_unfold, entrance_whip, entrance_ascend, entrance_center_revolve, entrance_faded_swivel, entrance_descend, entrance_sling, entrance_spinner, entrance_stretchy, entrance_zip, entrance_arc_up, entrance_faded_zoom, entrance_glide, entrance_expand, entrance_flip, entrance_fold, entrance_3d_arrive, emphasis_shimmer, emphasis_change_fill_color, emphasis_change_font, emphasis_change_font_color, emphasis_change_font_size, emphasis_change_font_style, emphasis_grow_shrink, emphasis_change_line_color, emphasis_spin, emphasis_transparency, emphasis_bold_flash, emphasis_blast, emphasis_bold_reveal, emphasis_brush_on_color, emphasis_brush_on_underline, emphasis_color_blend, emphasis_color_wave, emphasis_complementary_color, emphasis_complementary_color2, emphasis_contrasting_color, emphasis_darken, emphasis_desaturate, emphasis_flash_bulb, emphasis_flicker, emphasis_grow_with_color, emphasis_lighten, emphasis_style_emphasis, emphasis_teeter, emphasis_vertical_grow, emphasis_wave, emphasis_3d_turntable, emphasis_3d_swing, emphasis_3d_jump_and_turn, path_circle, path_right_triangle, path_diamond, path_hexagon, path_5_point_star, path_crescent_moon, path_square, path_trapezoid, path_heart, path_octagon, path_6_point_star, path_football, path_equal_triangle, path_parallelogram, path_pentagon, path_4_point_star, path_8_point_star, path_teardrop, path_pointy_star, path_curved_square, path_curved_x, path_vertical_figure8, path_curvy_star, path_loopde_loop, path_buzzsaw, path_horizontal_figure8, path_peanut, path_figure8_four, path_neutron, path_swoosh, path_bean, path_plus, path_inverted_triangle, path_inverted_square, path_left, path_turn_right, path_arc_down, path_zigzag, path_s_curve2, path_sine_wave, path_bounce_left, path_down, path_turn_up, path_arc_up, path_heartbeat, path_spiral_right, path_wave, path_curvy_left, path_diagonal_down_right, path_turn_down, path_arc_left, path_funnel, path_spring, path_bounce_right, path_spiral_left, path_diagonal_up_right, path_turn_up_right, path_arc_right, path_s_curve1, path_decaying_wave, path_curvy_right, path_stairs_down, path_up, path_right, exit_appear, exit_fly, exit_blinds, exit_box, exit_checkerboard, exit_circle, exit_crawl, exit_diamond, exit_dissolve, exit_fade, exit_flash_once, exit_peek, exit_plus, exit_random_bars, exit_spiral, exit_split, exit_stretch, exit_strips, exit_swivel, exit_wedge, exit_wheel, exit_wipe, exit_zoom, exit_random_effects, exit_boomerang, exit_bounce, exit_color_reveal, exit_credits, exit_ease_in, exit_float, exit_grow_and_turn, exit_light_speed, exit_pinwheel, exit_rise_up, exit_swish, exit_thin_line, exit_unfold, exit_whip, exit_ascend, exit_center_revolve, exit_faded_swivel, exit_descend, exit_sling, exit_spinner, exit_stretchy, exit_zip, exit_arc_up, exit_faded_zoom, exit_glide, exit_expand, exit_flip, exit_fold, exit_3d_arrive, appear, fade, fly, fly_left, fly_right, fly_top, cut, zoom, wipe, wipe_left, wipe_right, wipe_up, wipe_down, split, blinds, checkerboard, dissolve, random_bars, peek, wheel, box, circle, diamond, plus, strips, wedge, stretch, expand, swivel, auto, mixed, random, none
+  Error: animations.json slides["13_measure"].groups["p13-fig1"].effects[1]: unknown animation effect 'emphasis_pulse'; valid effects: entrance_appear, entrance_fly, entrance_blinds, entrance_box, entrance_checkerboard, entrance_circle, entrance_crawl, entrance_diamond, entrance_dissolve, entrance_fade, entrance_flash_once, entrance_peek, entrance_plus, entrance_random_bars, entrance_spiral, entrance_split, entrance_stretch, entrance_strips, entrance_swivel, entrance_wedge, entrance_wheel, entrance_wipe, entrance_zoom, entrance_random_effects, entrance_boomerang, entrance_bounce, entrance_color_reveal, entrance_credits, entrance_ease_in, entrance_float, entrance_grow_and_turn, entrance_light_speed, entrance_pinwheel, entrance_rise_up, entrance_swish, entrance_thin_line, entrance_unfold, entrance_whip, entrance_ascend, entrance_center_revolve, entrance_faded_swivel, entrance_descend, entrance_sling, entrance_spinner, entrance_stretchy, entrance_zip, entrance_arc_up, entrance_faded_zoom, entrance_glide, entrance_expand, entrance_flip, entrance_fold, entrance_3d_arrive, emphasis_shimmer, emphasis_change_fill_color, emphasis_change_font, emphasis_change_font_color, emphasis_change_font_size, emphasis_change_font_style, emphasis_grow_shrink, emphasis_change_line_color, emphasis_spin, emphasis_transparency, emphasis_bold_flash, emphasis_blast, emphasis_bold_reveal, emphasis_brush_on_color, emphasis_brush_on_underline, emphasis_color_blend, emphasis_color_wave, emphasis_complementary_color, emphasis_complementary_color2, emphasis_contrasting_color, emphasis_darken, emphasis_desaturate, emphasis_flash_bulb, emphasis_flicker, emphasis_grow_with_color, emphasis_lighten, emphasis_style_emphasis, emphasis_teeter, emphasis_vertical_grow, emphasis_wave, emphasis_3d_turntable, emphasis_3d_swing, emphasis_3d_jump_and_turn, path_circle, path_right_triangle, path_diamond, path_hexagon, path_5_point_star, path_crescent_moon, path_square, path_trapezoid, path_heart, path_octagon, path_6_point_star, path_football, path_equal_triangle, path_parallelogram, path_pentagon, path_4_point_star, path_8_point_star, path_teardrop, path_pointy_star, path_curved_square, path_curved_x, path_vertical_figure8, path_curvy_star, path_loopde_loop, path_buzzsaw, path_horizontal_figure8, path_peanut, path_figure8_four, path_neutron, path_swoosh, path_bean, path_plus, path_inverted_triangle, path_inverted_square, path_left, path_turn_right, path_arc_down, path_zigzag, path_s_curve2, path_sine_wave, path_bounce_left, path_down, path_turn_up, path_arc_up, path_heartbeat, path_spiral_right, path_wave, path_curvy_left, path_diagonal_down_right, path_turn_down, path_arc_left, path_funnel, path_spring, path_bounce_right, path_spiral_left, path_diagonal_up_right, path_turn_up_right, path_arc_right, path_s_curve1, path_decaying_wave, path_curvy_right, path_stairs_down, path_up, path_right, exit_appear, exit_fly, exit_blinds, exit_box, exit_checkerboard, exit_circle, exit_crawl, exit_diamond, exit_dissolve, exit_fade, exit_flash_once, exit_peek, exit_plus, exit_random_bars, exit_spiral, exit_split, exit_stretch, exit_strips, exit_swivel, exit_wedge, exit_wheel, exit_wipe, exit_zoom, exit_random_effects, exit_boomerang, exit_bounce, exit_color_reveal, exit_credits, exit_ease_in, exit_float, exit_grow_and_turn, exit_light_speed, exit_pinwheel, exit_rise_up, exit_swish, exit_thin_line, exit_unfold, exit_whip, exit_ascend, exit_center_revolve, exit_faded_swivel, exit_descend, exit_sling, exit_spinner, exit_stretchy, exit_zip, exit_arc_up, exit_faded_zoom, exit_glide, exit_expand, exit_flip, exit_fold, exit_3d_arrive, appear, fade, fly, fly_left, fly_right, fly_top, cut, zoom, wipe, wipe_left, wipe_right, wipe_up, wipe_down, split, blinds, checkerboard, dissolve, random_bars, peek, wheel, box, circle, diamond, plus, strips, wedge, stretch, expand, swivel, auto, mixed, random, none
+  Error: animations.json slides["13_measure"].groups["p13-fig2"].effects[1] has unknown animation effect: emphasis_pulse; valid effects: entrance_appear, entrance_fly, entrance_blinds, entrance_box, entrance_checkerboard, entrance_circle, entrance_crawl, entrance_diamond, entrance_dissolve, entrance_fade, entrance_flash_once, entrance_peek, entrance_plus, entrance_random_bars, entrance_spiral, entrance_split, entrance_stretch, entrance_strips, entrance_swivel, entrance_wedge, entrance_wheel, entrance_wipe, entrance_zoom, entrance_random_effects, entrance_boomerang, entrance_bounce, entrance_color_reveal, entrance_credits, entrance_ease_in, entrance_float, entrance_grow_and_turn, entrance_light_speed, entrance_pinwheel, entrance_rise_up, entrance_swish, entrance_thin_line, entrance_unfold, entrance_whip, entrance_ascend, entrance_center_revolve, entrance_faded_swivel, entrance_descend, entrance_sling, entrance_spinner, entrance_stretchy, entrance_zip, entrance_arc_up, entrance_faded_zoom, entrance_glide, entrance_expand, entrance_flip, entrance_fold, entrance_3d_arrive, emphasis_shimmer, emphasis_change_fill_color, emphasis_change_font, emphasis_change_font_color, emphasis_change_font_size, emphasis_change_font_style, emphasis_grow_shrink, emphasis_change_line_color, emphasis_spin, emphasis_transparency, emphasis_bold_flash, emphasis_blast, emphasis_bold_reveal, emphasis_brush_on_color, emphasis_brush_on_underline, emphasis_color_blend, emphasis_color_wave, emphasis_complementary_color, emphasis_complementary_color2, emphasis_contrasting_color, emphasis_darken, emphasis_desaturate, emphasis_flash_bulb, emphasis_flicker, emphasis_grow_with_color, emphasis_lighten, emphasis_style_emphasis, emphasis_teeter, emphasis_vertical_grow, emphasis_wave, emphasis_3d_turntable, emphasis_3d_swing, emphasis_3d_jump_and_turn, path_circle, path_right_triangle, path_diamond, path_hexagon, path_5_point_star, path_crescent_moon, path_square, path_trapezoid, path_heart, path_octagon, path_6_point_star, path_football, path_equal_triangle, path_parallelogram, path_pentagon, path_4_point_star, path_8_point_star, path_teardrop, path_pointy_star, path_curved_square, path_curved_x, path_vertical_figure8, path_curvy_star, path_loopde_loop, path_buzzsaw, path_horizontal_figure8, path_peanut, path_figure8_four, path_neutron, path_swoosh, path_bean, path_plus, path_inverted_triangle, path_inverted_square, path_left, path_turn_right, path_arc_down, path_zigzag, path_s_curve2, path_sine_wave, path_bounce_left, path_down, path_turn_up, path_arc_up, path_heartbeat, path_spiral_right, path_wave, path_curvy_left, path_diagonal_down_right, path_turn_down, path_arc_left, path_funnel, path_spring, path_bounce_right, path_spiral_left, path_diagonal_up_right, path_turn_up_right, path_arc_right, path_s_curve1, path_decaying_wave, path_curvy_right, path_stairs_down, path_up, path_right, exit_appear, exit_fly, exit_blinds, exit_box, exit_checkerboard, exit_circle, exit_crawl, exit_diamond, exit_dissolve, exit_fade, exit_flash_once, exit_peek, exit_plus, exit_random_bars, exit_spiral, exit_split, exit_stretch, exit_strips, exit_swivel, exit_wedge, exit_wheel, exit_wipe, exit_zoom, exit_random_effects, exit_boomerang, exit_bounce, exit_color_reveal, exit_credits, exit_ease_in, exit_float, exit_grow_and_turn, exit_light_speed, exit_pinwheel, exit_rise_up, exit_swish, exit_thin_line, exit_unfold, exit_whip, exit_ascend, exit_center_revolve, exit_faded_swivel, exit_descend, exit_sling, exit_spinner, exit_stretchy, exit_zip, exit_arc_up, exit_faded_zoom, exit_glide, exit_expand, exit_flip, exit_fold, exit_3d_arrive, appear, fade, fly, fly_left, fly_right, fly_top, cut, zoom, wipe, wipe_left, wipe_right, wipe_up, wipe_down, split, blinds, checkerboard, dissolve, random_bars, peek, wheel, box, circle, diamond, plus, strips, wedge, stretch, expand, swivel, auto, mixed, random, none
+  Error: animations.json slides["13_measure"].groups["p13-fig2"].effects[1]: unknown animation effect 'emphasis_pulse'; valid effects: entrance_appear, entrance_fly, entrance_blinds, entrance_box, entrance_checkerboard, entrance_circle, entrance_crawl, entrance_diamond, entrance_dissolve, entrance_fade, entrance_flash_once, entrance_peek, entrance_plus, entrance_random_bars, entrance_spiral, entrance_split, entrance_stretch, entrance_strips, entrance_swivel, entrance_wedge, entrance_wheel, entrance_wipe, entrance_zoom, entrance_random_effects, entrance_boomerang, entrance_bounce, entrance_color_reveal, entrance_credits, entrance_ease_in, entrance_float, entrance_grow_and_turn, entrance_light_speed, entrance_pinwheel, entrance_rise_up, entrance_swish, entrance_thin_line, entrance_unfold, entrance_whip, entrance_ascend, entrance_center_revolve, entrance_faded_swivel, entrance_descend, entrance_sling, entrance_spinner, entrance_stretchy, entrance_zip, entrance_arc_up, entrance_faded_zoom, entrance_glide, entrance_expand, entrance_flip, entrance_fold, entrance_3d_arrive, emphasis_shimmer, emphasis_change_fill_color, emphasis_change_font, emphasis_change_font_color, emphasis_change_font_size, emphasis_change_font_style, emphasis_grow_shrink, emphasis_change_line_color, emphasis_spin, emphasis_transparency, emphasis_bold_flash, emphasis_blast, emphasis_bold_reveal, emphasis_brush_on_color, emphasis_brush_on_underline, emphasis_color_blend, emphasis_color_wave, emphasis_complementary_color, emphasis_complementary_color2, emphasis_contrasting_color, emphasis_darken, emphasis_desaturate, emphasis_flash_bulb, emphasis_flicker, emphasis_grow_with_color, emphasis_lighten, emphasis_style_emphasis, emphasis_teeter, emphasis_vertical_grow, emphasis_wave, emphasis_3d_turntable, emphasis_3d_swing, emphasis_3d_jump_and_turn, path_circle, path_right_triangle, path_diamond, path_hexagon, path_5_point_star, path_crescent_moon, path_square, path_trapezoid, path_heart, path_octagon, path_6_point_star, path_football, path_equal_triangle, path_parallelogram, path_pentagon, path_4_point_star, path_8_point_star, path_teardrop, path_pointy_star, path_curved_square, path_curved_x, path_vertical_figure8, path_curvy_star, path_loopde_loop, path_buzzsaw, path_horizontal_figure8, path_peanut, path_figure8_four, path_neutron, path_swoosh, path_bean, path_plus, path_inverted_triangle, path_inverted_square, path_left, path_turn_right, path_arc_down, path_zigzag, path_s_curve2, path_sine_wave, path_bounce_left, path_down, path_turn_up, path_arc_up, path_heartbeat, path_spiral_right, path_wave, path_curvy_left, path_diagonal_down_right, path_turn_down, path_arc_left, path_funnel, path_spring, path_bounce_right, path_spiral_left, path_diagonal_up_right, path_turn_up_right, path_arc_right, path_s_curve1, path_decaying_wave, path_curvy_right, path_stairs_down, path_up, path_right, exit_appear, exit_fly, exit_blinds, exit_box, exit_checkerboard, exit_circle, exit_crawl, exit_diamond, exit_dissolve, exit_fade, exit_flash_once, exit_peek, exit_plus, exit_random_bars, exit_spiral, exit_split, exit_stretch, exit_strips, exit_swivel, exit_wedge, exit_wheel, exit_wipe, exit_zoom, exit_random_effects, exit_boomerang, exit_bounce, exit_color_reveal, exit_credits, exit_ease_in, exit_float, exit_grow_and_turn, exit_light_speed, exit_pinwheel, exit_rise_up, exit_swish, exit_thin_line, exit_unfold, exit_whip, exit_ascend, exit_center_revolve, exit_faded_swivel, exit_descend, exit_sling, exit_spinner, exit_stretchy, exit_zip, exit_arc_up, exit_faded_zoom, exit_glide, exit_expand, exit_flip, exit_fold, exit_3d_arrive, appear, fade, fly, fly_left, fly_right, fly_top, cut, zoom, wipe, wipe_left, wipe_right, wipe_up, wipe_down, split, blinds, checkerboard, dissolve, random_bars, peek, wheel, box, circle, diamond, plus, strips, wedge, stretch, expand, swivel, auto, mixed, random, none
+  Error: animations.json slides["14_criteria"].groups["p14-case"].effects[1] has unknown animation effect: emphasis_pulse; valid effects: entrance_appear, entrance_fly, entrance_blinds, entrance_box, entrance_checkerboard, entrance_circle, entrance_crawl, entrance_diamond, entrance_dissolve, entrance_fade, entrance_flash_once, entrance_peek, entrance_plus, entrance_random_bars, entrance_spiral, entrance_split, entrance_stretch, entrance_strips, entrance_swivel, entrance_wedge, entrance_wheel, entrance_wipe, entrance_zoom, entrance_random_effects, entrance_boomerang, entrance_bounce, entrance_color_reveal, entrance_credits, entrance_ease_in, entrance_float, entrance_grow_and_turn, entrance_light_speed, entrance_pinwheel, entrance_rise_up, entrance_swish, entrance_thin_line, entrance_unfold, entrance_whip, entrance_ascend, entrance_center_revolve, entrance_faded_swivel, entrance_descend, entrance_sling, entrance_spinner, entrance_stretchy, entrance_zip, entrance_arc_up, entrance_faded_zoom, entrance_glide, entrance_expand, entrance_flip, entrance_fold, entrance_3d_arrive, emphasis_shimmer, emphasis_change_fill_color, emphasis_change_font, emphasis_change_font_color, emphasis_change_font_size, emphasis_change_font_style, emphasis_grow_shrink, emphasis_change_line_color, emphasis_spin, emphasis_transparency, emphasis_bold_flash, emphasis_blast, emphasis_bold_reveal, emphasis_brush_on_color, emphasis_brush_on_underline, emphasis_color_blend, emphasis_color_wave, emphasis_complementary_color, emphasis_complementary_color2, emphasis_contrasting_color, emphasis_darken, emphasis_desaturate, emphasis_flash_bulb, emphasis_flicker, emphasis_grow_with_color, emphasis_lighten, emphasis_style_emphasis, emphasis_teeter, emphasis_vertical_grow, emphasis_wave, emphasis_3d_turntable, emphasis_3d_swing, emphasis_3d_jump_and_turn, path_circle, path_right_triangle, path_diamond, path_hexagon, path_5_point_star, path_crescent_moon, path_square, path_trapezoid, path_heart, path_octagon, path_6_point_star, path_football, path_equal_triangle, path_parallelogram, path_pentagon, path_4_point_star, path_8_point_star, path_teardrop, path_pointy_star, path_curved_square, path_curved_x, path_vertical_figure8, path_curvy_star, path_loopde_loop, path_buzzsaw, path_horizontal_figure8, path_peanut, path_figure8_four, path_neutron, path_swoosh, path_bean, path_plus, path_inverted_triangle, path_inverted_square, path_left, path_turn_right, path_arc_down, path_zigzag, path_s_curve2, path_sine_wave, path_bounce_left, path_down, path_turn_up, path_arc_up, path_heartbeat, path_spiral_right, path_wave, path_curvy_left, path_diagonal_down_right, path_turn_down, path_arc_left, path_funnel, path_spring, path_bounce_right, path_spiral_left, path_diagonal_up_right, path_turn_up_right, path_arc_right, path_s_curve1, path_decaying_wave, path_curvy_right, path_stairs_down, path_up, path_right, exit_appear, exit_fly, exit_blinds, exit_box, exit_checkerboard, exit_circle, exit_crawl, exit_diamond, exit_dissolve, exit_fade, exit_flash_once, exit_peek, exit_plus, exit_random_bars, exit_spiral, exit_split, exit_stretch, exit_strips, exit_swivel, exit_wedge, exit_wheel, exit_wipe, exit_zoom, exit_random_effects, exit_boomerang, exit_bounce, exit_color_reveal, exit_credits, exit_ease_in, exit_float, exit_grow_and_turn, exit_light_speed, exit_pinwheel, exit_rise_up, exit_swish, exit_thin_line, exit_unfold, exit_whip, exit_ascend, exit_center_revolve, exit_faded_swivel, exit_descend, exit_sling, exit_spinner, exit_stretchy, exit_zip, exit_arc_up, exit_faded_zoom, exit_glide, exit_expand, exit_flip, exit_fold, exit_3d_arrive, appear, fade, fly, fly_left, fly_right, fly_top, cut, zoom, wipe, wipe_left, wipe_right, wipe_up, wipe_down, split, blinds, checkerboard, dissolve, random_bars, peek, wheel, box, circle, diamond, plus, strips, wedge, stretch, expand, swivel, auto, mixed, random, none
+  Error: animations.json slides["14_criteria"].groups["p14-case"].effects[1]: unknown animation effect 'emphasis_pulse'; valid effects: entrance_appear, entrance_fly, entrance_blinds, entrance_box, entrance_checkerboard, entrance_circle, entrance_crawl, entrance_diamond, entrance_dissolve, entrance_fade, entrance_flash_once, entrance_peek, entrance_plus, entrance_random_bars, entrance_spiral, entrance_split, entrance_stretch, entrance_strips, entrance_swivel, entrance_wedge, entrance_wheel, entrance_wipe, entrance_zoom, entrance_random_effects, entrance_boomerang, entrance_bounce, entrance_color_reveal, entrance_credits, entrance_ease_in, entrance_float, entrance_grow_and_turn, entrance_light_speed, entrance_pinwheel, entrance_rise_up, entrance_swish, entrance_thin_line, entrance_unfold, entrance_whip, entrance_ascend, entrance_center_revolve, entrance_faded_swivel, entrance_descend, entrance_sling, entrance_spinner, entrance_stretchy, entrance_zip, entrance_arc_up, entrance_faded_zoom, entrance_glide, entrance_expand, entrance_flip, entrance_fold, entrance_3d_arrive, emphasis_shimmer, emphasis_change_fill_color, emphasis_change_font, emphasis_change_font_color, emphasis_change_font_size, emphasis_change_font_style, emphasis_grow_shrink, emphasis_change_line_color, emphasis_spin, emphasis_transparency, emphasis_bold_flash, emphasis_blast, emphasis_bold_reveal, emphasis_brush_on_color, emphasis_brush_on_underline, emphasis_color_blend, emphasis_color_wave, emphasis_complementary_color, emphasis_complementary_color2, emphasis_contrasting_color, emphasis_darken, emphasis_desaturate, emphasis_flash_bulb, emphasis_flicker, emphasis_grow_with_color, emphasis_lighten, emphasis_style_emphasis, emphasis_teeter, emphasis_vertical_grow, emphasis_wave, emphasis_3d_turntable, emphasis_3d_swing, emphasis_3d_jump_and_turn, path_circle, path_right_triangle, path_diamond, path_hexagon, path_5_point_star, path_crescent_moon, path_square, path_trapezoid, path_heart, path_octagon, path_6_point_star, path_football, path_equal_triangle, path_parallelogram, path_pentagon, path_4_point_star, path_8_point_star, path_teardrop, path_pointy_star, path_curved_square, path_curved_x, path_vertical_figure8, path_curvy_star, path_loopde_loop, path_buzzsaw, path_horizontal_figure8, path_peanut, path_figure8_four, path_neutron, path_swoosh, path_bean, path_plus, path_inverted_triangle, path_inverted_square, path_left, path_turn_right, path_arc_down, path_zigzag, path_s_curve2, path_sine_wave, path_bounce_left, path_down, path_turn_up, path_arc_up, path_heartbeat, path_spiral_right, path_wave, path_curvy_left, path_diagonal_down_right, path_turn_down, path_arc_left, path_funnel, path_spring, path_bounce_right, path_spiral_left, path_diagonal_up_right, path_turn_up_right, path_arc_right, path_s_curve1, path_decaying_wave, path_curvy_right, path_stairs_down, path_up, path_right, exit_appear, exit_fly, exit_blinds, exit_box, exit_checkerboard, exit_circle, exit_crawl, exit_diamond, exit_dissolve, exit_fade, exit_flash_once, exit_peek, exit_plus, exit_random_bars, exit_spiral, exit_split, exit_stretch, exit_strips, exit_swivel, exit_wedge, exit_wheel, exit_wipe, exit_zoom, exit_random_effects, exit_boomerang, exit_bounce, exit_color_reveal, exit_credits, exit_ease_in, exit_float, exit_grow_and_turn, exit_light_speed, exit_pinwheel, exit_rise_up, exit_swish, exit_thin_line, exit_unfold, exit_whip, exit_ascend, exit_center_revolve, exit_faded_swivel, exit_descend, exit_sling, exit_spinner, exit_stretchy, exit_zip, exit_arc_up, exit_faded_zoom, exit_glide, exit_expand, exit_flip, exit_fold, exit_3d_arrive, appear, fade, fly, fly_left, fly_right, fly_top, cut, zoom, wipe, wipe_left, wipe_right, wipe_up, wipe_down, split, blinds, checkerboard, dissolve, random_bars, peek, wheel, box, circle, diamond, plus, strips, wedge, stretch, expand, swivel, auto, mixed, random, none
+=== 2026-10-02T14:13:33.743Z END run=d18042863016 elapsed_ms=101 output_lines=8 retained=8 omitted=0 ===
+
+=== 2026-10-02T14:13:52.334Z PYTHON run=2394c4eb76f2 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/animation_config.py", "validate", "projects/sonar_defense_20261002"]
+=== 2026-10-02T14:13:52.449Z END run=2394c4eb76f2 elapsed_ms=114 output_lines=1 retained=0 omitted=1 ===
+
+=== 2026-10-02T14:14:09.510Z PYTHON run=55912a385eea ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "final", "--format", "ppt169", "--json"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [SUMMARY] Check Summary
+  Total files: 18
+    [OK] Fully passed: 18 (100%)
+    [WARN] With warnings: 0 (0%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 0        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 18 | text: 346 | images: 5 | icons: 0
+    Geometry: SVG elements 265 | native presets 0 | page-frame elements 20 | marker uses 0
+  [REPORT] JSON quality report exported: projects\sonar_defense_20261002\validation\svg_quality_report.json
+=== 2026-10-02T14:14:10.881Z END run=55912a385eea elapsed_ms=1370 output_lines=57 retained=15 omitted=42 ===
+
+=== 2026-10-02T14:14:28.656Z PYTHON run=f9b9d18350aa ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_to_pptx.py", "projects/sonar_defense_20261002", "--animation-config", "projects/sonar_defense_20261002/animations.json"]
+stderr:
+  Error: Animation config does not exist: projects\sonar_defense_20261002\projects\sonar_defense_20261002\animations.json
+=== 2026-10-02T14:14:29.842Z END run=f9b9d18350aa elapsed_ms=1185 output_lines=1 retained=1 omitted=0 ===
+
+=== 2026-10-02T14:14:46.230Z PYTHON run=fadd5ffa1c92 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_to_pptx.py", "projects/sonar_defense_20261002", "--animation-config", "animations.json", "--animation-stagger", "0.25"]
+stderr:
+  Exception in thread Thread-1 (_readerthread):
+  Traceback (most recent call last):
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 1044, in _bootstrap_inner
+      self.run()
+      ~~~~~~~~^^
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 995, in run
+      self._target(*self._args, **self._kwargs)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+stdout:
+  [Done] Saved: projects\sonar_defense_20261002\exports\sonar_defense_20261002_221447.pptx
+    [POSTFLIGHT] status=passed quality_gate=passed slides=18 warning_categories=0
+    [PPTX] projects\sonar_defense_20261002\exports\sonar_defense_20261002_221447.pptx
+    [REPORT] projects\sonar_defense_20261002\validation\sonar_defense_20261002_221447.report.json
+stderr-tail:
+      buffer.append(fh.read())
+                    ~~~~~~~^^
+    File "<frozen codecs>", line 325, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+=== 2026-10-02T14:14:48.585Z END run=fadd5ffa1c92 elapsed_ms=2354 output_lines=86 retained=16 omitted=70 ===
+
+=== 2026-10-02T14:21:30.705Z PYTHON run=6a6651c4c68f ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "final", "--format", "ppt169", "--json"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [SUMMARY] Check Summary
+  Total files: 18
+    [OK] Fully passed: 18 (100%)
+    [WARN] With warnings: 0 (0%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 0        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 18 | text: 346 | images: 5 | icons: 0
+    Geometry: SVG elements 265 | native presets 0 | page-frame elements 20 | marker uses 0
+  [REPORT] JSON quality report exported: projects\sonar_defense_20261002\validation\svg_quality_report.json
+=== 2026-10-02T14:21:32.057Z END run=6a6651c4c68f elapsed_ms=1352 output_lines=57 retained=15 omitted=42 ===
+
+=== 2026-10-02T14:21:32.541Z PYTHON run=fcd5a626ba66 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_to_pptx.py", "projects/sonar_defense_20261002", "--animation-config", "animations.json", "--animation-stagger", "0.25"]
+stderr:
+  Exception in thread Thread-1 (_readerthread):
+  Traceback (most recent call last):
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 1044, in _bootstrap_inner
+      self.run()
+      ~~~~~~~~^^
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 995, in run
+      self._target(*self._args, **self._kwargs)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+stdout:
+  [Done] Saved: projects\sonar_defense_20261002\exports\sonar_defense_20261002_222133.pptx
+    [POSTFLIGHT] status=passed quality_gate=passed slides=18 warning_categories=0
+    [PPTX] projects\sonar_defense_20261002\exports\sonar_defense_20261002_222133.pptx
+    [REPORT] projects\sonar_defense_20261002\validation\sonar_defense_20261002_222133.report.json
+stderr-tail:
+      buffer.append(fh.read())
+                    ~~~~~~~^^
+    File "<frozen codecs>", line 325, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+=== 2026-10-02T14:21:34.866Z END run=fcd5a626ba66 elapsed_ms=2325 output_lines=86 retained=16 omitted=70 ===
+
+=== 2026-10-02T14:24:27.671Z PYTHON run=514c174586b0 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/finalize_svg.py", "projects/sonar_defense_20261002"]
+stdout:
+  [OK] Done!
+=== 2026-10-02T14:24:33.497Z END run=514c174586b0 elapsed_ms=5826 output_lines=12 retained=1 omitted=11 ===
+
+=== 2026-10-02T14:36:15.674Z PYTHON run=26b03c946f0e ===
+cwd: D:\项目\作业\数据结构设计\projects\sonar_defense_20261002
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/animation_config.py", "validate", "projects/sonar_defense_20261002"]
+stderr:
+  Error: Project path does not exist: projects\sonar_defense_20261002
+=== 2026-10-02T14:36:15.782Z END run=26b03c946f0e elapsed_ms=108 output_lines=1 retained=1 omitted=0 ===
+
+=== 2026-10-02T14:36:48.613Z PYTHON run=0cabdc8eab40 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/animation_config.py", "validate", "projects/sonar_defense_20261002"]
+stderr:
+  Error: animations.json slides["08_structures"].groups["p8-note"] references a missing group
+=== 2026-10-02T14:36:48.724Z END run=0cabdc8eab40 elapsed_ms=110 output_lines=1 retained=1 omitted=0 ===
+
+=== 2026-10-02T14:36:49.076Z PYTHON run=e6d7ad90ded4 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--format", "ppt169"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [SUMMARY] Check Summary
+  Total files: 19
+    [OK] Fully passed: 19 (100%)
+    [WARN] With warnings: 0 (0%)
+    [ERROR] With errors: 1 (5%)
+  Provenance categories:
+    blocking: 1          hard findings; gate also requires exit 0
+    introduced: 0        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 19 | text: 348 | images: 7 | icons: 0
+    Geometry: SVG elements 264 | native presets 0 | page-frame elements 21 | marker uses 0
+    [ERROR] animations.json slides["08_structures"].groups["p8-note"] references a missing group
+    1. XML well-formedness: write typography as raw Unicode (—, ©, →, NBSP); escape XML reserved chars as &amp; &lt; &gt; &quot; &apos; — never use HTML named entities like &nbsp; &mdash; &copy;
+    2. viewBox issues: root viewBox is the canvas authority (see references/canvas-formats.md)
+    3. Paint recommendation: generated SVG prefers uppercase #RRGGBB plus channel-specific opacity; compatible alternatives remain non-blocking
+    4. foreignObject: Use <text> + <tspan> for manual line breaks
+=== 2026-10-02T14:36:50.466Z END run=e6d7ad90ded4 elapsed_ms=1389 output_lines=68 retained=19 omitted=49 ===
+
+=== 2026-10-02T14:37:12.012Z PYTHON run=a12d109feb77 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/animation_config.py", "validate", "projects/sonar_defense_20261002"]
+=== 2026-10-02T14:37:12.132Z END run=a12d109feb77 elapsed_ms=120 output_lines=1 retained=0 omitted=1 ===
+
+=== 2026-10-02T14:38:18.023Z PYTHON run=e0593d154ace ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "final", "--format", "ppt169", "--json"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [SUMMARY] Check Summary
+  Total files: 19
+    [OK] Fully passed: 19 (100%)
+    [WARN] With warnings: 0 (0%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 0        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 19 | text: 348 | images: 7 | icons: 0
+    Geometry: SVG elements 264 | native presets 0 | page-frame elements 21 | marker uses 0
+  [REPORT] JSON quality report exported: projects\sonar_defense_20261002\validation\svg_quality_report.json
+=== 2026-10-02T14:38:19.401Z END run=e0593d154ace elapsed_ms=1378 output_lines=59 retained=15 omitted=44 ===
+
+=== 2026-10-02T14:38:39.542Z PYTHON run=f2209bf87192 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_to_pptx.py", "projects/sonar_defense_20261002", "--animation-config", "animations.json", "--animation-stagger", "0.25"]
+stderr:
+  Exception in thread Thread-1 (_readerthread):
+  Traceback (most recent call last):
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 1044, in _bootstrap_inner
+      self.run()
+      ~~~~~~~~^^
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 995, in run
+      self._target(*self._args, **self._kwargs)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+stdout:
+  [Done] Saved: projects\sonar_defense_20261002\exports\sonar_defense_20261002_223840.pptx
+    [POSTFLIGHT] status=passed quality_gate=passed slides=19 warning_categories=0
+    [PPTX] projects\sonar_defense_20261002\exports\sonar_defense_20261002_223840.pptx
+    [REPORT] projects\sonar_defense_20261002\validation\sonar_defense_20261002_223840.report.json
+stderr-tail:
+      buffer.append(fh.read())
+                    ~~~~~~~^^
+    File "<frozen codecs>", line 325, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+=== 2026-10-02T14:38:41.973Z END run=f2209bf87192 elapsed_ms=2431 output_lines=87 retained=16 omitted=71 ===
+
+=== 2026-10-02T14:41:37.727Z PYTHON run=b85eccf5b454 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "final", "--format", "ppt169", "--json"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [SUMMARY] Check Summary
+  Total files: 19
+    [OK] Fully passed: 19 (100%)
+    [WARN] With warnings: 0 (0%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 0        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 19 | text: 348 | images: 7 | icons: 0
+    Geometry: SVG elements 264 | native presets 0 | page-frame elements 21 | marker uses 0
+  [REPORT] JSON quality report exported: projects\sonar_defense_20261002\validation\svg_quality_report.json
+=== 2026-10-02T14:41:39.122Z END run=b85eccf5b454 elapsed_ms=1395 output_lines=59 retained=15 omitted=44 ===
+
+=== 2026-10-02T14:41:39.644Z PYTHON run=7a3ff44788bf ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_to_pptx.py", "projects/sonar_defense_20261002", "--animation-config", "animations.json", "--animation-stagger", "0.25"]
+stderr:
+  Exception in thread Thread-1 (_readerthread):
+  Traceback (most recent call last):
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 1044, in _bootstrap_inner
+      self.run()
+      ~~~~~~~~^^
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 995, in run
+      self._target(*self._args, **self._kwargs)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+stdout:
+  [Done] Saved: projects\sonar_defense_20261002\exports\sonar_defense_20261002_224140.pptx
+    [POSTFLIGHT] status=passed quality_gate=passed slides=19 warning_categories=0
+    [PPTX] projects\sonar_defense_20261002\exports\sonar_defense_20261002_224140.pptx
+    [REPORT] projects\sonar_defense_20261002\validation\sonar_defense_20261002_224140.report.json
+stderr-tail:
+      buffer.append(fh.read())
+                    ~~~~~~~^^
+    File "<frozen codecs>", line 325, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+=== 2026-10-02T14:41:42.113Z END run=7a3ff44788bf elapsed_ms=2468 output_lines=87 retained=16 omitted=71 ===
+
+=== 2026-10-02T14:45:37.166Z PYTHON run=b18aa7264bd7 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "final", "--format", "ppt169", "--json"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [SUMMARY] Check Summary
+  Total files: 19
+    [OK] Fully passed: 19 (100%)
+    [WARN] With warnings: 0 (0%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 0        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 19 | text: 348 | images: 7 | icons: 0
+    Geometry: SVG elements 264 | native presets 0 | page-frame elements 21 | marker uses 0
+  [REPORT] JSON quality report exported: projects\sonar_defense_20261002\validation\svg_quality_report.json
+=== 2026-10-02T14:45:38.553Z END run=b18aa7264bd7 elapsed_ms=1386 output_lines=59 retained=15 omitted=44 ===
+
+=== 2026-10-02T14:45:39.005Z PYTHON run=3e15f288d653 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_to_pptx.py", "projects/sonar_defense_20261002", "--animation-config", "animations.json", "--animation-stagger", "0.25"]
+stderr:
+  Exception in thread Thread-1 (_readerthread):
+  Traceback (most recent call last):
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 1044, in _bootstrap_inner
+      self.run()
+      ~~~~~~~~^^
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 995, in run
+      self._target(*self._args, **self._kwargs)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+stdout:
+  [Done] Saved: projects\sonar_defense_20261002\exports\sonar_defense_20261002_224539.pptx
+    [POSTFLIGHT] status=passed quality_gate=passed slides=19 warning_categories=0
+    [PPTX] projects\sonar_defense_20261002\exports\sonar_defense_20261002_224539.pptx
+    [REPORT] projects\sonar_defense_20261002\validation\sonar_defense_20261002_224539.report.json
+stderr-tail:
+      buffer.append(fh.read())
+                    ~~~~~~~^^
+    File "<frozen codecs>", line 325, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+=== 2026-10-02T14:45:41.439Z END run=3e15f288d653 elapsed_ms=2434 output_lines=87 retained=16 omitted=71 ===
+
+=== 2026-10-02T15:03:53.080Z PYTHON run=8361d460c1d4 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "final", "--format", "ppt169", "--json"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [SUMMARY] Check Summary
+  Total files: 19
+    [OK] Fully passed: 19 (100%)
+    [WARN] With warnings: 0 (0%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 0        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 19 | text: 357 | images: 7 | icons: 0
+    Geometry: SVG elements 264 | native presets 0 | page-frame elements 21 | marker uses 0
+  [REPORT] JSON quality report exported: projects\sonar_defense_20261002\validation\svg_quality_report.json
+=== 2026-10-02T15:03:54.448Z END run=8361d460c1d4 elapsed_ms=1368 output_lines=59 retained=15 omitted=44 ===
+
+=== 2026-10-02T15:04:15.201Z PYTHON run=28637184edcf ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_to_pptx.py", "projects/sonar_defense_20261002", "--animation-config", "animations.json", "--animation-stagger", "0.25"]
+stderr:
+  Exception in thread Thread-1 (_readerthread):
+  Traceback (most recent call last):
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 1044, in _bootstrap_inner
+      self.run()
+      ~~~~~~~~^^
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 995, in run
+      self._target(*self._args, **self._kwargs)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+stdout:
+  [Done] Saved: projects\sonar_defense_20261002\exports\sonar_defense_20261002_230416.pptx
+    [POSTFLIGHT] status=passed quality_gate=passed slides=19 warning_categories=0
+    [PPTX] projects\sonar_defense_20261002\exports\sonar_defense_20261002_230416.pptx
+    [REPORT] projects\sonar_defense_20261002\validation\sonar_defense_20261002_230416.report.json
+stderr-tail:
+      buffer.append(fh.read())
+                    ~~~~~~~^^
+    File "<frozen codecs>", line 325, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+=== 2026-10-02T15:04:17.659Z END run=28637184edcf elapsed_ms=2458 output_lines=87 retained=16 omitted=71 ===
+
+=== 2026-10-02T15:08:43.800Z PYTHON run=4213623062da ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "projects/sonar_defense_20261002", "--stage", "final", "--format", "ppt169", "--json"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [SUMMARY] Check Summary
+  Total files: 19
+    [OK] Fully passed: 19 (100%)
+    [WARN] With warnings: 0 (0%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 0        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 19 | text: 357 | images: 7 | icons: 0
+    Geometry: SVG elements 264 | native presets 0 | page-frame elements 21 | marker uses 0
+  [REPORT] JSON quality report exported: projects\sonar_defense_20261002\validation\svg_quality_report.json
+=== 2026-10-02T15:08:45.190Z END run=4213623062da elapsed_ms=1390 output_lines=59 retained=15 omitted=44 ===
+
+=== 2026-10-02T15:09:06.659Z PYTHON run=e0a7b1f52dc5 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_to_pptx.py", "projects/sonar_defense_20261002", "--animation-config", "animations.json", "--animation-stagger", "0.25"]
+stderr:
+  Exception in thread Thread-1 (_readerthread):
+  Traceback (most recent call last):
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 1044, in _bootstrap_inner
+      self.run()
+      ~~~~~~~~^^
+    File "C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\Lib\threading.py", line 995, in run
+      self._target(*self._args, **self._kwargs)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+stdout:
+  [Done] Saved: projects\sonar_defense_20261002\exports\sonar_defense_20261002_230907.pptx
+    [POSTFLIGHT] status=passed quality_gate=passed slides=19 warning_categories=0
+    [PPTX] projects\sonar_defense_20261002\exports\sonar_defense_20261002_230907.pptx
+    [REPORT] projects\sonar_defense_20261002\validation\sonar_defense_20261002_230907.report.json
+stderr-tail:
+      buffer.append(fh.read())
+                    ~~~~~~~^^
+    File "<frozen codecs>", line 325, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+=== 2026-10-02T15:09:09.069Z END run=e0a7b1f52dc5 elapsed_ms=2410 output_lines=87 retained=16 omitted=71 ===

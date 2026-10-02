@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" style="font-family:'Microsoft YaHei'">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#F4EBD4"/>
+
+  <g id="p14-title" data-pptx-bounds="80 70 1120 70">
+    <text x="80" y="116" font-size="46" font-weight="bold" fill="#2A2114" data-pptx-frame="68 49 636 96">教训一：优化之前，先测量</text>
+    <rect x="80" y="138" width="70" height="5" fill="#A97E24"/>
+  </g>
+
+  <g id="p14-table" data-pptx-bounds="80 160 1120 200">
+    <rect x="80" y="160" width="1120" height="40" fill="#EADFC0"/>
+    <text x="100" y="187" font-size="20" font-weight="bold" fill="#2A2114" data-pptx-frame="88 158 191 52">我们以为的问题</text>
+    <text x="480" y="187" font-size="20" font-weight="bold" fill="#2A2114" data-pptx-frame="468 158 126 52">实测结果</text>
+    <text x="840" y="187" font-size="20" font-weight="bold" fill="#2A2114" data-pptx-frame="828 158 83 52">真相</text>
+
+    <rect x="80" y="200" width="1120" height="80" fill="#FBF6E6"/>
+    <text x="100" y="234" font-size="19" fill="#3D3323" data-pptx-frame="88 206 261 80"><tspan x="100" dy="0">分组是 O(n²)，十万文件</tspan><tspan x="100" dy="30" font-size="19" fill="#3D3323">要几十亿次步进</tspan>
+</text>
+    <text x="480" y="234" font-size="19" fill="#3D3323" data-pptx-frame="468 206 286 80"><tspan x="480" dy="0">造十万个同尺寸文件实测：</tspan><tspan x="480" dy="30" font-size="19" fill="#3D3323">新旧版本一样快</tspan>
+</text>
+    <text x="840" y="249" font-size="19" font-weight="bold" fill="#5F7A3C" data-pptx-frame="828 221 204 50">早退让它是线性的</text>
+
+    <rect x="80" y="280" width="1120" height="80" fill="#F4EBD4"/>
+    <text x="100" y="314" font-size="19" fill="#3D3323" data-pptx-frame="88 286 286 80"><tspan x="100" dy="0">开销主要在“读文件内容”</tspan><tspan x="100" dy="30" font-size="19" fill="#3D3323">（想当然）</tspan>
+</text>
+    <text x="480" y="314" font-size="19" fill="#3D3323" data-pptx-frame="468 286 307 80"><tspan x="480" dy="0">计时探针：74% 的时间花在</tspan><tspan x="480" dy="30" font-size="19" fill="#3D3323">“打开文件”这条延迟路径上</tspan>
+</text>
+    <text x="840" y="329" font-size="19" font-weight="bold" fill="#B4503C" data-pptx-frame="828 301 194 50">读内容只占 13%</text>
+
+    <line x1="80" y1="160" x2="80" y2="360" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="1200" y1="160" x2="1200" y2="360" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="460" y1="160" x2="460" y2="360" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="820" y1="160" x2="820" y2="360" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="80" y1="360" x2="1200" y2="360" stroke="#D6C8A4" stroke-width="1"/>
+  </g>
+
+  <g id="p14-fig1" data-pptx-bounds="80 382 540 200">
+    <rect x="80" y="386" width="540" height="192" rx="14" fill="#EADFC0"/>
+    <text x="110" font-size="72" font-weight="bold" fill="#A97E24" style="font-family:'Consolas'" y="480" data-pptx-frame="98 376 170 140"><tspan x="110" dy="0">74%</tspan></text>
+    <text x="110" font-size="19" font-weight="bold" fill="#3D3323" style="font-family:'Consolas'" y="524" data-pptx-frame="98 496 191 80"><tspan x="110" dy="0">的时间花在“打开文件”上——</tspan><tspan x="110" dy="30">瓶颈是延迟，不是带宽。</tspan></text>
+  </g>
+
+  <g id="p14-fig2" data-pptx-bounds="660 382 540 200">
+    <rect x="660" y="386" width="540" height="192" rx="14" fill="#2A2114"/>
+    <text x="690" font-size="72" font-weight="bold" fill="#FBF6E6" style="font-family:'Consolas'" y="480" data-pptx-frame="678 376 170 140"><tspan x="690" dy="0">≈3×</tspan></text>
+    <text x="690" font-size="19" font-weight="bold" fill="#D6C8A4" style="font-family:'Consolas'" y="524" data-pptx-frame="678 496 267 80"><tspan x="690" dy="0">四个工作线程并行读盘，独立实验实测；</tspan><tspan x="690" dy="30">于是把去重改成“初筛 / 校验”两幕并行。</tspan></text>
+  </g>
+
+  <g id="p14-result" data-pptx-bounds="80 596 1120 84">
+    <text x="80" y="630" font-size="19" fill="#3D3323" data-pptx-frame="68 602 838 82"><tspan x="80" dy="0">改完实测：20k 文件去重 0.54s → 0.21s；C:\Program Files 5.80s → 0.84s（6.9×）；</tspan><tspan x="80" dy="32" font-size="19" font-weight="bold" fill="#A97E24">新旧版本在 fixture / bench / 两个真实目录上逐组对拍一致——快了，但不能变。</tspan>
+</text>
+  </g>
+</svg>

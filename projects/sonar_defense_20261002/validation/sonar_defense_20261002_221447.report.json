@@ -1,0 +1,271 @@
+{
+  "schema": "ppt-master.pptx-postflight-report.v1",
+  "status": "passed",
+  "output": {
+    "path": "D:\\项目\\作业\\数据结构设计\\projects\\sonar_defense_20261002\\exports\\sonar_defense_20261002_221447.pptx",
+    "bytes": 3297679
+  },
+  "source": {
+    "svg_slide_count": 18,
+    "layout_definition_count": 0,
+    "fingerprint": {
+      "algorithm": "sha256",
+      "digest": "d5cfc179d7e572649277d7f1c3b0e675514941c8a4144bac2126233d137d8fa9",
+      "file_count": 18,
+      "files": [
+        {
+          "file": "01_cover.svg",
+          "sha256": "c62f640ab7949c8d2c51ab0a861919b3cde9b1e1a360bf141d241786ff4878d5"
+        },
+        {
+          "file": "02_agenda.svg",
+          "sha256": "6ad4a4c75df3660a335a22ddb0c2885359666d45cfab34362a4053ca7c67dc96"
+        },
+        {
+          "file": "03_problem.svg",
+          "sha256": "41f0e17a062d4e7117d8850595fb31c2870f33cbddddfc01483a7b0423558cd2"
+        },
+        {
+          "file": "04_research.svg",
+          "sha256": "bbf9e60a75bb6bc5fc6f9643b2fe5df752fd0d028105e03b95873dcf9b6fd545"
+        },
+        {
+          "file": "05_stance.svg",
+          "sha256": "157e3fe699adc04f4cba4c3e10b1b5d36a088e78c1687d42250d68ae6352ff35"
+        },
+        {
+          "file": "06_product.svg",
+          "sha256": "0e42e2ffc11a52559ec374f88a9be307f94062deb18f7292247a9af10229bb84"
+        },
+        {
+          "file": "07_lights.svg",
+          "sha256": "c37ebfb69ab3d1366fb1563665cead6d776153b8a338cf4f05fe46aa049b0ed2"
+        },
+        {
+          "file": "08_structures.svg",
+          "sha256": "267eda017a4b46477ef113b19462d354226705a9e89c699538f4e1429b181f37"
+        },
+        {
+          "file": "09_stack.svg",
+          "sha256": "928e0077c50ad0e825cd9422c9579644e7bf333b2e99c6baa91587b17d0994f8"
+        },
+        {
+          "file": "10_funnel.svg",
+          "sha256": "dd872fb6f77e78509327c55f8be6314c5e607fc471ab8c2518e5cc3fb430bd98"
+        },
+        {
+          "file": "11_treemap.svg",
+          "sha256": "b1037a26fd7dbf08f8699545eedd62ad2d313395116358b5885adb33d3e35e85"
+        },
+        {
+          "file": "12_topk.svg",
+          "sha256": "a9606401c2feedd21470357725ac44c14d973bfdd843f65c3670aac8c66a9ded"
+        },
+        {
+          "file": "13_measure.svg",
+          "sha256": "3d191f0720d67028e874b74d5aceb7ac54f28e7534f289f98c1d1c1af780a0bf"
+        },
+        {
+          "file": "14_criteria.svg",
+          "sha256": "2cf96e900be71b8b2d3df5294aba1774d0402aa86c44546d800d27a9b4302eab"
+        },
+        {
+          "file": "15_verification.svg",
+          "sha256": "16e36035da413244563918fbccca1f6ae869be8e268ecd40aaf881949a46aa62"
+        },
+        {
+          "file": "16_timeline.svg",
+          "sha256": "19e9f79bef0b33c795f98ea0a8dea8fe109e8f1aa04fd4c651eae52e2d392b79"
+        },
+        {
+          "file": "17_models.svg",
+          "sha256": "ae105796b2cf9ff803ecf80f6c442a53da2281314fce4142ccbd8ac2c58def65"
+        },
+        {
+          "file": "18_closing.svg",
+          "sha256": "7ec98e0f37f23c6f3943cc0a49129a88d89fddc7195c7e43ebe6531e44f6d444"
+        }
+      ]
+    }
+  },
+  "package": {
+    "zip_integrity": "passed",
+    "corrupt_member": null,
+    "slides": 18,
+    "notes": 18,
+    "masters": 1,
+    "layouts": 1
+  },
+  "checks": {
+    "zip_integrity": "passed",
+    "slide_count": "passed",
+    "internal_relationships": "enforced-at-build",
+    "structured_package": "not-applicable",
+    "transitions": "enforced-at-build",
+    "animations": "enforced-at-build",
+    "quality_gate": "passed",
+    "quality_warnings": "passed",
+    "template_tokens": "passed",
+    "external_images": "passed",
+    "font_portability": "passed"
+  },
+  "quality": {
+    "status": "loaded",
+    "path": "projects\\sonar_defense_20261002\\validation\\svg_quality_report.json",
+    "schema": "ppt-master.svg-quality-report.v1",
+    "stage": "final",
+    "source_match": "passed",
+    "source_fingerprint": {
+      "algorithm": "sha256",
+      "digest": "d5cfc179d7e572649277d7f1c3b0e675514941c8a4144bac2126233d137d8fa9",
+      "file_count": 18,
+      "files": [
+        {
+          "file": "01_cover.svg",
+          "sha256": "c62f640ab7949c8d2c51ab0a861919b3cde9b1e1a360bf141d241786ff4878d5"
+        },
+        {
+          "file": "02_agenda.svg",
+          "sha256": "6ad4a4c75df3660a335a22ddb0c2885359666d45cfab34362a4053ca7c67dc96"
+        },
+        {
+          "file": "03_problem.svg",
+          "sha256": "41f0e17a062d4e7117d8850595fb31c2870f33cbddddfc01483a7b0423558cd2"
+        },
+        {
+          "file": "04_research.svg",
+          "sha256": "bbf9e60a75bb6bc5fc6f9643b2fe5df752fd0d028105e03b95873dcf9b6fd545"
+        },
+        {
+          "file": "05_stance.svg",
+          "sha256": "157e3fe699adc04f4cba4c3e10b1b5d36a088e78c1687d42250d68ae6352ff35"
+        },
+        {
+          "file": "06_product.svg",
+          "sha256": "0e42e2ffc11a52559ec374f88a9be307f94062deb18f7292247a9af10229bb84"
+        },
+        {
+          "file": "07_lights.svg",
+          "sha256": "c37ebfb69ab3d1366fb1563665cead6d776153b8a338cf4f05fe46aa049b0ed2"
+        },
+        {
+          "file": "08_structures.svg",
+          "sha256": "267eda017a4b46477ef113b19462d354226705a9e89c699538f4e1429b181f37"
+        },
+        {
+          "file": "09_stack.svg",
+          "sha256": "928e0077c50ad0e825cd9422c9579644e7bf333b2e99c6baa91587b17d0994f8"
+        },
+        {
+          "file": "10_funnel.svg",
+          "sha256": "dd872fb6f77e78509327c55f8be6314c5e607fc471ab8c2518e5cc3fb430bd98"
+        },
+        {
+          "file": "11_treemap.svg",
+          "sha256": "b1037a26fd7dbf08f8699545eedd62ad2d313395116358b5885adb33d3e35e85"
+        },
+        {
+          "file": "12_topk.svg",
+          "sha256": "a9606401c2feedd21470357725ac44c14d973bfdd843f65c3670aac8c66a9ded"
+        },
+        {
+          "file": "13_measure.svg",
+          "sha256": "3d191f0720d67028e874b74d5aceb7ac54f28e7534f289f98c1d1c1af780a0bf"
+        },
+        {
+          "file": "14_criteria.svg",
+          "sha256": "2cf96e900be71b8b2d3df5294aba1774d0402aa86c44546d800d27a9b4302eab"
+        },
+        {
+          "file": "15_verification.svg",
+          "sha256": "16e36035da413244563918fbccca1f6ae869be8e268ecd40aaf881949a46aa62"
+        },
+        {
+          "file": "16_timeline.svg",
+          "sha256": "19e9f79bef0b33c795f98ea0a8dea8fe109e8f1aa04fd4c651eae52e2d392b79"
+        },
+        {
+          "file": "17_models.svg",
+          "sha256": "ae105796b2cf9ff803ecf80f6c442a53da2281314fce4142ccbd8ac2c58def65"
+        },
+        {
+          "file": "18_closing.svg",
+          "sha256": "7ec98e0f37f23c6f3943cc0a49129a88d89fddc7195c7e43ebe6531e44f6d444"
+        }
+      ]
+    },
+    "summary": {
+      "total": 18,
+      "passed": 18,
+      "warnings": 0,
+      "errors": 0
+    },
+    "categories": {
+      "blocking": {
+        "count": 0,
+        "issues": []
+      },
+      "introduced": {
+        "count": 0,
+        "issues": []
+      },
+      "inherited": {
+        "count": 0,
+        "issues": []
+      },
+      "source-import": {
+        "count": 0,
+        "summary": {
+          "warning_count": 0,
+          "by_code": {}
+        }
+      }
+    }
+  },
+  "resources": {
+    "unresolved_template_tokens": [],
+    "fonts": {
+      "stacks": [
+        "'Consolas'",
+        "'Microsoft YaHei'"
+      ],
+      "generic_only_stacks": [],
+      "unsafe_exported_faces": []
+    },
+    "images": {
+      "data_uri": 0,
+      "local": 5,
+      "external": 0,
+      "external_references": []
+    }
+  },
+  "deck_motion": {
+    "transition": {
+      "effect": "fade",
+      "effect_options": {},
+      "duration": 0.4,
+      "auto_advance": null,
+      "sound": null
+    },
+    "animation": {
+      "effect": "none",
+      "effect_request": null,
+      "duration": 0.45,
+      "stagger": 0.25,
+      "trigger": "after-previous"
+    },
+    "cli_overrides": {
+      "transition": false,
+      "transition_duration": false,
+      "auto_advance": false,
+      "transition_sound": false,
+      "animation": false,
+      "animation_duration": false,
+      "animation_stagger": true,
+      "animation_trigger": false
+    },
+    "narration_timings": false
+  },
+  "backup_path": "D:\\项目\\作业\\数据结构设计\\projects\\sonar_defense_20261002\\backup\\20261002_221447\\svg_output",
+  "conversion_trace_path": null
+}

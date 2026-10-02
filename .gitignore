@@ -4,3 +4,5 @@ build/
 *.obj
 __pycache__/
 tests/fixture_data/
+assets/deck_shots/
+.workbuddy/

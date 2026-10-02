@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" style="font-family:'Microsoft YaHei'">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#F4EBD4"/>
+
+  <g id="p3-title" data-pptx-bounds="80 80 1120 70">
+    <text x="80" y="128" font-size="46" font-weight="bold" fill="#2A2114">C 盘红了那天</text>
+    <rect x="80" y="150" width="70" height="5" fill="#A97E24"/>
+  </g>
+
+  <g id="p3-conflict" data-pptx-bounds="80 190 1120 190">
+    <text x="80" y="252" font-size="46" font-weight="bold" fill="#2A2114"><tspan x="80" dy="0">只剩 8G，它说能清 12.7G</tspan><tspan x="80" dy="60" font-size="30" fill="#3D3323">我点了那个按钮。桌面文件、下载的课程资料，全没了。</tspan>
+<tspan x="80" dy="56" font-size="32" font-weight="bold" fill="#B4503C">它凭什么敢这么说？</tspan>
+</text>
+  </g>
+
+  <g id="p3-table" data-pptx-bounds="80 410 1120 210">
+    <rect x="80" y="410" width="1120" height="40" fill="#EADFC0"/>
+    <text x="100" y="437" font-size="20" font-weight="bold" fill="#2A2114">类型</text>
+    <text x="320" y="437" font-size="20" font-weight="bold" fill="#2A2114">它做了什么</text>
+    <text x="840" y="437" font-size="20" font-weight="bold" fill="#2A2114">结果</text>
+
+    <rect x="80" y="450" width="1120" height="52" fill="#FBF6E6"/>
+    <text x="100" y="483" font-size="19" fill="#3D3323">一键清理型</text>
+    <text x="320" y="483" font-size="19" fill="#3D3323">替你决定删什么，只给你“同意 / 拒绝”</text>
+    <text x="840" y="483" font-size="19" fill="#B4503C">删错了没有解释，也捞不回来</text>
+
+    <rect x="80" y="502" width="1120" height="52" fill="#F4EBD4"/>
+    <text x="100" y="535" font-size="19" fill="#3D3323">啥都不敢动型</text>
+    <text x="320" y="535" font-size="19" fill="#3D3323">扫半天，只报“未发现可清理项”</text>
+    <text x="840" y="535" font-size="19" fill="#3D3323">用户的困惑一点没解决</text>
+
+    <rect x="80" y="554" width="1120" height="52" fill="#FBF6E6"/>
+    <text x="100" y="587" font-size="19" font-weight="bold" fill="#5F7A3C">我们的定位</text>
+    <text x="320" y="587" font-size="19" fill="#3D3323">把“能不能删”变成有依据的判断</text>
+    <text x="840" y="587" font-size="19" fill="#3D3323">每一盏灯都能点开看到证据</text>
+
+    <line x1="80" y1="410" x2="80" y2="606" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="1200" y1="410" x2="1200" y2="606" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="300" y1="410" x2="300" y2="606" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="820" y1="410" x2="820" y2="606" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="80" y1="606" x2="1200" y2="606" stroke="#D6C8A4" stroke-width="1"/>
+  </g>
+
+  <g id="p3-note" data-pptx-bounds="80 626 1120 60">
+    <text x="80" y="660" font-size="22" fill="#3D3323">两类工具的毛病其实是同一个：要么替你乱删，要么什么都不敢告诉你。</text>
+  </g>
+</svg>

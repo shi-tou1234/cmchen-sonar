@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" style="font-family:'Microsoft YaHei'">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#F4EBD4"/>
+
+  <g id="p5-title" data-pptx-bounds="100 100 900 70">
+    <text x="100" y="150" font-size="46" font-weight="bold" fill="#2A2114">技术一：用显式栈给磁盘建树</text>
+    <rect x="100" y="172" width="70" height="5" fill="#A97E24"/>
+  </g>
+
+  <g id="p5-tree" data-pptx-bounds="110 220 580 400">
+    <rect x="300" y="230" width="120" height="46" rx="10" fill="#2A2114"/>
+    <text x="360" y="262" font-size="22" fill="#FBF6E6" text-anchor="middle">磁盘根</text>
+
+    <line x1="360" y1="276" x2="360" y2="318" stroke="#D6C8A4" stroke-width="3"/>
+    <line x1="200" y1="318" x2="520" y2="318" stroke="#D6C8A4" stroke-width="3"/>
+    <line x1="200" y1="318" x2="200" y2="356" stroke="#D6C8A4" stroke-width="3"/>
+    <line x1="520" y1="318" x2="520" y2="356" stroke="#D6C8A4" stroke-width="3"/>
+
+    <rect x="130" y="356" width="140" height="44" rx="10" fill="#EADFC0"/>
+    <text x="200" y="386" font-size="22" fill="#3D3323" text-anchor="middle">Users</text>
+    <rect x="450" y="356" width="140" height="44" rx="10" fill="#EADFC0"/>
+    <text x="520" y="386" font-size="22" fill="#3D3323" text-anchor="middle">Windows</text>
+
+    <line x1="200" y1="400" x2="200" y2="440" stroke="#D6C8A4" stroke-width="3"/>
+    <line x1="120" y1="440" x2="280" y2="440" stroke="#D6C8A4" stroke-width="3"/>
+    <line x1="120" y1="440" x2="120" y2="476" stroke="#D6C8A4" stroke-width="3"/>
+    <line x1="280" y1="440" x2="280" y2="476" stroke="#D6C8A4" stroke-width="3"/>
+    <rect x="70" y="476" width="100" height="42" rx="10" fill="#FBF6E6" stroke="#D6C8A4" stroke-width="2"/>
+    <text x="120" y="504" font-size="18" fill="#3D3323" text-anchor="middle">课程</text>
+    <rect x="230" y="476" width="100" height="42" rx="10" fill="#FBF6E6" stroke="#D6C8A4" stroke-width="2"/>
+    <text x="280" y="504" font-size="18" fill="#3D3323" text-anchor="middle">资料</text>
+
+    <text x="350" y="560" font-size="22" fill="#3D3323">目录套目录 = 父子关系 = 一棵树
+      <tspan x="350" dy="36">每个节点存：名字 / 大小 / 父节点</tspan>
+    </text>
+  </g>
+
+  <g id="p5-compare" data-pptx-bounds="660 220 520 330">
+    <rect x="660" y="220" width="520" height="140" rx="16" fill="#EADFC0"/>
+    <text x="690" y="262" font-size="22" fill="#3D3323">递归：函数自己调自己
+      <tspan x="690" dy="42">目录深到几万层 → 撑爆调用栈</tspan>
+    </text>
+    <text x="690" y="342" font-size="22" font-weight="bold" fill="#B4503C">程序直接崩溃</text>
+
+    <rect x="660" y="380" width="520" height="170" rx="16" fill="#2A2114"/>
+    <text x="690" y="422" font-size="22" fill="#D6C8A4">显式栈：自己维护一张待办清单
+      <tspan x="690" dy="42">走到哪层记哪层，处理完再取下一层</tspan>
+    </text>
+    <text x="690" y="512" font-size="30" font-weight="bold" fill="#FBF6E6">代价搬到了我们自己的堆内存</text>
+  </g>
+
+  <g id="p5-bottom" data-pptx-bounds="660 570 520 90">
+    <text x="660" y="612" font-size="22" fill="#3D3323">代价可控 ≠ 免费：这份"为什么不用递归"
+      <tspan x="660" dy="36">是我们代码里注释最长的一段。</tspan>
+    </text>
+  </g>
+</svg>

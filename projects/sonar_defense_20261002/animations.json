@@ -1,0 +1,481 @@
+{
+  "version": 1,
+  "defaults": {
+    "transition": {
+      "effect": "fade",
+      "duration": 0.4
+    },
+    "animation": {
+      "effect": "none",
+      "trigger": "after-previous",
+      "duration": 0.45
+    }
+  },
+  "slides": {
+    "01_cover": {
+      "groups": {
+        "cover-title": {
+          "effect": "entrance_fade",
+          "order": 1,
+          "duration": 0.6
+        },
+        "cover-icon": {
+          "effect": "none"
+        },
+        "cover-meta": {
+          "effect": "entrance_fade",
+          "order": 2,
+          "duration": 0.5
+        },
+        "cover-legend": {
+          "effect": "entrance_fade",
+          "order": 3,
+          "duration": 0.5
+        }
+      }
+    },
+    "02_agenda": {
+      "groups": {
+        "p2-title": {
+          "effect": "entrance_fade",
+          "order": 1
+        },
+        "p2-table": {
+          "effect": "entrance_wipe",
+          "order": 2,
+          "duration": 0.6
+        },
+        "p2-note": {
+          "effect": "entrance_fade",
+          "order": 3
+        }
+      }
+    },
+    "03_problem": {
+      "groups": {
+        "p3-title": {
+          "effect": "entrance_fade",
+          "order": 1
+        },
+        "p3-conflict": {
+          "effect": "entrance_fade",
+          "order": 2,
+          "duration": 0.6
+        },
+        "p3-table": {
+          "effect": "entrance_wipe",
+          "order": 3
+        },
+        "p3-note": {
+          "effect": "entrance_fade",
+          "order": 4
+        }
+      }
+    },
+    "04_research": {
+      "groups": {
+        "p4-title": {
+          "effect": "entrance_fade",
+          "order": 1
+        },
+        "p4-table": {
+          "effect": "entrance_wipe",
+          "order": 2,
+          "duration": 0.6
+        },
+        "p4-conclusion": {
+          "effect": "entrance_fade",
+          "order": 3
+        }
+      }
+    },
+    "05_stance": {
+      "groups": {
+        "p5-title": {
+          "effect": "entrance_fade",
+          "order": 1
+        },
+        "p5-contrast": {
+          "effect": "entrance_fade",
+          "order": 2,
+          "duration": 0.6
+        },
+        "p5-rules": {
+          "effect": "entrance_wipe",
+          "order": 3,
+          "duration": 0.6
+        },
+        "p5-note": {
+          "effect": "entrance_fade",
+          "order": 4
+        }
+      }
+    },
+    "06_product": {
+      "groups": {
+        "p6-title": {
+          "effect": "entrance_fade",
+          "order": 1
+        },
+        "p6-shot": {
+          "effect": "entrance_fade",
+          "order": 2,
+          "duration": 0.7
+        },
+        "p6-note1": {
+          "effect": "entrance_fade",
+          "order": 3
+        },
+        "p6-note2": {
+          "effect": "entrance_fade",
+          "order": 4
+        },
+        "p6-note3": {
+          "effect": "entrance_fade",
+          "order": 5
+        },
+        "p6-foot": {
+          "effect": "entrance_fade",
+          "order": 6
+        }
+      }
+    },
+    "07_lights": {
+      "groups": {
+        "p7-title": {
+          "effect": "entrance_fade",
+          "order": 1
+        },
+        "p7-shot": {
+          "effect": "entrance_fade",
+          "order": 2,
+          "duration": 0.7
+        },
+        "p7-table": {
+          "effect": "entrance_wipe",
+          "order": 3,
+          "duration": 0.6
+        },
+        "p7-note": {
+          "effect": "entrance_fade",
+          "order": 4
+        },
+        "p7-warn": {
+          "effect": "entrance_fade",
+          "order": 5,
+          "duration": 0.6
+        }
+      }
+    },
+    "08_structures": {
+      "groups": {
+        "p8-title": {
+          "effect": "entrance_fade",
+          "order": 1
+        },
+        "p8-table": {
+          "effect": "entrance_wipe",
+          "order": 2,
+          "duration": 0.7
+        },
+        "p8-arch": {
+          "effect": "entrance_fade",
+          "order": 3,
+          "duration": 0.7
+        }
+      }
+    },
+    "09_ds": {
+      "groups": {
+        "p9-title": {
+          "effect": "entrance_fade",
+          "order": 1
+        },
+        "p9-intro": {
+          "effect": "entrance_fade",
+          "order": 2
+        },
+        "p9-shot": {
+          "effect": "entrance_fade",
+          "order": 3,
+          "duration": 0.7
+        },
+        "p9-foot": {
+          "effect": "entrance_fade",
+          "order": 4
+        }
+      }
+    },
+    "10_stack": {
+      "groups": {
+        "p10-title": {
+          "effect": "entrance_fade",
+          "order": 1
+        },
+        "p10-tree": {
+          "effect": "entrance_fade",
+          "order": 2,
+          "duration": 0.6
+        },
+        "p10-table": {
+          "effect": "entrance_wipe",
+          "order": 3,
+          "duration": 0.6
+        },
+        "p10-gates": {
+          "effect": "entrance_fade",
+          "order": 4,
+          "duration": 0.6
+        },
+        "p10-foot": {
+          "effect": "entrance_fade",
+          "order": 5
+        }
+      }
+    },
+    "11_funnel": {
+      "groups": {
+        "p11-title": {
+          "effect": "entrance_fade",
+          "order": 1
+        },
+        "p11-funnel": {
+          "effect": "entrance_wipe",
+          "order": 2,
+          "duration": 0.7
+        },
+        "p11-table": {
+          "effect": "entrance_wipe",
+          "order": 3,
+          "duration": 0.6
+        },
+        "p11-shot": {
+          "effect": "entrance_fade",
+          "order": 4,
+          "duration": 0.7
+        },
+        "p11-foot": {
+          "effect": "entrance_fade",
+          "order": 5
+        }
+      }
+    },
+    "12_treemap": {
+      "groups": {
+        "p12-title": {
+          "effect": "entrance_fade",
+          "order": 1
+        },
+        "p12-shot": {
+          "effect": "entrance_fade",
+          "order": 2,
+          "duration": 0.7
+        },
+        "p12-steps": {
+          "effect": "entrance_fade",
+          "order": 3
+        },
+        "p12-warn": {
+          "effects": [
+            {
+              "effect": "entrance_fade",
+              "order": 4,
+              "duration": 0.6
+            },
+            {
+              "effect": "emphasis_grow_shrink",
+              "order": 6,
+              "duration": 0.5
+            }
+          ]
+        },
+        "p12-cost": {
+          "effect": "entrance_fade",
+          "order": 5
+        },
+        "p12-foot": {
+          "effect": "entrance_fade",
+          "order": 7
+        }
+      }
+    },
+    "13_topk": {
+      "groups": {
+        "p13-title": {
+          "effect": "entrance_fade",
+          "order": 1
+        },
+        "p13-table": {
+          "effect": "entrance_wipe",
+          "order": 2,
+          "duration": 0.6
+        },
+        "p13-big": {
+          "effect": "entrance_fade",
+          "order": 3
+        },
+        "p13-stable": {
+          "effect": "entrance_fade",
+          "order": 4
+        },
+        "p13-heap": {
+          "effect": "entrance_fade",
+          "order": 5,
+          "duration": 0.6
+        }
+      }
+    },
+    "14_measure": {
+      "groups": {
+        "p14-title": {
+          "effect": "entrance_fade",
+          "order": 1
+        },
+        "p14-table": {
+          "effect": "entrance_wipe",
+          "order": 2,
+          "duration": 0.6
+        },
+        "p14-fig1": {
+          "effects": [
+            {
+              "effect": "entrance_fade",
+              "order": 3
+            },
+            {
+              "effect": "emphasis_grow_shrink",
+              "order": 5,
+              "duration": 0.5
+            }
+          ]
+        },
+        "p14-fig2": {
+          "effects": [
+            {
+              "effect": "entrance_fade",
+              "order": 4
+            },
+            {
+              "effect": "emphasis_grow_shrink",
+              "order": 6,
+              "duration": 0.5
+            }
+          ]
+        },
+        "p14-result": {
+          "effect": "entrance_fade",
+          "order": 7
+        }
+      }
+    },
+    "15_criteria": {
+      "groups": {
+        "p15-title": {
+          "effect": "entrance_fade",
+          "order": 1
+        },
+        "p15-table": {
+          "effect": "entrance_wipe",
+          "order": 2,
+          "duration": 0.6
+        },
+        "p15-case": {
+          "effects": [
+            {
+              "effect": "entrance_fade",
+              "order": 3,
+              "duration": 0.6
+            },
+            {
+              "effect": "emphasis_grow_shrink",
+              "order": 4,
+              "duration": 0.5
+            }
+          ]
+        }
+      }
+    },
+    "16_verification": {
+      "groups": {
+        "p16-title": {
+          "effect": "entrance_fade",
+          "order": 1
+        },
+        "p16-table": {
+          "effect": "entrance_wipe",
+          "order": 2,
+          "duration": 0.6
+        },
+        "p16-chart": {
+          "effect": "entrance_fade",
+          "order": 3,
+          "duration": 0.7
+        },
+        "p16-foot": {
+          "effect": "entrance_fade",
+          "order": 4
+        }
+      }
+    },
+    "17_timeline": {
+      "groups": {
+        "p17-title": {
+          "effect": "entrance_fade",
+          "order": 1
+        },
+        "p17-table": {
+          "effect": "entrance_wipe",
+          "order": 2,
+          "duration": 0.8
+        },
+        "p17-foot": {
+          "effect": "entrance_fade",
+          "order": 3
+        }
+      }
+    },
+    "18_models": {
+      "groups": {
+        "p18-title": {
+          "effect": "entrance_fade",
+          "order": 1
+        },
+        "p18-intro": {
+          "effect": "entrance_fade",
+          "order": 2
+        },
+        "p18-table": {
+          "effect": "entrance_wipe",
+          "order": 3,
+          "duration": 0.7
+        },
+        "p18-foot": {
+          "effect": "entrance_fade",
+          "order": 4
+        }
+      }
+    },
+    "19_closing": {
+      "groups": {
+        "p19-take1": {
+          "effect": "entrance_fade",
+          "order": 1,
+          "duration": 0.6
+        },
+        "p19-take2": {
+          "effect": "entrance_fade",
+          "order": 2,
+          "duration": 0.6
+        },
+        "p19-invite": {
+          "effect": "entrance_fade",
+          "order": 3,
+          "duration": 0.7
+        },
+        "p19-foot": {
+          "effect": "none"
+        }
+      }
+    }
+  }
+}

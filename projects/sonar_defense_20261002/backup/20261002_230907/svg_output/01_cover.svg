@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="cover" style="font-family:'Microsoft YaHei'">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#F4EBD4"/>
+  <rect id="accent-rule" data-pptx-role="decoration" x="96" y="146" width="140" height="6" fill="#A97E24"/>
+
+  <g id="cover-title" data-pptx-bounds="96 180 640 250">
+    <text x="96" font-size="72" font-weight="bold" fill="#2A2114" y="252" data-pptx-frame="84 148 592 140"><tspan x="96" dy="0">cmchen Sonar</tspan></text>
+    <text x="96" font-size="30" font-weight="bold" fill="#3D3323" y="312" data-pptx-frame="84 268 591 123"><tspan x="96" dy="0">看看磁盘被什么吃掉了，哪些能放心删</tspan><tspan x="96" dy="54" fill="#A97E24">磁盘空间管家 · 数据结构课程设计</tspan></text>
+  </g>
+
+  <g id="cover-meta" data-pptx-bounds="96 410 640 90">
+    <text x="96" font-size="22" fill="#3D3323" y="452" data-pptx-frame="84 420 540 55"><tspan x="96" dy="0">纯 C 计算内核 · 本机网页界面 · 删除只进回收站</tspan></text>
+  </g>
+
+  <g id="cover-icon" data-pptx-bounds="925 205 300 215">
+    <image href="../images/app_icon.png" x="935" y="215" width="190" height="190" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <g id="cover-legend" data-pptx-bounds="850 450 330 180">
+    <circle cx="866" cy="480" r="10" fill="#5F7A3C"/>
+    <text x="890" y="488" font-size="22" fill="#3D3323" data-pptx-frame="878 456 159 55">可自动清理</text>
+    <circle cx="866" cy="534" r="10" fill="#A97E24"/>
+    <text x="890" y="542" font-size="22" fill="#3D3323" data-pptx-frame="878 510 159 55">需人工判断</text>
+    <circle cx="866" cy="588" r="10" fill="#B4503C"/>
+    <text x="890" y="596" font-size="22" fill="#3D3323" data-pptx-frame="878 564 135 55">谨慎清理</text>
+  </g>
+</svg>

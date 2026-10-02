@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" style="font-family:'Microsoft YaHei'">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#F4EBD4"/>
+
+  <g id="p10-title" data-pptx-bounds="80 70 1120 70">
+    <text x="80" y="116" font-size="46" font-weight="bold" fill="#2A2114">技术一：用显式栈给磁盘建树</text>
+    <rect x="80" y="138" width="70" height="5" fill="#A97E24"/>
+  </g>
+
+  <g id="p10-tree" data-pptx-bounds="56 160 584 344">
+    <rect x="256" y="164" width="130" height="46" rx="10" fill="#2A2114"/>
+    <text x="321" y="195" font-size="22" fill="#FBF6E6" text-anchor="middle">磁盘根</text>
+
+    <line x1="321" y1="210" x2="321" y2="244" stroke="#D6C8A4" stroke-width="3"/>
+    <line x1="176" y1="244" x2="466" y2="244" stroke="#D6C8A4" stroke-width="3"/>
+    <line x1="176" y1="244" x2="176" y2="278" stroke="#D6C8A4" stroke-width="3"/>
+    <line x1="466" y1="244" x2="466" y2="278" stroke="#D6C8A4" stroke-width="3"/>
+
+    <rect x="111" y="278" width="130" height="44" rx="10" fill="#EADFC0"/>
+    <text x="176" y="307" font-size="22" fill="#3D3323" text-anchor="middle">Users</text>
+    <rect x="401" y="278" width="130" height="44" rx="10" fill="#EADFC0"/>
+    <text x="466" y="307" font-size="22" fill="#3D3323" text-anchor="middle">Windows</text>
+
+    <line x1="176" y1="322" x2="176" y2="348" stroke="#D6C8A4" stroke-width="3"/>
+    <line x1="96" y1="348" x2="256" y2="348" stroke="#D6C8A4" stroke-width="3"/>
+    <line x1="96" y1="348" x2="96" y2="372" stroke="#D6C8A4" stroke-width="3"/>
+    <line x1="256" y1="348" x2="256" y2="372" stroke="#D6C8A4" stroke-width="3"/>
+    <rect x="56" y="372" width="80" height="40" rx="9" fill="#FBF6E6" stroke="#D6C8A4" stroke-width="2"/>
+    <text x="96" y="399" font-size="18" fill="#3D3323" text-anchor="middle">课程</text>
+    <rect x="216" y="372" width="80" height="40" rx="9" fill="#FBF6E6" stroke="#D6C8A4" stroke-width="2"/>
+    <text x="256" y="399" font-size="18" fill="#3D3323" text-anchor="middle">资料</text>
+
+    <text x="80" y="436" font-size="19" fill="#3D3323"><tspan x="80" dy="0">目录套目录＝父子关系＝一棵多叉树；节点住在</tspan><tspan x="80" dy="28">一个大数组（arena）里，关系全用下标记。</tspan>
+      <tspan x="80" dy="28" font-weight="bold" fill="#A97E24">一次分配、遍历连续、随手可整体落盘（快照）。</tspan>
+    </text>
+  </g>
+
+  <g id="p10-table" data-pptx-bounds="680 160 520 266">
+    <rect x="680" y="160" width="520" height="42" fill="#EADFC0"/>
+    <text x="700" y="188" font-size="20" font-weight="bold" fill="#2A2114">对比项</text>
+    <text x="830" y="188" font-size="20" font-weight="bold" fill="#2A2114">递归写法</text>
+    <text x="1010" y="188" font-size="20" font-weight="bold" fill="#2A2114">显式栈（本方案）</text>
+
+    <rect x="680" y="202" width="520" height="72" fill="#FBF6E6"/>
+    <text x="700" y="234" font-size="19" fill="#3D3323"><tspan x="700" dy="0">代码</tspan><tspan x="700" dy="28" font-size="19" fill="#3D3323"></tspan>
+</text>
+    <text x="830" y="234" font-size="19" fill="#3D3323"><tspan x="830" dy="0">函数自己调自己</tspan><tspan x="830" dy="28" font-size="19" fill="#3D3323">简单，但不好管</tspan>
+</text>
+    <text x="1010" y="234" font-size="19" fill="#3D3323"><tspan x="1010" dy="0">自己维护一张</tspan><tspan x="1010" dy="28" font-size="19" fill="#3D3323">待办清单</tspan>
+</text>
+
+    <rect x="680" y="274" width="520" height="72" fill="#F4EBD4"/>
+    <text x="700" y="306" font-size="19" fill="#3D3323">深目录</text>
+    <text x="830" y="306" font-size="19" fill="#3D3323"><tspan x="830" dy="0">几万层 → 撑爆</tspan><tspan x="830" dy="28" font-size="19" fill="#3D3323">系统调用栈</tspan>
+</text>
+    <text x="1010" y="306" font-size="19" fill="#3D3323"><tspan x="1010" dy="0">不占系统栈，改为</tspan><tspan x="1010" dy="28" font-size="19" fill="#3D3323">占我们可控的堆内存</tspan>
+</text>
+
+    <rect x="680" y="346" width="520" height="72" fill="#FBF6E6"/>
+    <text x="700" y="378" font-size="19" fill="#3D3323">能否暂停</text>
+    <text x="830" y="378" font-size="19" fill="#3D3323"><tspan x="830" dy="0">不能，一跑到底</tspan><tspan x="830" dy="28" font-size="19" fill="#3D3323"></tspan>
+</text>
+    <text x="1010" y="378" font-size="19" fill="#3D3323"><tspan x="1010" dy="0">能：每帧干 5ms</tspan><tspan x="1010" dy="28" font-size="19" fill="#3D3323">就交活，界面不卡</tspan>
+</text>
+
+    <line x1="680" y1="160" x2="680" y2="418" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="1200" y1="160" x2="1200" y2="418" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="810" y1="160" x2="810" y2="418" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="990" y1="160" x2="990" y2="418" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="680" y1="418" x2="1200" y2="418" stroke="#D6C8A4" stroke-width="1"/>
+  </g>
+
+  <g id="p10-gates" data-pptx-bounds="80 506 1120 136">
+    <rect x="80" y="510" width="352" height="132" rx="10" fill="#EADFC0"/>
+    <text x="100" y="542" font-size="19" font-weight="bold" fill="#2A2114"><tspan x="100" dy="0">① reparse 硬闸</tspan><tspan x="100" dy="34" font-size="19" fill="#3D3323">junction / 符号链接一律不进入，</tspan>
+<tspan x="100" dy="30" font-size="19" fill="#3D3323">否则自指链接会让扫描无限绕圈。</tspan>
+</text>
+
+    <rect x="464" y="510" width="352" height="132" rx="10" fill="#EADFC0"/>
+    <text x="484" y="542" font-size="19" font-weight="bold" fill="#2A2114"><tspan x="484" dy="0">② 排除回收站</tspan><tspan x="484" dy="34" font-size="19" fill="#3D3323">每个扫描根排除 $Recycle.Bin，</tspan>
+<tspan x="484" dy="30" font-size="19" fill="#3D3323">“删了重扫还在”的彻底修法。</tspan>
+</text>
+
+    <rect x="848" y="510" width="352" height="132" rx="10" fill="#EADFC0"/>
+    <text x="868" y="542" font-size="19" font-weight="bold" fill="#2A2114"><tspan x="868" dy="0">③ 权限失败计数</tspan><tspan x="868" dy="34" font-size="19" fill="#3D3323">打不开的目录计 denied 并继续，</tspan>
+<tspan x="868" dy="30" font-size="19" fill="#3D3323">不影响结论，但报告里如实说明。</tspan>
+</text>
+  </g>
+
+  <g id="p10-foot" data-pptx-bounds="80 646 1120 56">
+    <text x="80" y="662" font-size="19" fill="#3D3323">代价可控 ≠ 免费：这份“为什么不用递归”，是我们代码里注释最长的一段。</text>
+  </g>
+</svg>

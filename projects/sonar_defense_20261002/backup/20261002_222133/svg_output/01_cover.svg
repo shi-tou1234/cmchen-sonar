@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="cover" style="font-family:'Microsoft YaHei'">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#F4EBD4"/>
+  <rect id="accent-rule" data-pptx-role="decoration" x="96" y="146" width="140" height="6" fill="#A97E24"/>
+
+  <g id="cover-title" data-pptx-bounds="96 180 640 250">
+    <text x="96" y="252" font-size="72" font-weight="bold" fill="#2A2114"><tspan x="96" dy="0">cmchen Sonar</tspan><tspan x="96" dy="60" font-size="30" fill="#3D3323">看看磁盘被什么吃掉了，哪些能放心删</tspan>
+<tspan x="96" dy="54" font-size="30" font-weight="bold" fill="#A97E24">磁盘空间管家 · 数据结构课程设计</tspan>
+</text>
+  </g>
+
+  <g id="cover-meta" data-pptx-bounds="96 410 640 150">
+    <text x="96" y="452" font-size="22" fill="#3D3323"><tspan x="96" dy="0">汇报人：李铭晨 · 2511060124 · 电子2501班</tspan><tspan x="96" dy="44" font-size="22" fill="#3D3323">纯 C 计算内核 · 本机网页界面 · 删除只进回收站</tspan>
+<tspan x="96" dy="44" font-size="18" fill="#3D3323">2026-10-02 · 答辩汇报</tspan>
+</text>
+  </g>
+
+  <g id="cover-disk" data-pptx-bounds="840 170 320 230">
+    <ellipse cx="1000" cy="285" rx="150" ry="94" fill="#FBF6E6" stroke="#2A2114" stroke-width="3"/>
+    <ellipse cx="1000" cy="285" rx="46" ry="29" fill="none" stroke="#2A2114" stroke-width="3"/>
+    <circle cx="1000" cy="285" r="9" fill="#A97E24"/>
+    <path d="M 882 313 C 910 325, 1090 325, 1118 313" fill="none" stroke="#D6C8A4" stroke-width="3" stroke-linecap="round"/>
+  </g>
+
+  <g id="cover-legend" data-pptx-bounds="850 450 330 180">
+    <circle cx="866" cy="480" r="10" fill="#5F7A3C"/>
+    <text x="890" y="488" font-size="22" fill="#3D3323">可自动清理</text>
+    <circle cx="866" cy="534" r="10" fill="#A97E24"/>
+    <text x="890" y="542" font-size="22" fill="#3D3323">需人工判断</text>
+    <circle cx="866" cy="588" r="10" fill="#B4503C"/>
+    <text x="890" y="596" font-size="22" fill="#3D3323">谨慎清理</text>
+  </g>
+</svg>

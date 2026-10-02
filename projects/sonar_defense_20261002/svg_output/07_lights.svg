@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" style="font-family:'Microsoft YaHei'">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#F4EBD4"/>
+
+  <g id="p7-title" data-pptx-bounds="80 70 1120 70">
+    <text x="80" y="116" font-size="46" font-weight="bold" fill="#2A2114" data-pptx-frame="68 49 934 96">界面实拍（二）：能不能删，是算出来的</text>
+    <rect x="80" y="138" width="70" height="5" fill="#A97E24"/>
+  </g>
+
+  <g id="p7-shot" data-pptx-bounds="80 166 408 372">
+    <rect x="76" y="162" width="416" height="380" rx="10" fill="#FBF6E6" stroke="#D6C8A4" stroke-width="1"/>
+    <image href="../images/app_tiers.png" x="80" y="166" width="408" height="370" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <g id="p7-table" data-pptx-bounds="540 166 660 306">
+    <rect x="540" y="166" width="660" height="42" fill="#EADFC0"/>
+    <text x="560" y="194" font-size="20" font-weight="bold" fill="#2A2114" data-pptx-frame="548 165 62 52">灯</text>
+    <text x="700" y="194" font-size="20" font-weight="bold" fill="#2A2114" data-pptx-frame="688 165 170 52">什么算这一档</text>
+    <text x="1000" y="194" font-size="20" font-weight="bold" fill="#2A2114" data-pptx-frame="988 165 148 52">程序的动作</text>
+
+    <rect x="540" y="208" width="660" height="64" fill="#FBF6E6"/>
+    <circle cx="566" cy="234" r="8" fill="#5F7A3C"/>
+    <text x="584" y="241" font-size="19" fill="#3D3323" data-pptx-frame="572 213 143 50">可自动清理</text>
+    <text x="700" y="241" font-size="19" fill="#3D3323" data-pptx-frame="688 213 308 50">缓存 / 临时文件，会自动重建</text>
+    <text x="1000" y="241" font-size="19" fill="#3D3323" data-pptx-frame="988 213 266 50">给“一键清理绿灯”按钮</text>
+
+    <rect x="540" y="272" width="660" height="64" fill="#F4EBD4"/>
+    <circle cx="566" cy="298" r="8" fill="#A97E24"/>
+    <text x="584" y="305" font-size="19" fill="#3D3323" data-pptx-frame="572 277 143 50">需人工判断</text>
+    <text x="700" y="305" font-size="19" fill="#3D3323" data-pptx-frame="688 277 308 50">可能是你要的（下载 / 文档）</text>
+    <text x="1000" y="305" font-size="19" fill="#3D3323" data-pptx-frame="988 277 225 50">只提示，自己点开看</text>
+
+    <rect x="540" y="336" width="660" height="64" fill="#FBF6E6"/>
+    <circle cx="566" cy="362" r="8" fill="#B4503C"/>
+    <text x="584" y="369" font-size="19" fill="#3D3323" data-pptx-frame="572 341 122 50">谨慎清理</text>
+    <text x="700" y="369" font-size="19" fill="#3D3323" data-pptx-frame="688 341 307 50">软件本体与数据，删了要重装</text>
+    <text x="1000" y="369" font-size="19" fill="#3D3323" data-pptx-frame="988 341 245 50">默认折叠，走正规途径</text>
+
+    <rect x="540" y="400" width="660" height="64" fill="#F4EBD4"/>
+    <circle cx="566" cy="426" r="8" fill="#D6C8A4"/>
+    <text x="584" y="433" font-size="19" fill="#3D3323" data-pptx-frame="572 405 143 50">系统及其它</text>
+    <text x="700" y="433" font-size="19" fill="#3D3323" data-pptx-frame="688 405 266 50">没命中规则，或权限不足</text>
+    <text x="1000" y="433" font-size="19" fill="#3D3323" data-pptx-frame="988 405 204 50">如实报告，不动它</text>
+
+    <line x1="540" y1="166" x2="540" y2="464" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="1200" y1="166" x2="1200" y2="464" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="680" y1="166" x2="680" y2="464" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="980" y1="166" x2="980" y2="464" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="540" y1="464" x2="1200" y2="464" stroke="#D6C8A4" stroke-width="1"/>
+  </g>
+
+  <g id="p7-note" data-pptx-bounds="540 490 660 106">
+    <text x="540" y="522" font-size="19" fill="#3D3323" data-pptx-frame="528 494 508 118"><tspan x="540" dy="0">判定与解释焊在同一行规则里：</tspan><tspan x="540" dy="34">加规则＝加一行，五段文案（这是什么 / 能不能删 /</tspan>
+      <tspan x="540" dy="34">删了会怎样 / 怎么删）永远跟着判定一起走。</tspan>
+    </text>
+  </g>
+
+  <g id="p7-warn" data-pptx-bounds="80 600 1120 90">
+    <rect x="80" y="604" width="1120" height="72" rx="10" fill="#EADFC0"/>
+    <text x="100" y="634" font-size="19" fill="#3D3323" data-pptx-frame="88 606 741 80"><tspan x="100" dy="0">踩过的坑：字符串匹配必须整段对齐——temp 曾命中 template，</tspan><tspan x="100" dy="30" font-size="19" fill="#3D3323">造出 33 个磁盘上根本不存在的幽灵路径；命中对齐到路径段之后，33 → 0。</tspan>
+</text>
+  </g>
+</svg>

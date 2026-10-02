@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" style="font-family:'Microsoft YaHei'">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#F4EBD4" />
+
+  <g id="p4-title" data-pptx-bounds="80 80 1120 70">
+    <text x="80" y="128" font-size="46" font-weight="bold" fill="#2A2114">先看看别人做到哪了</text>
+    <rect x="80" y="150" width="70" height="5" fill="#A97E24" />
+  </g>
+
+  <g id="p4-table" data-pptx-bounds="80 182 1120 336">
+    <rect x="80" y="182" width="1120" height="40" fill="#EADFC0" />
+    <text x="100" y="209" font-size="20" font-weight="bold" fill="#2A2114">同类项目（GitHub）</text>
+    <text x="400" y="209" font-size="20" font-weight="bold" fill="#2A2114">星数</text>
+    <text x="490" y="209" font-size="20" font-weight="bold" fill="#2A2114">语言</text>
+    <text x="590" y="209" font-size="20" font-weight="bold" fill="#2A2114">一句话</text>
+    <text x="870" y="209" font-size="20" font-weight="bold" fill="#2A2114">我们借了什么</text>
+
+    <rect x="80" y="222" width="1120" height="48" fill="#FBF6E6" />
+    <text x="100" y="252" font-size="19" fill="#3D3323">windirstat/windirstat</text>
+    <text x="400" y="252" font-size="19" fill="#3D3323" style="font-family:'Consolas'">4083</text>
+    <text x="490" y="252" font-size="19" fill="#3D3323" style="font-family:'Consolas'">C++</text>
+    <text x="590" y="252" font-size="19" fill="#3D3323">这个品类的鼻祖</text>
+    <text x="870" y="252" font-size="19" fill="#3D3323">树图是事实标准（算法我们自研）</text>
+
+    <rect x="80" y="270" width="1120" height="48" fill="#F4EBD4" />
+    <text x="100" y="300" font-size="19" fill="#3D3323">harry0703/MangoDisk</text>
+    <text x="400" y="300" font-size="19" fill="#3D3323" style="font-family:'Consolas'">2923</text>
+    <text x="490" y="300" font-size="19" fill="#3D3323" style="font-family:'Consolas'">Rust</text>
+    <text x="590" y="300" font-size="19" fill="#3D3323">安全优先的清理与分析</text>
+    <text x="870" y="300" font-size="19" fill="#3D3323">安全优先 → 做成硬红线：只进回收站</text>
+
+    <rect x="80" y="318" width="1120" height="48" fill="#FBF6E6" />
+    <text x="100" y="348" font-size="19" fill="#3D3323">redtrillix/SpaceSniffer</text>
+    <text x="400" y="348" font-size="19" fill="#3D3323" style="font-family:'Consolas'">2039</text>
+    <text x="490" y="348" font-size="19" fill="#3D3323" style="font-family:'Consolas'">—</text>
+    <text x="590" y="348" font-size="19" fill="#3D3323">树图浏览 + 点击逐层放大</text>
+    <text x="870" y="348" font-size="19" fill="#3D3323">抄了“点击下钻”这个交互</text>
+
+    <rect x="80" y="366" width="1120" height="48" fill="#F4EBD4" />
+    <text x="100" y="396" font-size="19" fill="#3D3323">tanaer/WindowsClear</text>
+    <text x="400" y="396" font-size="19" fill="#3D3323" style="font-family:'Consolas'">1118</text>
+    <text x="490" y="396" font-size="19" fill="#3D3323" style="font-family:'Consolas'">Rust</text>
+    <text x="590" y="396" font-size="19" fill="#3D3323">不删，搬走 + 目录联接</text>
+    <text x="870" y="396" font-size="19" fill="#3D3323">删除之外的第三条路（列进下一步）</text>
+
+    <rect x="80" y="414" width="1120" height="48" fill="#FBF6E6" />
+    <text x="100" y="444" font-size="19" fill="#3D3323">Eul45/omni-search</text>
+    <text x="400" y="444" font-size="19" fill="#3D3323" style="font-family:'Consolas'">602</text>
+    <text x="490" y="444" font-size="19" fill="#3D3323" style="font-family:'Consolas'">Kotlin</text>
+    <text x="590" y="444" font-size="19" fill="#3D3323">直读 NTFS 的 MFT / USN</text>
+    <text x="870" y="444" font-size="19" fill="#3D3323">性能天花板在“怎么拿到文件列表”</text>
+
+    <rect x="80" y="462" width="1120" height="48" fill="#F4EBD4" />
+    <text x="100" y="492" font-size="19" fill="#3D3323">UncleRiot/c2flux</text>
+    <text x="400" y="492" font-size="19" fill="#3D3323" style="font-family:'Consolas'">13</text>
+    <text x="490" y="492" font-size="19" fill="#3D3323" style="font-family:'Consolas'">C#</text>
+    <text x="590" y="492" font-size="19" fill="#3D3323">树图 + 旭日图 + 扫描历史</text>
+    <text x="870" y="492" font-size="19" fill="#3D3323">扫描历史 → 我们的快照（下一步）</text>
+
+    <line x1="80" y1="182" x2="80" y2="510" stroke="#D6C8A4" stroke-width="1" />
+    <line x1="1200" y1="182" x2="1200" y2="510" stroke="#D6C8A4" stroke-width="1" />
+    <line x1="380" y1="182" x2="380" y2="510" stroke="#D6C8A4" stroke-width="1" />
+    <line x1="470" y1="182" x2="470" y2="510" stroke="#D6C8A4" stroke-width="1" />
+    <line x1="570" y1="182" x2="570" y2="510" stroke="#D6C8A4" stroke-width="1" />
+    <line x1="850" y1="182" x2="850" y2="510" stroke="#D6C8A4" stroke-width="1" />
+    <line x1="80" y1="510" x2="1200" y2="510" stroke="#D6C8A4" stroke-width="1" />
+  </g>
+
+  <g id="p4-conclusion" data-pptx-bounds="80 534 1120 160">
+    <text fill="#3D3323" font-size="22" x="80" y="568">① 可视化就两派：矩形树图（面积最好比较）与旭日图（同心环）——我们选树图，算法自己实现。</text><text fill="#3D3323" font-size="22" x="80" y="610"><tspan font-size="22" fill="#3D3323">② 拿文件列表的方式决定速度上限：挨个敲门 vs 直读 NTFS 的账本，差一个数量级。</tspan>
+</text><text fill="#3D3323" font-size="22" x="80" y="652"><tspan font-size="22" fill="#3D3323">③ 中文项目多“一键清理”、英文项目多“看得清”——我们把两者接起来：先看清，再腾。</tspan>
+</text></g>
+</svg>

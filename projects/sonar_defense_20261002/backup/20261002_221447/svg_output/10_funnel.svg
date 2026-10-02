@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" style="font-family:'Microsoft YaHei'">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#F4EBD4"/>
+
+  <g id="p10-title" data-pptx-bounds="80 70 1120 70">
+    <text x="80" y="116" font-size="46" font-weight="bold" fill="#2A2114">技术二：三级漏斗找重复</text>
+    <rect x="80" y="138" width="70" height="5" fill="#A97E24"/>
+  </g>
+
+  <g id="p10-funnel" data-pptx-bounds="80 152 1120 150">
+    <rect x="80" y="152" width="680" height="44" rx="8" fill="#EADFC0"/>
+    <text x="100" y="181" font-size="19" fill="#3D3323">一级 · 大小分桶：按大小分组，零 I/O，约 99% 在这里出局</text>
+    <rect x="80" y="204" width="500" height="44" rx="8" fill="#EADFC0"/>
+    <text x="100" y="233" font-size="19" fill="#3D3323">二级 · 头尾抽样：每个文件只读 8KB</text>
+    <rect x="80" y="256" width="320" height="44" rx="8" fill="#2A2114"/>
+    <text x="100" y="285" font-size="19" fill="#FBF6E6">三级 · 全量哈希：只剩极小规模</text>
+  </g>
+
+  <g id="p10-table" data-pptx-bounds="80 322 700 250">
+    <rect x="80" y="322" width="700" height="40" fill="#EADFC0"/>
+    <text x="100" y="349" font-size="20" font-weight="bold" fill="#2A2114">级别</text>
+    <text x="220" y="349" font-size="20" font-weight="bold" fill="#2A2114">做法</text>
+    <text x="550" y="349" font-size="20" font-weight="bold" fill="#2A2114">排除掉多少</text>
+
+    <rect x="80" y="362" width="700" height="70" fill="#FBF6E6"/>
+    <text x="100" y="392" font-size="19" fill="#3D3323"><tspan x="100" dy="0">一级</tspan><tspan x="100" dy="28" font-size="19" fill="#3D3323">大小分桶</tspan>
+</text>
+    <text x="220" y="392" font-size="19" fill="#3D3323"><tspan x="220" dy="0">大小不同不可能是同一份内容，</tspan><tspan x="220" dy="28" font-size="19" fill="#3D3323">用哈希表按大小分组</tspan>
+</text>
+    <text x="550" y="406" font-size="19" fill="#3D3323">约 99%（零 I/O）</text>
+
+    <rect x="80" y="432" width="700" height="70" fill="#F4EBD4"/>
+    <text x="100" y="462" font-size="19" fill="#3D3323"><tspan x="100" dy="0">二级</tspan><tspan x="100" dy="28" font-size="19" fill="#3D3323">头尾抽样</tspan>
+</text>
+    <text x="220" y="462" font-size="19" fill="#3D3323"><tspan x="220" dy="0">同大小的各读头尾 4KB，</tspan><tspan x="220" dy="28" font-size="19" fill="#3D3323">算 xxh64 指纹比对</tspan>
+</text>
+    <text x="550" y="462" font-size="19" fill="#3D3323"><tspan x="550" dy="0">绝大多数的</tspan><tspan x="550" dy="28" font-size="19" fill="#3D3323">“同大小不同内容”</tspan>
+</text>
+
+    <rect x="80" y="502" width="700" height="70" fill="#FBF6E6"/>
+    <text x="100" y="532" font-size="19" fill="#3D3323"><tspan x="100" dy="0">三级</tspan><tspan x="100" dy="28" font-size="19" fill="#3D3323">全量哈希</tspan>
+</text>
+    <text x="220" y="532" font-size="19" fill="#3D3323"><tspan x="220" dy="0">幸存者读全文算 xxh64</tspan><tspan x="220" dy="28" font-size="19" fill="#3D3323">（不用慢一个数量级的 MD5）</tspan>
+</text>
+    <text x="550" y="546" font-size="19" fill="#3D3323">只剩极小规模</text>
+
+    <line x1="80" y1="322" x2="80" y2="572" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="780" y1="322" x2="780" y2="572" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="200" y1="322" x2="200" y2="572" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="530" y1="322" x2="530" y2="572" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="80" y1="572" x2="780" y2="572" stroke="#D6C8A4" stroke-width="1"/>
+  </g>
+
+  <g id="p10-shot" data-pptx-bounds="810 322 390 356">
+    <rect x="806" y="318" width="398" height="364" rx="10" fill="#FBF6E6" stroke="#D6C8A4" stroke-width="1"/>
+    <image href="../images/app_dups.png" x="810" y="322" width="390" height="354" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <g id="p10-foot" data-pptx-bounds="80 588 710 78">
+    <text x="80" y="612" font-size="19" fill="#3D3323"><tspan x="80" dy="0">思想：读硬盘是整条链里最贵的动作——能不读，就不读。</tspan><tspan x="80" dy="32">硬链接用「卷号 + 文件索引」识别，只算一份。</tspan></text>
+  </g>
+</svg>

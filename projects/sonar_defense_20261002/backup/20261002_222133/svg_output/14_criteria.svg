@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" data-pptx-page-role="content" style="font-family:'Microsoft YaHei'">
+  <rect id="bg" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#F4EBD4"/>
+
+  <g id="p14-title" data-pptx-bounds="80 70 1120 70">
+    <text x="80" y="116" font-size="46" font-weight="bold" fill="#2A2114">教训二：判据本身，也要被验证</text>
+    <rect x="80" y="138" width="70" height="5" fill="#A97E24"/>
+  </g>
+
+  <g id="p14-table" data-pptx-bounds="80 158 1120 232">
+    <rect x="80" y="158" width="1120" height="40" fill="#EADFC0"/>
+    <text x="100" y="185" font-size="20" font-weight="bold" fill="#2A2114">判据</text>
+    <text x="440" y="185" font-size="20" font-weight="bold" fill="#2A2114">故意喂进去的坏东西</text>
+    <text x="800" y="185" font-size="20" font-weight="bold" fill="#2A2114">结果</text>
+
+    <rect x="80" y="198" width="1120" height="62" fill="#FBF6E6"/>
+    <text x="100" y="236" font-size="19" fill="#3D3323">reparse 硬闸（不进入链接）</text>
+    <text x="440" y="236" font-size="19" fill="#3D3323">拆掉这道闸门</text>
+    <text x="800" y="236" font-size="19" fill="#3D3323">fixture 从 15 项变 124 项 → 立刻抓红</text>
+
+    <rect x="80" y="260" width="1120" height="62" fill="#F4EBD4"/>
+    <text x="100" y="298" font-size="19" fill="#3D3323">debug_port_on（调试口真开着）</text>
+    <text x="440" y="298" font-size="19" fill="#3D3323">只看日志里的“申报”</text>
+    <text x="800" y="298" font-size="19" fill="#3D3323">假绿：口没开也 PASS → 改成真探 /json/list</text>
+
+    <rect x="80" y="322" width="1120" height="62" fill="#FBF6E6"/>
+    <text x="100" y="360" font-size="19" fill="#3D3323">路径命中（三盏灯的规则）</text>
+    <text x="440" y="360" font-size="19" fill="#3D3323">一次真实踩坑</text>
+    <text x="800" y="360" font-size="19" fill="#3D3323">幽灵路径 33 个 → 命中对齐到路径段，33 → 0</text>
+
+    <line x1="80" y1="158" x2="80" y2="384" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="1200" y1="158" x2="1200" y2="384" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="420" y1="158" x2="420" y2="384" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="780" y1="158" x2="780" y2="384" stroke="#D6C8A4" stroke-width="1"/>
+    <line x1="80" y1="384" x2="1200" y2="384" stroke="#D6C8A4" stroke-width="1"/>
+  </g>
+
+  <g id="p14-case" data-pptx-bounds="80 406 1120 268">
+    <text x="80" y="440" font-size="22" font-weight="bold" fill="#B4503C">最险的一个：路径结尾的空格</text>
+
+    <rect x="80" y="460" width="330" height="118" rx="10" fill="#FBF6E6" stroke="#D6C8A4" stroke-width="1"/>
+    <text x="100" y="494" font-size="19" font-weight="bold" fill="#2A2114"><tspan x="100" dy="0">① 校验头看到的</tspan><tspan x="100" dy="32" font-size="19" fill="#3D3323">一个以空格结尾的</tspan>
+<tspan x="100" dy="30" font-size="19" fill="#3D3323">“怪目录”，判据说：安全</tspan>
+</text>
+
+    <rect x="475" y="460" width="330" height="118" rx="10" fill="#FBF6E6" stroke="#D6C8A4" stroke-width="1"/>
+    <text x="495" y="494" font-size="19" font-weight="bold" fill="#2A2114"><tspan x="495" dy="0">② 执行头拿到时</tspan><tspan x="495" dy="32" font-size="19" fill="#3D3323">Windows 自动把结尾空格</tspan>
+<tspan x="495" dy="30" font-size="19" fill="#3D3323">剥掉，路径悄悄变了</tspan>
+</text>
+
+    <rect x="870" y="460" width="330" height="118" rx="10" fill="#EADFC0"/>
+    <text x="890" y="494" font-size="19" font-weight="bold" fill="#B4503C"><tspan x="890" dy="0">③ 后果</tspan><tspan x="890" dy="32" font-size="19" fill="#3D3323">路径塌成上一层甚至扫描根——</tspan>
+<tspan x="890" dy="30" font-size="19" fill="#3D3323">要删的东西和判过的不是同一个</tspan>
+</text>
+
+    <line x1="410" y1="519" x2="465" y2="519" stroke="#A97E24" stroke-width="3"/>
+    <line x1="805" y1="519" x2="860" y2="519" stroke="#A97E24" stroke-width="3"/>
+
+    <text x="80" y="628" font-size="19" fill="#3D3323"><tspan x="80" dy="0">修法：执行头与校验头用同一个函数归一化路径，并加断言钉死——</tspan><tspan x="80" dy="32" font-size="19" font-weight="bold" fill="#A97E24">校验说的路径，必须就是执行用的路径；不是同一个，就不许动手。</tspan>
+</text>
+  </g>
+</svg>

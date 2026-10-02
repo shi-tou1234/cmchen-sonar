@@ -1,0 +1,1180 @@
+{
+  "schema": "ppt-master.svg-quality-report.v1",
+  "stage": "final",
+  "target": "D:\\项目\\作业\\数据结构设计\\projects\\sonar_defense_20261002",
+  "source_fingerprint": {
+    "algorithm": "sha256",
+    "digest": "50ec647b0cb880203a23ccf56e39227d3d4001f77dd97a80858e53b3523fa633",
+    "file_count": 19,
+    "files": [
+      {
+        "file": "01_cover.svg",
+        "sha256": "9228f9bed6d3862d36a8f0cdce49becd2ec615619003fb694a627ada9d566239"
+      },
+      {
+        "file": "02_agenda.svg",
+        "sha256": "91c088a6a02e33823239616051a4af670ef9ec1619af89db7bd33616373f7b00"
+      },
+      {
+        "file": "03_problem.svg",
+        "sha256": "58e489143988f1f7dd0b39bb98d46e3e791c0a97cbaf5d8c27a35ec23ecb11de"
+      },
+      {
+        "file": "04_research.svg",
+        "sha256": "fc4c541c0cd787234bf49ea9534ec1ef1d7666ed46c383606ab80b8d9c64b4b2"
+      },
+      {
+        "file": "05_stance.svg",
+        "sha256": "27601019f21d714418dd55dd2da3a197c99665e0923bab024ace3585f3ccca61"
+      },
+      {
+        "file": "06_product.svg",
+        "sha256": "73ceecd009ffaa286c4036b092750a77846a9f55e40a02bd60bf43221557e3dc"
+      },
+      {
+        "file": "07_lights.svg",
+        "sha256": "060ef72f8d2c3c06aecb69527f8cd7d8bdc8a9632b06c48a91b439a3b66b91f7"
+      },
+      {
+        "file": "08_structures.svg",
+        "sha256": "615c833458ecff8ac63b17aa757d89b2c6e770451567d1e13e160e8d60f52647"
+      },
+      {
+        "file": "09_ds.svg",
+        "sha256": "d96197f63feefa0226cf80939ab3d97f144d15dcf5c1e05b22896b1ded5c2144"
+      },
+      {
+        "file": "10_stack.svg",
+        "sha256": "6a3589540dd3cc2349b770ebb74f9b14174a5a175dfa3fb68ae9f47d5d771030"
+      },
+      {
+        "file": "11_funnel.svg",
+        "sha256": "bcc5398c4f9f1d907603f5cd2ef5e455bd970ad79b16873c5b02b1beb797dafa"
+      },
+      {
+        "file": "12_treemap.svg",
+        "sha256": "4607e67647e9fca83922e1ba16f17f56c3c8c18a153a888a46cba1a60ba5ab4a"
+      },
+      {
+        "file": "13_topk.svg",
+        "sha256": "53c853f1efee35026c73a8207c84a738d75a774dec3e860d4478e2721b4bcc20"
+      },
+      {
+        "file": "14_measure.svg",
+        "sha256": "1ef554d1b251e151bce68ec47ffd3285dc57317014644594552f1372949f1dfa"
+      },
+      {
+        "file": "15_criteria.svg",
+        "sha256": "f0cf4d20a1a9683957ed9d85b8455321b2f12ed4ed913a610edb4597f5b8ce8f"
+      },
+      {
+        "file": "16_verification.svg",
+        "sha256": "1f6172187be51d4befba70b2609a952ca9e4474389470b82df97c41eb6d7c94b"
+      },
+      {
+        "file": "17_timeline.svg",
+        "sha256": "1bf3d570b98aa1ba7ad6b43dc6677d83e504456ffdd01cce546115fb1b929007"
+      },
+      {
+        "file": "18_models.svg",
+        "sha256": "6d2c98b657c7d11bf0ffd784fa26f38d5c6c5489812244d20e8e48bb9eb76194"
+      },
+      {
+        "file": "19_closing.svg",
+        "sha256": "8bf54f12f3448748c6667cf92fcd22fa55430cffbeea91fb16ab6e27e9f74618"
+      }
+    ]
+  },
+  "summary": {
+    "total": 19,
+    "passed": 19,
+    "warnings": 0,
+    "errors": 0
+  },
+  "issue_types": {},
+  "categories": {
+    "blocking": {
+      "count": 0,
+      "issues": []
+    },
+    "introduced": {
+      "count": 0,
+      "issues": []
+    },
+    "inherited": {
+      "count": 0,
+      "issues": []
+    },
+    "source-import": {
+      "count": 0,
+      "summary": {
+        "warning_count": 0,
+        "by_code": {}
+      }
+    }
+  },
+  "drift": {
+    "colors": {},
+    "fonts": {},
+    "sizes": {}
+  },
+  "carrier_receipt": {
+    "scope": "informational-not-a-quota",
+    "pages": 19,
+    "totals": {
+      "text_elements": 357,
+      "image_placements": 7,
+      "icons": 0,
+      "svg_geometry_elements": 264,
+      "preset_shapes": 0,
+      "page_frame_elements": 21,
+      "marker_uses": 0
+    },
+    "pages_with": {
+      "images": 7,
+      "icons": 0,
+      "presets": 0,
+      "charts": 0,
+      "tables": 0,
+      "formulas": 0
+    },
+    "geometry_elements": {
+      "circle": 24,
+      "ellipse": 0,
+      "line": 91,
+      "path": 0,
+      "polygon": 0,
+      "polyline": 1,
+      "rect": 148
+    },
+    "preset_names": {},
+    "native_objects": {
+      "chart": 0,
+      "formula_block": 0,
+      "formula_inline": 0,
+      "other": 0,
+      "table": 0
+    },
+    "image_page_max_frame_share_range": [
+      0.0392,
+      0.4609
+    ]
+  },
+  "project_issues": {
+    "template": [],
+    "animation": [],
+    "illustration": [],
+    "communication_trace": [],
+    "pptx_structure": []
+  },
+  "files": [
+    {
+      "file": "01_cover.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\01_cover.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 6,
+          "images": {
+            "placements": 1,
+            "files": [
+              "app_icon.png"
+            ],
+            "max_frame_share": 0.0392
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 2,
+              "circle": 3,
+              "ellipse": 0,
+              "line": 0,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 2,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 6,
+        "tspan_elements": 4
+      },
+      "passed": true,
+      "source_sha256": "9228f9bed6d3862d36a8f0cdce49becd2ec615619003fb694a627ada9d566239"
+    },
+    {
+      "file": "02_agenda.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\02_agenda.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 30,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 9,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 6,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Consolas'",
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 30,
+        "tspan_elements": 0
+      },
+      "passed": true,
+      "source_sha256": "91c088a6a02e33823239616051a4af670ef9ec1619af89db7bd33616373f7b00"
+    },
+    {
+      "file": "03_problem.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\03_problem.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 17,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 6,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 5,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 17,
+        "tspan_elements": 3
+      },
+      "passed": true,
+      "source_sha256": "58e489143988f1f7dd0b39bb98d46e3e791c0a97cbaf5d8c27a35ec23ecb11de"
+    },
+    {
+      "file": "04_research.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\04_research.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 37,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 9,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 7,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Consolas'",
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 37,
+        "tspan_elements": 3
+      },
+      "passed": true,
+      "source_sha256": "fc4c541c0cd787234bf49ea9534ec1ef1d7666ed46c383606ab80b8d9c64b4b2"
+    },
+    {
+      "file": "05_stance.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\05_stance.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 16,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 8,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 5,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 16,
+        "tspan_elements": 18
+      },
+      "passed": true,
+      "source_sha256": "27601019f21d714418dd55dd2da3a197c99665e0923bab024ace3585f3ccca61"
+    },
+    {
+      "file": "06_product.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\06_product.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 5,
+          "images": {
+            "placements": 1,
+            "files": [
+              "app_overview.png"
+            ],
+            "max_frame_share": 0.3589
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 3,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 0,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 5,
+        "tspan_elements": 9
+      },
+      "passed": true,
+      "source_sha256": "73ceecd009ffaa286c4036b092750a77846a9f55e40a02bd60bf43221557e3dc"
+    },
+    {
+      "file": "07_lights.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\07_lights.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 18,
+          "images": {
+            "placements": 1,
+            "files": [
+              "app_tiers.png"
+            ],
+            "max_frame_share": 0.1638
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 9,
+              "circle": 4,
+              "ellipse": 0,
+              "line": 5,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 18,
+        "tspan_elements": 5
+      },
+      "passed": true,
+      "source_sha256": "060ef72f8d2c3c06aecb69527f8cd7d8bdc8a9632b06c48a91b439a3b66b91f7"
+    },
+    {
+      "file": "08_structures.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\08_structures.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 29,
+          "images": {
+            "placements": 1,
+            "files": [
+              "app_arch_layers.png"
+            ],
+            "max_frame_share": 0.2415
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 17,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 4,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 29,
+        "tspan_elements": 0
+      },
+      "passed": true,
+      "source_sha256": "615c833458ecff8ac63b17aa757d89b2c6e770451567d1e13e160e8d60f52647"
+    },
+    {
+      "file": "09_ds.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\09_ds.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 3,
+          "images": {
+            "placements": 1,
+            "files": [
+              "app_arch_ds.png"
+            ],
+            "max_frame_share": 0.4609
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 3,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 0,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 3,
+        "tspan_elements": 0
+      },
+      "passed": true,
+      "source_sha256": "d96197f63feefa0226cf80939ab3d97f144d15dcf5c1e05b22896b1ded5c2144"
+    },
+    {
+      "file": "10_stack.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\10_stack.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 23,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 14,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 13,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 23,
+        "tspan_elements": 26
+      },
+      "passed": true,
+      "source_sha256": "6a3589540dd3cc2349b770ebb74f9b14174a5a175dfa3fb68ae9f47d5d771030"
+    },
+    {
+      "file": "11_funnel.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\11_funnel.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 17,
+          "images": {
+            "placements": 1,
+            "files": [
+              "app_dups.png"
+            ],
+            "max_frame_share": 0.1498
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 10,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 5,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 17,
+        "tspan_elements": 16
+      },
+      "passed": true,
+      "source_sha256": "bcc5398c4f9f1d907603f5cd2ef5e455bd970ad79b16873c5b02b1beb797dafa"
+    },
+    {
+      "file": "12_treemap.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\12_treemap.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 6,
+          "images": {
+            "placements": 1,
+            "files": [
+              "app_treemap.png"
+            ],
+            "max_frame_share": 0.1892
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 4,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 0,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 6,
+        "tspan_elements": 14
+      },
+      "passed": true,
+      "source_sha256": "4607e67647e9fca83922e1ba16f17f56c3c8c18a153a888a46cba1a60ba5ab4a"
+    },
+    {
+      "file": "13_topk.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\13_topk.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 24,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 6,
+              "circle": 7,
+              "ellipse": 0,
+              "line": 12,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Consolas'",
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 24,
+        "tspan_elements": 25
+      },
+      "passed": true,
+      "source_sha256": "53c853f1efee35026c73a8207c84a738d75a774dec3e860d4478e2721b4bcc20"
+    },
+    {
+      "file": "14_measure.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\14_measure.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 15,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 7,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 5,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Consolas'",
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 15,
+        "tspan_elements": 16
+      },
+      "passed": true,
+      "source_sha256": "1ef554d1b251e151bce68ec47ffd3285dc57317014644594552f1372949f1dfa"
+    },
+    {
+      "file": "15_criteria.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\15_criteria.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 18,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 9,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 7,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 18,
+        "tspan_elements": 11
+      },
+      "passed": true,
+      "source_sha256": "f0cf4d20a1a9683957ed9d85b8455321b2f12ed4ed913a610edb4597f5b8ce8f"
+    },
+    {
+      "file": "16_verification.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\16_verification.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 20,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 6,
+              "circle": 10,
+              "ellipse": 0,
+              "line": 6,
+              "polyline": 1,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Consolas'",
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 20,
+        "tspan_elements": 0
+      },
+      "passed": true,
+      "source_sha256": "1f6172187be51d4befba70b2609a952ca9e4474389470b82df97c41eb6d7c94b"
+    },
+    {
+      "file": "17_timeline.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\17_timeline.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 46,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 13,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 6,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Consolas'",
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 46,
+        "tspan_elements": 0
+      },
+      "passed": true,
+      "source_sha256": "1bf3d570b98aa1ba7ad6b43dc6677d83e504456ffdd01cce546115fb1b929007"
+    },
+    {
+      "file": "18_models.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\18_models.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 21,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 11,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 4,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 21,
+        "tspan_elements": 0
+      },
+      "passed": true,
+      "source_sha256": "6d2c98b657c7d11bf0ffd784fa26f38d5c6c5489812244d20e8e48bb9eb76194"
+    },
+    {
+      "file": "19_closing.svg",
+      "path": "projects\\sonar_defense_20261002\\svg_output\\19_closing.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 6,
+          "images": {
+            "placements": 0,
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "geometry": {
+            "svg_elements": {
+              "rect": 2,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 1,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 2,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "'Microsoft YaHei'"
+        ],
+        "text_elements": 6,
+        "tspan_elements": 6
+      },
+      "passed": true,
+      "source_sha256": "8bf54f12f3448748c6667cf92fcd22fa55430cffbeea91fb16ab6e27e9f74618"
+    }
+  ]
+}
