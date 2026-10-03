@@ -33,6 +33,9 @@ typedef struct {
                           * 用途：去重第一幕的硬链接预剔——扫描期顺手拿到，第一幕连开都不用开。 */
     uint64_t mtime;      /* 最后写入时间（原始 64 位刻度：Win=FILETIME / POSIX=epoch 秒）。
                           * 与 (fid, size) 一起构成去重缓存的"文件没变"指纹。目录不填。 */
+    uint64_t ctime;      /* 元数据最后变更时间（Win=NTFS ChangeTime / POSIX=st_ctime；0=拿不到）。
+                          * 与 mtime 的区别很关键：SetFileTime 能改回 mtime，改不动 ChangeTime——
+                          * 所以它是"内容真变过没有"更硬的那一半指纹。目录不填。 */
     unsigned is_dir : 1;
     unsigned is_link : 1;  /* Windows=重解析点；POSIX=symlink（语义同：不递归） */
 } XDirEnt;
@@ -84,6 +87,12 @@ typedef struct XFile XFile;
 XFile *xfile_open_ro(const char *u8);     /* 打不开（占用/不存在）返回 NULL */
 int    xfile_pread(XFile *f, uint64_t off, void *buf, size_t n, size_t *got); /* 1=成功，got 可为 0=EOF */
 int    xfile_ident(XFile *f, uint64_t *id); /* 卷+文件索引 / dev+ino —— 硬链接识别 */
+/* 把这个句柄上的读请求标成"最低优先级"（Windows=FILE_IO_PRIORITY_HINT_INFO 的
+ * IoPriorityHintVeryLow；POSIX 无对应物，空实现）。1=已标上，0=没标上（老系统/
+ * 异种 FS/无权限）——纯尽力而为，标不上功能照旧。
+ * 用途：去重幕的读不跟用户前台的读写抢盘。任务管理器照样显示盘在忙，但正在用的
+ * 程序优先拿到盘（磁盘队列里我们的请求排后面），"扫盘时电脑还能用"就靠这个。 */
+int    xfile_lower_io(XFile *f);
 /* 1 = 这文件"读它要联网、或读到的不是它自己"（云占位符/离线/虚拟/重解析点）：
  * 去重对这类文件直接跳过——否则全盘去重会把整个 OneDrive 逐个"读活"，小时级。
  * 只查属性、不读内容（读才会触发云取回）。 */

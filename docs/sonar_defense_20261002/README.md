@@ -6,13 +6,14 @@
 
 | 要什么 | 打开 |
 |---|---|
-| 演示稿（可编辑 PPTX，含动画 + 逐页备注） | [`exports/sonar_defense_20261003_090539.pptx`](exports/sonar_defense_20261003_090539.pptx) |
-| 打印 / 预览 PDF | [`exports/sonar_defense_19_slides_20261002_preview.pdf`](exports/sonar_defense_19_slides_20261002_preview.pdf) |
+| 演示稿（可编辑 PPTX，含动画 + 逐页备注） | [`exports/sonar_defense_20261003_211406.pptx`](exports/sonar_defense_20261003_211406.pptx) |
+| 打印 / 预览 PDF | [`exports/sonar_defense_19_slides_20261003_211406_preview.pdf`](exports/sonar_defense_19_slides_20261003_211406_preview.pdf) |
 | **每页截图（19 张 PNG，1920×1080）** | [`exports/slides_png/`](exports/slides_png/) |
-| 一眼看全套（19 页拼图） | [`exports/sonar_defense_19页总览.png`](exports/sonar_defense_19页总览.png) |
-| 逐页口播备注 | [`notes/`](notes/) |
+| 逐页口播备注 | [`notes/`](notes/)（`total.md` 是 19 页全文拼接，供通读/配音） |
 
-改版过程中的中间稿已按收尾要求清理，`exports/` 只留最新一版（173911：模型分工页按实况更新、界面截图页脚随程序 v2.4.0 同步）；迭代过程与每版差异见 [`迭代时间轴.md`](迭代时间轴.md)。
+改版过程中的中间稿已按收尾要求清理，`exports/` 只留最新一版（211406：第 11 页补"第二次起校验幕 0 次重读"、第 14 页补"磁盘 100%"那条实测行、第 17 页 v2.4.0 行与提交数对齐）；迭代过程与每版差异见 [`迭代时间轴.md`](迭代时间轴.md)。
+
+> 重制流程（三平台同一份事实源，改页只改 `svg_output/`）：`svg_quality_checker.py <deck> --stage final --format ppt169 --json` →（19/19 通过）→ `svg_to_pptx.py <deck> --animation-config animations.json --animation-stagger 0.25` → `tools/deck_export_verify.ps1`（PowerPoint COM 出 PDF + 逐页 PNG）。
 
 ## 19 页结构
 

@@ -1,11 +1,22 @@
-﻿# Export the deck via PowerPoint COM: PDF + per-slide PNG.
+# Export the deck via PowerPoint COM: PDF + per-slide PNG.
 # Do NOT taskkill POWERPNT first (a killed instance makes the next COM call return null).
 # Keep this file ASCII-only: PowerShell 5.1 reads BOM-less files as ANSI and breaks on CJK.
+# Usage: powershell -File tools/deck_export_verify.ps1 [-Pptx <path>]  (default: newest pptx in exports/)
+param([string]$Pptx = "")
+
 $ErrorActionPreference = "Stop"
-$pptx = (Resolve-Path "D:\项目\作业\数据结构设计\docs\sonar_defense_20261002\exports\sonar_defense_20261003_175447.pptx").Path
-$dir  = Split-Path $pptx
-$pdf  = Join-Path $dir "sonar_defense_19_slides_20261003_preview.pdf"
-$png  = Join-Path $dir "slides_png"
+# Path is derived from this script's own location: keep the file free of non-ASCII literals
+# (PowerShell 5.1 reads BOM-less UTF-8 as ANSI and would mangle a hard-coded CJK path).
+$repo    = Split-Path $PSScriptRoot -Parent
+$exports = Join-Path $repo "docs\sonar_defense_20261002\exports"
+if (-not $Pptx) {
+  $Pptx = (Get-ChildItem (Join-Path $exports "*.pptx") | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
+}
+$pptx  = (Resolve-Path $Pptx).Path
+$dir   = Split-Path $pptx
+$stamp = (Get-Item $pptx).BaseName -replace '^sonar_defense_', ''
+$pdf   = Join-Path $dir "sonar_defense_19_slides_${stamp}_preview.pdf"
+$png   = Join-Path $dir "slides_png"
 if (!(Test-Path $png)) { New-Item -ItemType Directory -Path $png | Out-Null }
 
 $pp = New-Object -ComObject PowerPoint.Application
@@ -21,6 +32,7 @@ try {
   }
   $pres.Close()
   Write-Output "OK slides=$n"
+  Write-Output "PPTX=$pptx"
   Write-Output "PDF=$pdf"
 } catch {
   Write-Output ("ERR: " + $_.Exception.Message)

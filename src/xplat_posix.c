@@ -153,6 +153,7 @@ int xdir_next(XDir *x, XDirEnt *out)
     out->size = 0;
     out->fid = e->d_ino ? xfile_id_make(x->dev, (uint64_t)e->d_ino) : 0;
     out->mtime = 0;
+    out->ctime = 0;
     out->is_dir = 0;
     out->is_link = 0;
 #ifdef DT_DIR
@@ -170,6 +171,7 @@ int xdir_next(XDir *x, XDirEnt *out)
         if (lstat(full, &st) == 0 && S_ISREG(st.st_mode)) {
             out->size = (uint64_t)st.st_size;
             out->mtime = (uint64_t)st.st_mtime;
+            out->ctime = (uint64_t)st.st_ctime;   /* inode 变更时间：utimensat 改得动 mtime，改不动它 */
         }
         return 1;
     }
@@ -189,6 +191,7 @@ int xdir_next(XDir *x, XDirEnt *out)
         if (S_ISDIR(lst.st_mode)) { out->is_dir = 1; return 1; }
         out->size = (uint64_t)lst.st_size;
         out->mtime = (uint64_t)lst.st_mtime;
+        out->ctime = (uint64_t)lst.st_ctime;
         return 1;
     }
 }
@@ -360,6 +363,15 @@ int xfile_ident(XFile *f, uint64_t *id)
     if (fstat(f->fd, &st) != 0) return 0;
     *id = xfile_id_make((uint64_t)st.st_dev, (uint64_t)st.st_ino);
     return 1;
+}
+
+int xfile_lower_io(XFile *f)
+{
+    /* POSIX 没有"单句柄 I/O 优先级"这个机制：ionice 是进程级、要外部命令，而且
+     * Linux 上真正的低优先级读要靠 io_uring/ioprio_set 那套。如实返回 0：上限法
+     * （DS_DUP_IO_MBPS 限速档）在 POSIX 侧照常可用，这里就不做半吊子实现。 */
+    (void)f;
+    return 0;
 }
 
 int xfile_is_offline(XFile *f)

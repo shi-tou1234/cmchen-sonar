@@ -76,7 +76,7 @@
     <rect x="80" y="588" width="1120" height="41" fill="#EADFC0"/>
     <text x="100" y="615" font-size="19" font-weight="bold" fill="#2A2114" data-pptx-frame="88 589 102 46">v2.4.0</text>
     <text x="300" y="615" font-size="19" fill="#2A2114" style="font-family:'Consolas'" data-pptx-frame="288 589 94 46">10-03</text>
-    <text x="430" y="615" font-size="19" fill="#2A2114" data-pptx-frame="418 589 530 46">找重复三层减法（整机 412s→232s）+ 可选指纹缓存</text>
+    <text x="430" y="615" font-size="19" fill="#2A2114" data-pptx-frame="418 589 530 46">三层减法（412s→232s）+ 磁盘治理 + 缓存 v2</text>
     <text x="1060" y="615" font-size="19" font-weight="bold" fill="#A97E24" style="font-family:'Consolas'" data-pptx-frame="1048 589 72 46">240</text>
 
     <line x1="80" y1="140" x2="80" y2="638" stroke="#D6C8A4" stroke-width="1"/>
@@ -88,6 +88,6 @@
   </g>
 
   <g id="p17-foot" data-pptx-bounds="80 652 1120 56">
-    <text x="80" y="684" font-size="19" font-weight="bold" fill="#A97E24" data-pptx-frame="68 656 840 50">96 次提交 · 18 个版本 · 断言从 52 条长到 240 条——数字涨的是防线，不是注水。</text>
+    <text x="80" y="684" font-size="19" font-weight="bold" fill="#A97E24" data-pptx-frame="68 656 840 50">98 次提交 · 18 个版本 · 断言从 52 条长到 240 条——数字涨的是防线，不是注水。</text>
   </g>
 </svg>

@@ -208,12 +208,13 @@ static void handle_entry(ScanImpl *s, int dir_node, const XDirEnt *e)
             int ch = new_node(s, dir_node, nm, 0);
             if (ch >= 0) {
                 s->nodes[ch].self = e->size;
-                /* 枚举白拿的两个指纹：卷内索引 + 修改时间。去重第一幕的硬链接预剔
-                 * 和跨运行缓存全靠它们——每个候选省一次打开。卷序列号拿不到时
+                /* 枚举白拿的三个指纹：卷内索引 + 修改时间 + 元数据变更时间。去重第一幕的
+                 * 硬链接预剔和跨运行缓存全靠它们——每个候选省一次打开。卷序列号拿不到时
                  * fid 留 0（识别键只在"同卷同式"下可比，宁缺勿错）。 */
                 if (e->fid && s->vol_serial)
                     s->nodes[ch].fid = xfile_id_make(s->vol_serial, e->fid);
                 s->nodes[ch].mtime = e->mtime;
+                s->nodes[ch].ctime = e->ctime;
                 add_size_up(s, ch, s->nodes[ch].self);
                 s->files++;
             }

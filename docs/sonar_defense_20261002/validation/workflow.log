@@ -1257,3 +1257,103 @@ stderr-tail:
     File "<frozen codecs>", line 325, in decode
   UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
 === 2026-10-03T09:54:48.800Z END run=0a6b9927c516 elapsed_ms=2052 output_lines=87 retained=16 omitted=71 ===
+
+=== 2026-10-03T13:12:19.375Z PYTHON run=ccd3acda2767 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "docs/sonar_defense_20261002", "--stage", "final", "--format", "ppt169"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [SUMMARY] Check Summary
+  Total files: 19
+    [OK] Fully passed: 19 (100%)
+    [WARN] With warnings: 0 (0%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 0        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 19 | text: 364 | images: 7 | icons: 0
+    Geometry: SVG elements 265 | native presets 0 | page-frame elements 21 | marker uses 0
+=== 2026-10-03T13:12:20.891Z END run=ccd3acda2767 elapsed_ms=1516 output_lines=59 retained=14 omitted=45 ===
+
+=== 2026-10-03T13:13:54.290Z PYTHON run=4877222722d2 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "docs/sonar_defense_20261002", "--stage", "final", "--format", "ppt169"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [SUMMARY] Check Summary
+  Total files: 19
+    [OK] Fully passed: 19 (100%)
+    [WARN] With warnings: 0 (0%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 0        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 19 | text: 364 | images: 7 | icons: 0
+    Geometry: SVG elements 265 | native presets 0 | page-frame elements 21 | marker uses 0
+=== 2026-10-03T13:13:55.484Z END run=4877222722d2 elapsed_ms=1194 output_lines=59 retained=14 omitted=45 ===
+
+=== 2026-10-03T13:13:55.849Z PYTHON run=72dc0ffb62c9 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_to_pptx.py", "docs/sonar_defense_20261002", "--animation-config", "animations.json", "--animation-stagger", "0.25"]
+stderr:
+  Error: default release export requires a passing final SVG quality report for the current svg_output/; found stale.
+  Run: python3 skills/ppt-master/scripts/svg_quality_checker.py "docs\sonar_defense_20261002" --stage final --json
+=== 2026-10-03T13:13:56.723Z END run=72dc0ffb62c9 elapsed_ms=873 output_lines=2 retained=2 omitted=0 ===
+
+=== 2026-10-03T13:14:04.297Z PYTHON run=72f867b487f5 ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "docs/sonar_defense_20261002", "--stage", "final", "--format", "ppt169", "--json"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [SUMMARY] Check Summary
+  Total files: 19
+    [OK] Fully passed: 19 (100%)
+    [WARN] With warnings: 0 (0%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 0        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 19 | text: 364 | images: 7 | icons: 0
+    Geometry: SVG elements 265 | native presets 0 | page-frame elements 21 | marker uses 0
+  [REPORT] JSON quality report exported: docs\sonar_defense_20261002\validation\svg_quality_report.json
+=== 2026-10-03T13:14:05.504Z END run=72f867b487f5 elapsed_ms=1206 output_lines=60 retained=15 omitted=45 ===
+
+=== 2026-10-03T13:14:05.848Z PYTHON run=433c0c655cbe ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_to_pptx.py", "docs/sonar_defense_20261002", "--animation-config", "animations.json", "--animation-stagger", "0.25"]
+stdout:
+  [Done] Saved: docs\sonar_defense_20261002\exports\sonar_defense_20261003_211406.pptx
+    [POSTFLIGHT] status=passed quality_gate=passed slides=19 warning_categories=0
+    [PPTX] docs\sonar_defense_20261002\exports\sonar_defense_20261003_211406.pptx
+    [REPORT] docs\sonar_defense_20261002\validation\sonar_defense_20261003_211406.report.json
+=== 2026-10-03T13:14:07.937Z END run=433c0c655cbe elapsed_ms=2089 output_lines=74 retained=4 omitted=70 ===
+
+=== 2026-10-03T13:21:14.653Z PYTHON run=2ce96bb43bef ===
+cwd: D:\项目\作业\数据结构设计
+argv: ["C:\\Users\\24256\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe", "C:/Users/24256/.zcode/skills/ppt-master/scripts/svg_quality_checker.py", "docs/sonar_defense_20261002", "--stage", "final", "--format", "ppt169", "--json"]
+stdout:
+  [OK] 01_cover.svg - Passed
+  [SUMMARY] Check Summary
+  Total files: 19
+    [OK] Fully passed: 19 (100%)
+    [WARN] With warnings: 0 (0%)
+    [ERROR] With errors: 0 (0%)
+  Provenance categories:
+    blocking: 0          hard findings; gate also requires exit 0
+    introduced: 0        advisory; new or changed
+    inherited: 0         informational; prototype-identical
+    source-import: 0     informational; source-conversion loss
+  [CARRIERS] Actual-use receipt (informational; not a quota)
+    Pages: 19 | text: 364 | images: 7 | icons: 0
+    Geometry: SVG elements 265 | native presets 0 | page-frame elements 21 | marker uses 0
+  [REPORT] JSON quality report exported: docs\sonar_defense_20261002\validation\svg_quality_report.json
+=== 2026-10-03T13:21:15.827Z END run=2ce96bb43bef elapsed_ms=1173 output_lines=60 retained=15 omitted=45 ===

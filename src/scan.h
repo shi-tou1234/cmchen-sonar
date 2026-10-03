@@ -14,8 +14,11 @@ struct Node {
     uint64_t self;      /* 文件自身大小；目录为 0 */
     uint64_t fid;       /* 文件识别键（xfile_id_make(卷序列号, 卷内索引)）；0=未知。
                          * 枚举时顺手拿到，去重第一幕靠它免开文件剔硬链接。 */
-    uint64_t mtime;     /* 最后写入时间（枚举时顺手拿到）；与 (fid, self) 构成去重缓存的
+    uint64_t mtime;     /* 最后写入时间（枚举时顺手拿到）；与 (fid, self, ctime) 构成去重缓存的
                          * "文件没变"指纹。目录恒 0。 */
+    uint64_t ctime;     /* 元数据最后变更时间（Win=ChangeTime / POSIX=st_ctime；枚举白拿）。
+                         * SetFileTime 改得回 mtime、改不动它——"内容真变过"更硬的那一半。
+                         * 兜底枚举路线（FindFirstFileExW / 无 stat 的 POSIX）留 0。目录恒 0。 */
     int parent;         /* 父节点索引，根= -1 */
     int first_child;    /* 首个子节点索引，无= -1 */
     int next_sib;       /* 兄弟链表，无= -1 */

@@ -4,7 +4,7 @@
   "target": "D:\\项目\\作业\\数据结构设计\\docs\\sonar_defense_20261002",
   "source_fingerprint": {
     "algorithm": "sha256",
-    "digest": "5e9cab35658162787e2f4d95a957c5efefad6dcf3f1cf97ef377d49a63e3208b",
+    "digest": "c7ec1ea4a50c79bc87ea6fd29a087e63570ab5449eea3528a262a6277a6e9dbc",
     "file_count": 19,
     "files": [
       {
@@ -49,7 +49,7 @@
       },
       {
         "file": "11_funnel.svg",
-        "sha256": "bcc5398c4f9f1d907603f5cd2ef5e455bd970ad79b16873c5b02b1beb797dafa"
+        "sha256": "32dda404cd9ee03ef29e5c3afa66e0ea8d887d73906f05af6485dbc181f8d40a"
       },
       {
         "file": "12_treemap.svg",
@@ -61,7 +61,7 @@
       },
       {
         "file": "14_measure.svg",
-        "sha256": "1ef554d1b251e151bce68ec47ffd3285dc57317014644594552f1372949f1dfa"
+        "sha256": "60b2bdfc22121c9f47e48535fd89015ed362637efc3823feb58d8fd80533e34a"
       },
       {
         "file": "15_criteria.svg",
@@ -73,7 +73,7 @@
       },
       {
         "file": "17_timeline.svg",
-        "sha256": "c3c3a2647fb9928cf07643770b14a5cff26433cc1026d12d081657b0cee70714"
+        "sha256": "abe5975ec64c5aa9cc721307d98841667ac9e94690b760fec9f6c239c59c9c4d"
       },
       {
         "file": "18_models.svg",
@@ -116,16 +116,20 @@
   "drift": {
     "colors": {},
     "fonts": {},
-    "sizes": {}
+    "sizes": {
+      "56": [
+        "14_measure.svg"
+      ]
+    }
   },
   "carrier_receipt": {
     "scope": "informational-not-a-quota",
     "pages": 19,
     "totals": {
-      "text_elements": 359,
+      "text_elements": 364,
       "image_placements": 7,
       "icons": 0,
-      "svg_geometry_elements": 264,
+      "svg_geometry_elements": 265,
       "preset_shapes": 0,
       "page_frame_elements": 21,
       "marker_uses": 0
@@ -145,7 +149,7 @@
       "path": 0,
       "polygon": 0,
       "polyline": 1,
-      "rect": 148
+      "rect": 149
     },
     "preset_names": {},
     "native_objects": {
@@ -709,7 +713,7 @@
       "info": {
         "viewbox": "0 0 1280 720",
         "carrier_receipt": {
-          "text_elements": 17,
+          "text_elements": 19,
           "images": {
             "placements": 1,
             "files": [
@@ -748,11 +752,11 @@
         "fonts": [
           "'Microsoft YaHei'"
         ],
-        "text_elements": 17,
-        "tspan_elements": 16
+        "text_elements": 19,
+        "tspan_elements": 17
       },
       "passed": true,
-      "source_sha256": "bcc5398c4f9f1d907603f5cd2ef5e455bd970ad79b16873c5b02b1beb797dafa"
+      "source_sha256": "32dda404cd9ee03ef29e5c3afa66e0ea8d887d73906f05af6485dbc181f8d40a"
     },
     {
       "file": "12_treemap.svg",
@@ -870,7 +874,7 @@
       "info": {
         "viewbox": "0 0 1280 720",
         "carrier_receipt": {
-          "text_elements": 15,
+          "text_elements": 18,
           "images": {
             "placements": 0,
             "files": [],
@@ -879,7 +883,7 @@
           "icons": 0,
           "geometry": {
             "svg_elements": {
-              "rect": 7,
+              "rect": 8,
               "circle": 0,
               "ellipse": 0,
               "line": 5,
@@ -908,11 +912,14 @@
           "'Consolas'",
           "'Microsoft YaHei'"
         ],
-        "text_elements": 15,
-        "tspan_elements": 16
+        "text_elements": 18,
+        "tspan_elements": 21,
+        "sparse_typography_sizes": {
+          "56": 2
+        }
       },
       "passed": true,
-      "source_sha256": "1ef554d1b251e151bce68ec47ffd3285dc57317014644594552f1372949f1dfa"
+      "source_sha256": "60b2bdfc22121c9f47e48535fd89015ed362637efc3823feb58d8fd80533e34a"
     },
     {
       "file": "15_criteria.svg",
@@ -1070,7 +1077,7 @@
         "tspan_elements": 0
       },
       "passed": true,
-      "source_sha256": "c3c3a2647fb9928cf07643770b14a5cff26433cc1026d12d081657b0cee70714"
+      "source_sha256": "abe5975ec64c5aa9cc721307d98841667ac9e94690b760fec9f6c239c59c9c4d"
     },
     {
       "file": "18_models.svg",

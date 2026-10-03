@@ -55,7 +55,9 @@
     <image href="../images/app_dups.png" x="810" y="322" width="390" height="354" preserveAspectRatio="xMidYMid meet"/>
   </g>
 
-  <g id="p11-foot" data-pptx-bounds="80 588 710 78">
-    <text x="80" y="612" font-size="19" fill="#3D3323" data-pptx-frame="68 584 578 82"><tspan x="80" dy="0">思想：读硬盘是整条链里最贵的动作——能不读，就不读。</tspan><tspan x="80" dy="32">硬链接用「卷号 + 文件索引」识别，只算一份。</tspan></text>
+  <g id="p11-foot" data-pptx-bounds="80 576 710 120">
+    <text x="80" y="604" font-size="19" fill="#3D3323" data-pptx-frame="68 580 578 34"><tspan x="80" dy="0">思想：读硬盘是最贵的动作——能不读，就不读。</tspan></text>
+    <text x="80" y="636" font-size="19" fill="#3D3323" data-pptx-frame="68 612 578 34"><tspan x="80" dy="0">硬链接用「卷号 + 文件索引」识别，只算一份。</tspan></text>
+    <text x="80" y="668" font-size="19" font-weight="bold" fill="#A97E24" data-pptx-frame="68 644 578 34"><tspan x="80" dy="0">第二次起：四指纹没变就沿用上次内容哈希，校验幕 0 次重读。</tspan></text>
   </g>
 </svg>

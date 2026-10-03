@@ -219,6 +219,7 @@ static int xdir_fill_find(XDir *d, XDirEnt *out)
     out->name = d->name;
     out->size = fs_find_data_size64(&d->fd);
     out->mtime = ((uint64_t)d->fd.ftLastWriteTime.dwHighDateTime << 32) | d->fd.ftLastWriteTime.dwLowDateTime;
+    out->ctime = 0;   /* FindFirstFileExW 的 WIN32_FIND_DATAW 不带 change time：兜底路线只好留 0 */
     out->is_dir = fs_fd_is_dir(&d->fd) ? 1u : 0u;
     out->is_link = fs_fd_is_reparse(&d->fd) ? 1u : 0u;
     out->fid = 0;
@@ -255,6 +256,7 @@ static int xdir_fill_fid(XDir *d, XDirEnt *out)
     out->name = d->name;
     out->size = (uint64_t)di->EndOfFile.QuadPart;
     out->mtime = (uint64_t)di->LastWriteTime.QuadPart;
+    out->ctime = (uint64_t)di->ChangeTime.QuadPart;   /* NTFS 的"元数据变更时间"：批量枚举白拿 */
     out->is_dir = (di->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? 1u : 0u;
     out->is_link = (di->FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ? 1u : 0u;
     out->fid = (uint64_t)di->FileId.QuadPart;
@@ -481,6 +483,20 @@ int xfile_pread(XFile *f, uint64_t off, void *buf, size_t n, size_t *got)
     }
     if (got) *got = rd;
     return 1;
+}
+
+int xfile_lower_io(XFile *f)
+{
+    /* 句柄级 I/O 优先级提示（Vista/Win7 起）。语义：这条句柄上的读请求进磁盘队列时
+     * 排在"普通"请求后面——前台应用、系统维护的 I/O 先走，我们不抢。盘闲着的时候
+     * 我们的读照样满速，所以是"让路"不是"降速"。MinGW 的 winbase.h/minwinbase.h 里
+     * IoPriorityHintVeryLow 与 FileIoPriorityHintInfo 都在（实测可直接用）。
+     * 失败一律静默：提示不是功能，设不上也要照常扫。 */
+    if (!f || f->h == INVALID_HANDLE_VALUE) return 0;
+    FILE_IO_PRIORITY_HINT_INFO hint;
+    hint.PriorityHint = IoPriorityHintVeryLow;
+    return SetFileInformationByHandle(f->h, FileIoPriorityHintInfo,
+                                      &hint, (DWORD)sizeof hint) ? 1 : 0;
 }
 
 int xfile_ident(XFile *f, uint64_t *id)
