@@ -29,6 +29,10 @@ char *xpath_self_dir(void);
 typedef struct {
     const char *name;    /* UTF-8；指向 XDir 内部缓冲，下次 next/close 前有效 */
     uint64_t size;
+    uint64_t fid;        /* 卷内文件索引（NTFS=MFT 记录号 / POSIX=ino）；0=拿不到（兜底路线/异种 FS）。
+                          * 用途：去重第一幕的硬链接预剔——扫描期顺手拿到，第一幕连开都不用开。 */
+    uint64_t mtime;      /* 最后写入时间（原始 64 位刻度：Win=FILETIME / POSIX=epoch 秒）。
+                          * 与 (fid, size) 一起构成去重缓存的"文件没变"指纹。目录不填。 */
     unsigned is_dir : 1;
     unsigned is_link : 1;  /* Windows=重解析点；POSIX=symlink（语义同：不递归） */
 } XDirEnt;
@@ -37,6 +41,18 @@ typedef struct XDir XDir;
 XDir *xdir_open(const char *u8path);      /* NULL=打不开（调用方计 denied） */
 int   xdir_next(XDir *d, XDirEnt *out);   /* 1=取到 0=正常结束 -1=中途出错(结束并计 denied) */
 void  xdir_close(XDir *d);
+
+/* 卷序列号（Windows=卷序列号；POSIX=根目录 st_dev）。拿不到返回 0。 */
+int xvol_serial(const char *root_u8, uint64_t *serial);
+/* 这块卷是不是机械盘（有寻道惩罚）：1=是 0=否（SSD） -1=探测不了。
+ * Windows 走 IOCTL_STORAGE_QUERY_PROPERTY 的 SeekPenalty 位；POSIX 恒 -1。 */
+int xvol_seek_penalty(const char *root_u8);
+/* 本程序的缓存目录（不存在则创建）：Win=%LOCALAPPDATA%\cmchen-sonar，
+ * POSIX=$XDG_CACHE_HOME/cmchen-sonar 或 ~/.cache/cmchen-sonar。失败 0。 */
+int xcache_dir(char *out, size_t cap);
+/* 卷序列号 + 卷内文件索引 → 硬链接识别键：与 xfile_ident 的输出同一折叠公式。
+ * 扫描期用它在枚举里顺手算好 id，去重第一幕就能免开文件剔硬链接。 */
+uint64_t xfile_id_make(uint64_t vol, uint64_t idx);
 
 /* 单路径属性查询（GetFileAttributesW 的替身）。返回 1=存在；0=不存在/查不到。
  * size 可 NULL；is_dir/is_link 可 NULL。 */
@@ -66,6 +82,7 @@ int xrename_replace(const char *from_u8, const char *to_u8);
 
 typedef struct XFile XFile;
 XFile *xfile_open_ro(const char *u8);     /* 打不开（占用/不存在）返回 NULL */
+XFile *xfile_open_ro_seq(const char *u8); /* 同上 + 顺序预读提示（仅 Windows 有实效），给"确定从头读到尾"的打开用 */
 int    xfile_pread(XFile *f, uint64_t off, void *buf, size_t n, size_t *got); /* 1=成功，got 可为 0=EOF */
 int    xfile_ident(XFile *f, uint64_t *id); /* 卷+文件索引 / dev+ino —— 硬链接识别 */
 /* 1 = 这文件"读它要联网、或读到的不是它自己"（云占位符/离线/虚拟/重解析点）：

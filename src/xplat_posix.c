@@ -122,6 +122,7 @@ char *xpath_self_dir(void)
 
 struct XDir {
     DIR *d;
+    uint64_t dev;        /* 目录所在设备号：fid 折叠用（一次 fstat，随目录打开付） */
     char path[1200];     /* 目录全路径（无尾 '/'，根除外），拼子路径用 */
     char namebuf[1024];  /* 当前条目名（out->name 指向它） */
 };
@@ -133,6 +134,8 @@ XDir *xdir_open(const char *u8path)
     XDir *x = (XDir *)calloc(1, sizeof(XDir));
     if (!x) { closedir(d); return NULL; }
     x->d = d;
+    struct stat dst;
+    if (fstat(dirfd(d), &dst) == 0) x->dev = (uint64_t)dst.st_dev;
     snprintf(x->path, sizeof x->path, "%s", u8path);
     size_t l = strlen(x->path);
     while (l > 1 && x->path[l - 1] == '/') x->path[--l] = 0;
@@ -148,6 +151,8 @@ int xdir_next(XDir *x, XDirEnt *out)
     snprintf(x->namebuf, sizeof x->namebuf, "%s", e->d_name);
     out->name = x->namebuf;
     out->size = 0;
+    out->fid = e->d_ino ? xfile_id_make(x->dev, (uint64_t)e->d_ino) : 0;
+    out->mtime = 0;
     out->is_dir = 0;
     out->is_link = 0;
 #ifdef DT_DIR
@@ -162,7 +167,10 @@ int xdir_next(XDir *x, XDirEnt *out)
         char full[1400];
         snprintf(full, sizeof full, "%s/%s", x->path, x->namebuf);
         struct stat st;
-        if (lstat(full, &st) == 0 && S_ISREG(st.st_mode)) out->size = (uint64_t)st.st_size;
+        if (lstat(full, &st) == 0 && S_ISREG(st.st_mode)) {
+            out->size = (uint64_t)st.st_size;
+            out->mtime = (uint64_t)st.st_mtime;
+        }
         return 1;
     }
 #endif
@@ -180,6 +188,7 @@ int xdir_next(XDir *x, XDirEnt *out)
         }
         if (S_ISDIR(lst.st_mode)) { out->is_dir = 1; return 1; }
         out->size = (uint64_t)lst.st_size;
+        out->mtime = (uint64_t)lst.st_mtime;
         return 1;
     }
 }
@@ -301,6 +310,13 @@ XFile *xfile_open_ro(const char *u8)
     return f;
 }
 
+XFile *xfile_open_ro_seq(const char *u8)
+{
+    /* POSIX 侧没有等价的顺序预读提示（readahead 是显式调用不是打开标志），
+     * 与 open_ro 同实现；Windows 侧才真正多给 FILE_FLAG_SEQUENTIAL_SCAN。 */
+    return xfile_open_ro(u8);
+}
+
 int xfile_pread(XFile *f, uint64_t off, void *buf, size_t n, size_t *got)
 {
     if (!f) return 0;
@@ -310,14 +326,46 @@ int xfile_pread(XFile *f, uint64_t off, void *buf, size_t n, size_t *got)
     return 1;
 }
 
+int xvol_serial(const char *root_u8, uint64_t *serial)
+{
+    struct stat st;
+    if (!root_u8 || stat(root_u8, &st) != 0) return 0;
+    if (serial) *serial = (uint64_t)st.st_dev;
+    return 1;
+}
+
+int xvol_seek_penalty(const char *root_u8)
+{
+    (void)root_u8;   /* POSIX 侧不做盘型探测：恒"未知"，线程数走保守默认 */
+    return -1;
+}
+
+int xcache_dir(char *out, size_t cap)
+{
+    const char *x = getenv("XDG_CACHE_HOME");
+    if (x && x[0]) {
+        if (snprintf(out, cap, "%s/cmchen-sonar", x) <= 0) return 0;
+    } else {
+        const char *h = getenv("HOME");
+        if (!h || !h[0]) return 0;
+        if (snprintf(out, cap, "%s/.cache/cmchen-sonar", h) <= 0) return 0;
+    }
+    mkdir(out, 0755);   /* 已存在时静默返回 */
+    return 1;
+}
+
+uint64_t xfile_id_make(uint64_t vol, uint64_t idx)
+{
+    /* dev+ino 混叠成 64 位：只在同一次运行里比相等性，够用（与 xfile_ident 同式） */
+    return (vol * 0x9E3779B97F4A7C15ULL) ^ idx ^ (idx << 17);
+}
+
 int xfile_ident(XFile *f, uint64_t *id)
 {
     struct stat st;
     if (!f || !id) return 0;
     if (fstat(f->fd, &st) != 0) return 0;
-    /* dev+ino 混叠成 64 位：只在同一次运行里比相等性，够用 */
-    *id = ((uint64_t)st.st_dev * 0x9E3779B97F4A7C15ULL) ^ (uint64_t)st.st_ino
-        ^ ((uint64_t)st.st_ino << 17);
+    *id = xfile_id_make((uint64_t)st.st_dev, (uint64_t)st.st_ino);
     return 1;
 }
 

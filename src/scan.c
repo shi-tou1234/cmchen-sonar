@@ -28,6 +28,7 @@ typedef struct {
     char **ex;       /* 排除前缀（小写、'/' 风格、无尾分隔符） */
     int nex;
     int excluded;    /* 命中排除而整棵跳过的目录数 */
+    uint64_t vol_serial;  /* 根所在卷的序列号（xvol_serial）；0=拿不到 ⇒ Node.fid 全 0 */
     char ring[12][96]; int ring_n, ring_i; /* 最近条目名（文件流动画用），线程内自用 */
 } ScanImpl;
 
@@ -207,6 +208,12 @@ static void handle_entry(ScanImpl *s, int dir_node, const XDirEnt *e)
             int ch = new_node(s, dir_node, nm, 0);
             if (ch >= 0) {
                 s->nodes[ch].self = e->size;
+                /* 枚举白拿的两个指纹：卷内索引 + 修改时间。去重第一幕的硬链接预剔
+                 * 和跨运行缓存全靠它们——每个候选省一次打开。卷序列号拿不到时
+                 * fid 留 0（识别键只在"同卷同式"下可比，宁缺勿错）。 */
+                if (e->fid && s->vol_serial)
+                    s->nodes[ch].fid = xfile_id_make(s->vol_serial, e->fid);
+                s->nodes[ch].mtime = e->mtime;
                 add_size_up(s, ch, s->nodes[ch].self);
                 s->files++;
             }
@@ -242,6 +249,7 @@ Scanner *scan_begin(const char *root_path_utf8)
     s->dirs = 1;
     for (size_t k = 0; rp[k]; k++) if (rp[k] == '\\') rp[k] = '/'; /* 统一内部风格 */
     s->abspath = rp; /* 所有权入 s */
+    xvol_serial(rp, &s->vol_serial);   /* 拿不到=0，Node.fid 保持 0（去重走旧路） */
     /* 根帧的全路径：abspath 本体归 s 所有，帧里挂一份拷贝（弹出/scan_free 释放）；
      * 小写版一次性算好——之后所有目录的小写路径都从它增量继承。 */
     char *rootfull = (char *)malloc(l + 1);
@@ -461,6 +469,9 @@ int scan_dump_json(const Scanner *hs, const char *path_utf8,
     const ScanImpl *s = (const ScanImpl *)hs;
     FILE *f = xfile_fopen(path_utf8, "wb");
     if (!f) return -1;
+    /* 大树 JSON 是百万级 fputc/fprintf 微调用：默认缓冲区下 flush 太频。
+     * 交给 stdio 一块 1MB 缓冲区（buf=NULL 由它自管），写盘次数降两个数量级。 */
+    setvbuf(f, NULL, _IOFBF, 1u << 20);
     fputs("{\"v\":1,\"stats\":{\"nodes\":", f);
     fprintf(f, "%d,\"files\":%llu,\"dirs\":%llu,\"denied\":%llu,\"truncated\":%llu,\"total_size\":",
             s->nnodes, (unsigned long long)s->files, (unsigned long long)s->dirs,

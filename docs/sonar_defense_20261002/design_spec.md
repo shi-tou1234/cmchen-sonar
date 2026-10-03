@@ -11,7 +11,7 @@
 - **Speaker Notes**: enabled（`notes/` 逐页备注，供答辩现场照读）
 - **Custom Animations**: enabled（`animations.json`：技术页按"代价 → 选择"顺序做入场，关键数字做强调；封面与收尾克制）
 - **Narration Audio**: disabled
-- **Image source**: `user`（应用真实界面截图 5 张，采自本机 v2.3.2 实际运行；本机安装禁用 AI 生图，不使用网络搜图）
+- **Image source**: `user`（应用真实界面截图 5 张，采自本机 v2.4.0 实际运行；本机安装禁用 AI 生图，不使用网络搜图）
 
 ## II. Narrative Spine
 
@@ -80,7 +80,7 @@ body_text 对 background 对比度约 11:1，远超 4.5:1 下限。表格斑马�
 | Filename | Dimensions | Purpose | Type | Layout pattern | Crop Policy | Acquire Via | Status | Reference |
 |----------|------------|---------|------|----------------|-------------|-------------|--------|-----------|
 | app_icon.png | 256x256 | P01 封面：应用自己的图标（产品的脸） | Icon art | `#P1-03 独立摆放，与三盏灯图例同列` | fixed | user | Existing | 程序自带图标 `assets/app_256.png` 原样置入 |
-| app_overview.png | 1400x762 | P06 磁盘总览实拍：证明界面真的存在、数字真的来自内核 | Screenshot | `#P1-02 右侧对齐三行标注，图占左侧主体` | fixed | user | Existing | 本机 v2.3.2 运行截图（Fixture 4514 文件 / 19.6 MB） |
+| app_overview.png | 1400x762 | P06 磁盘总览实拍：证明界面真的存在、数字真的来自内核 | Screenshot | `#P1-02 右侧对齐三行标注，图占左侧主体` | fixed | user | Existing | 本机 v2.4.0 运行截图（Fixture 4514 文件 / 19.6 MB；页脚版本随程序同步） |
 | app_tiers.png | 1200x1089 | P07 清理建议实拍：三盏灯与五段文案的真实形态 | Screenshot | `#P1-05 竖向长图贴左，右侧表格对齐同一基线` | fixed | user | Existing | 同上，绿灯卡展开态 |
 | app_arch_layers.png | 1710x2138 | P08 系统架构实拍（一）：四层各管一段 + 数据怎么流 | Screenshot | `#P1-04 右侧竖图，与左侧课本知识表同高` | full | user | Existing | 同上，「系统架构」弹层解除限高后整卡截取（内容完整） |
 | app_arch_ds.png | 1710x896 | P09 系统架构实拍（二）：关键数据结构与算法八块 | Screenshot | `#P1-01 通栏横图居中，下方一行结论` | full | user | Existing | 同上，同一弹层的「关键数据结构与算法」节 |

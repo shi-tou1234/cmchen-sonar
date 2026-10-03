@@ -42,6 +42,177 @@ void dup_set_progress(void (*cb)(const char *rel, void *ctx), void *ctx)
     g_progress = cb; g_progress_ctx = ctx;
 }
 
+/* ---------- 分段计时（DS_DUP_TRACE=1 → stderr 打各段耗时与打开次数） ----------
+ * 纯观测：不改变任何行为与输出，只为把"候选表/初筛/抽样分组/校验/终分组"各占多少
+ * 摆到台面上（本文件头注释里的历史数字都来自它）。打开次数无条件计数——一次原子加
+ * 摊在 34µs 一次的打开上不构成开销，却让 trace 之外的日常也留了账本。 */
+static int dup_trace(void)
+{
+    static int t = -1;
+    if (t < 0) { const char *e = getenv("DS_DUP_TRACE"); t = (e && e[0] && atoi(e) != 0) ? 1 : 0; }
+    return t;
+}
+static volatile int32_t g_opens;
+
+/* ---------- 跨运行去重缓存（默认关；DS_DUP_CACHE=1 开启，理由见 dup_cache_enabled） ----------
+ * 键 = (文件识别键 fid, 大小, 修改时间)：扫描期枚举顺手拿到的三个指纹。三个都不变
+ * 就认定内容没变——这与"读到的 size 恰好等于扫描记录才算数"是同一信任级别（伪造
+ * 时间戳的文件本就防不住，且代价上限是"漏报"，绝不会把不同的内容误并成组）。值 =
+ * 第一幕产出（≤8KB 文件即全量哈希 + 定案标记）。命中的候选第一幕连文件都不开：
+ * 第二次全盘去重从"每个候选一次打开+读样"降到"只读这次变过的文件"——磁盘几乎不动，
+ * 这是"少干活"，不是"把同样的活干得更快"。>8KB 文件的最终分组仍以第二幕的现场
+ * 全量读为准，缓存在那里只决定要不要重读，不动结果口径。 */
+typedef struct {
+    uint64_t fid, size, mtime, hash;
+    unsigned char settled;
+} DCRec;
+
+static DCRec *g_dc_disk;        /* 上次运行落盘的记录（开放寻址，fid==0 即空槽） */
+static size_t g_dc_disk_cap, g_dc_disk_n;
+static DCRec *g_dc_run;         /* 本次运行的记录集（命中拷回 + 新读追加），收尾整体写回 */
+static size_t g_dc_run_n, g_dc_run_cap;
+static XMutex g_dc_mu;          /* 护 g_dc_run 的追加：pass1 是 4 线程并行的 */
+static int g_dc_mu_ready = 0;
+static volatile int32_t g_dc_hits;
+static int g_dc_on = -1;        /* env 解析缓存：1=强制开 0=强制关 -2=未设置（跟随界面勾选） */
+
+static int g_dc_ui_want = 0;    /* 本次扫描的用户意愿（界面勾选；webserver 在去重前设置） */
+
+void dup_cache_set(int on) { g_dc_ui_want = on ? 1 : 0; }
+
+static int dup_cache_enabled(void)
+{
+    /* 优先级：DS_DUP_CACHE=1/0 显式指定时一切让人（命令行/排障）；
+     * 未设置时跟随界面勾选——默认不勾不留，勾了才把匿名指纹留在盘上跨运行复用。
+     * 缓存内容 = 识别键+大小+时间+哈希，无路径无文件名；存放目录刻意避开自管目录。 */
+    if (g_dc_on < 0) {
+        const char *e = getenv("DS_DUP_CACHE");
+        g_dc_on = (e && e[0] && e[0] == '1') ? 1 : (e && e[0] && e[0] == '0') ? 0 : -2;
+    }
+    if (g_dc_on >= 0) return g_dc_on;
+    return g_dc_ui_want;
+}
+/* 三个动作函数（lookup/record/flush）一律问 dup_cache_enabled()，不许直接摸
+ * g_dc_on：env 未设置时它停在哨兵值 -2，"跟随界面勾选"的解析只发生在 enabled()
+ * 里。第一版直接摸原始值，勾选了也一条记录都不写——端到端验证抓的。 */
+
+static uint64_t mix64(uint64_t x);   /* 定义在下面的 HMap 段；缓存键先用到 */
+
+static uint64_t dc_key(const DCRec *r)
+{
+    return mix64(r->fid ^ (r->size * 0x9E3779B97F4A7C15ULL) ^ (r->mtime * 0xC2B2AE3D27D4EB4FULL));
+}
+
+static void dc_disk_put(const DCRec *r)
+{
+    if (g_dc_disk_cap == 0 || g_dc_disk_n * 2 >= g_dc_disk_cap) {   /* 负载 <0.5 */
+        size_t nc = g_dc_disk_cap ? g_dc_disk_cap * 2 : 1024;
+        DCRec *nv = (DCRec *)calloc(nc, sizeof(DCRec));
+        if (!nv) return;   /* 扩不动：旧表原样用（查不到就走老路，行为不变） */
+        for (size_t i = 0; i < g_dc_disk_cap; i++)
+            if (g_dc_disk[i].fid) {
+                size_t j = dc_key(&g_dc_disk[i]) & (nc - 1);
+                while (nv[j].fid) j = (j + 1) & (nc - 1);
+                nv[j] = g_dc_disk[i];
+            }
+        free(g_dc_disk);
+        g_dc_disk = nv;
+        g_dc_disk_cap = nc;
+    }
+    size_t j = dc_key(r) & (g_dc_disk_cap - 1);
+    while (g_dc_disk[j].fid) {
+        if (g_dc_disk[j].fid == r->fid && g_dc_disk[j].size == r->size && g_dc_disk[j].mtime == r->mtime) return;
+        j = (j + 1) & (g_dc_disk_cap - 1);
+    }
+    g_dc_disk[j] = *r;
+    g_dc_disk_n++;
+}
+
+static void dcache_load(void)
+{
+    char dir[520], path[600];
+    if (!xcache_dir(dir, sizeof dir)) return;
+    snprintf(path, sizeof path, "%s/dedup_cache_v1.bin", dir);
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    char magic[4];
+    uint32_t n = 0;
+    /* 不认识的头 / 条数离谱：当没有缓存，绝不让坏文件拖垮本次运行 */
+    if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "DSC1", 4) != 0 ||
+        fread(&n, 4, 1, f) != 1 || n > (32u << 20)) {
+        fclose(f);
+        return;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        DCRec r;
+        if (fread(&r, sizeof r, 1, f) != 1) break;
+        if (r.fid) dc_disk_put(&r);
+    }
+    fclose(f);
+}
+
+static int dcache_lookup(const Node *nd, uint64_t *h, int *settled)
+{
+    if (!dup_cache_enabled() || !nd->fid || !nd->mtime || g_dc_disk_cap == 0) return 0;
+    DCRec k;
+    k.fid = nd->fid;
+    k.size = nd->self;
+    k.mtime = nd->mtime;
+    size_t j = dc_key(&k) & (g_dc_disk_cap - 1);
+    while (g_dc_disk[j].fid) {
+        if (g_dc_disk[j].fid == k.fid && g_dc_disk[j].size == k.size && g_dc_disk[j].mtime == k.mtime) {
+            *h = g_dc_disk[j].hash;
+            *settled = g_dc_disk[j].settled;
+            xatomic_inc32(&g_dc_hits);
+            return 1;
+        }
+        j = (j + 1) & (g_dc_disk_cap - 1);
+    }
+    return 0;
+}
+
+static void dcache_record(const Node *nd, uint64_t h, int settled)
+{
+    if (!dup_cache_enabled() || !nd->fid || !nd->mtime) return;
+    xmutex_lock(&g_dc_mu);
+    if (g_dc_run_n >= g_dc_run_cap) {
+        size_t nc = g_dc_run_cap ? g_dc_run_cap * 2 : 4096;
+        DCRec *nv = (DCRec *)realloc(g_dc_run, nc * sizeof(DCRec));
+        if (!nv) { xmutex_unlock(&g_dc_mu); return; }
+        g_dc_run = nv;
+        g_dc_run_cap = nc;
+    }
+    DCRec *r = &g_dc_run[g_dc_run_n++];
+    r->fid = nd->fid;
+    r->size = nd->self;
+    r->mtime = nd->mtime;
+    r->hash = h;
+    r->settled = (unsigned char)(settled ? 1 : 0);
+    xmutex_unlock(&g_dc_mu);
+}
+
+static void dcache_flush(void)
+{
+    if (!dup_cache_enabled() || g_dc_run_n == 0) return;
+    char dir[520], path[600], tmp[640];
+    if (!xcache_dir(dir, sizeof dir)) return;
+    snprintf(path, sizeof path, "%s/dedup_cache_v1.bin", dir);
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) return;
+    uint32_t n = (uint32_t)g_dc_run_n;
+    int ok = fwrite("DSC1", 1, 4, f) == 4 && fwrite(&n, 4, 1, f) == 1 &&
+             fwrite(g_dc_run, sizeof(DCRec), g_dc_run_n, f) == g_dc_run_n;
+    ok = fclose(f) == 0 && ok;
+    /* 先写临时再换名：写一半的文件不会被下一轮当成缓存 */
+    if (ok) {
+        remove(path);
+        rename(tmp, path);
+    } else {
+        remove(tmp);
+    }
+}
+
 /* ---------- 整体进度：初筛/校验各自的"已做/总数"，整机口径 ----------
  * stage: 0=不在去重 1=初筛 2=校验。写=工作线程（原子加），读=HTTP 线程（原子读）。 */
 static volatile int32_t g_p_stage, g_p_c1_total, g_p_c1_done, g_p_c2_total, g_p_c2_done;
@@ -148,8 +319,9 @@ typedef struct {
     char **cand_rel;    /* 候选 rel 路径（懒填一次；随 DupSc 统一释放） */
 } DupCtx;
 
-/* 节点 → 只读句柄：rel 路径拼到根上，走平台层打开（占用/不存在返回 NULL） */
-static XFile *open_node(const DupCtx *c, int node)
+/* 节点 → 只读句柄：rel 路径拼到根上，走平台层打开（占用/不存在返回 NULL）。
+ * seq=1 给"确定从头读到尾"的第二幕用（顺序预读提示）；头尾抽样的第一幕不能给。 */
+static XFile *open_node(const DupCtx *c, int node, int seq)
 {
     const Scanner *s = c->s;
     int ci = c->cand_idx ? c->cand_idx[node] : -1;
@@ -165,7 +337,8 @@ static XFile *open_node(const DupCtx *c, int node)
     char *full = fs_path_join(scan_abspath(s), rel);
     if (owned) free(owned);
     if (!full) return NULL;
-    XFile *f = xfile_open_ro(full);
+    xatomic_inc32(&g_opens);
+    XFile *f = seq ? xfile_open_ro_seq(full) : xfile_open_ro(full);
     free(full);
     if (f && xfile_is_offline(f)) {
         /* 云占位符/离线/重解析点：打开不下载，ReadFile 才联网——去重绝不替用户
@@ -177,23 +350,48 @@ static XFile *open_node(const DupCtx *c, int node)
     return f;
 }
 
-static int sample_hash(const DupCtx *c, int node, uint64_t *out)
+/* 第一幕哈希：>8KB 读头尾各 4KB 抽样（与旧版逐字节同一函数）；≤8KB 时头尾样本本就
+ * 覆盖全文（[0,4K) ∪ [size-4K,size) = [0,size)），第一幕读的已经是全文——干脆一次
+ * pread 读 want+1 字节直接算全量 XXH64"定案"：恰好读到 want 说明与扫描口径一致且
+ * 到了 EOF（读多 1 字节=扫描后文件长了、读不满=被截断，都不承认，与 full_hash 的
+ * off==want 纪律同源）。定案条目第二幕免开免读（结果由 pass2 前的 prefill 落位）。
+ * 顺手收硬链接 id（ident 本来就是一次属性查询），供第二幕前的预剔重。 */
+static int pass1_hash(const DupCtx *c, int node, uint64_t *out_h,
+                      uint64_t *out_id, int *out_settled)
 {
-    uint64_t size = scan_node(c->s, node)->self;
+    const Node *nd = scan_node(c->s, node);
+    uint64_t size = nd->self;
     if (size == 0) return 0;
-    XFile *f = open_node(c, node);
-    if (!f) return 0;
-    unsigned char buf[SAMPLE_BYTES * 2];
-    size_t got = 0, rd = 0;
-    size_t head = size < SAMPLE_BYTES ? (size_t)size : SAMPLE_BYTES;
-    int ok = xfile_pread(f, 0, buf, head, &rd) && rd > 0;
-    got = rd;
-    if (ok && size > SAMPLE_BYTES) {
-        ok = xfile_pread(f, size - SAMPLE_BYTES, buf + got, SAMPLE_BYTES, &rd) && rd > 0;
-        got += rd;
+    *out_id = nd->fid;       /* 枚举期已知的识别键：与 xfile_ident 同式，免一次属性查询 */
+    *out_settled = 0;
+    if (dcache_lookup(nd, out_h, out_settled)) {
+        dcache_record(nd, *out_h, *out_settled);   /* 拷回本次记录集，收尾随树自剪 */
+        return 1;            /* 三个指纹没变：第一幕连文件都不开 */
     }
-    if (ok) *out = XXH64(buf, got, 0x5ED6ULL);
+    XFile *f = open_node(c, node, 0);
+    if (!f) return 0;
+    if (!*out_id && !xfile_ident(f, out_id)) *out_id = 0;
+    unsigned char buf[SAMPLE_BYTES * 2 + 1];
+    int ok = 0;
+    if (size <= SAMPLE_BYTES * 2) {
+        size_t rd = 0;
+        if (xfile_pread(f, 0, buf, (size_t)size + 1, &rd) && rd == (size_t)size) {
+            *out_h = XXH64(buf, rd, 0x5ED6ULL);
+            ok = 1;
+            *out_settled = 1;
+        }
+    } else {
+        size_t got = 0, rd = 0;
+        int okk = xfile_pread(f, 0, buf, SAMPLE_BYTES, &rd) && rd > 0;
+        got = rd;
+        if (okk) {
+            okk = xfile_pread(f, size - SAMPLE_BYTES, buf + got, SAMPLE_BYTES, &rd) && rd > 0;
+            got += rd;
+        }
+        if (okk) { *out_h = XXH64(buf, got, 0x5ED6ULL); ok = 1; }
+    }
     xfile_close(f);
+    if (ok) dcache_record(nd, *out_h, *out_settled);
     return ok;
 }
 
@@ -223,9 +421,13 @@ static void scratch_free(FullScratch *sc)
 static int full_hash(const DupCtx *c, int node, uint64_t *out, uint64_t *idkey, FullScratch *sc)
 {
     uint64_t want = scan_node(c->s, node)->self;   /* 扫描时记录的大小：必须读满才算完整 */
-    XFile *f = open_node(c, node);
+    XFile *f = open_node(c, node, 1);   /* 从头读到尾：吃顺序预读提示 */
     if (!f) return 0;
-    if (idkey && !xfile_ident(f, idkey)) *idkey = 0;
+    if (idkey) {
+        uint64_t nid = scan_node(c->s, node)->fid;
+        if (nid) *idkey = nid;
+        else if (!xfile_ident(f, idkey)) *idkey = 0;
+    }
     unsigned char *buf = sc->buf;
     XXH64_state_t *st = sc->st;
     int own = 0;
@@ -265,7 +467,9 @@ typedef struct {
     volatile int32_t *done;        /* 进度：每处理完一个文件原子加 1（含打开失败） */
     uint64_t *hash;                /* 输出：哈希值 */
     unsigned char *ok;             /* 输出：成功与否（打不开/读不到=0，保持旧行为跳过） */
-    uint64_t *fid;                 /* 校验幕输出：硬链接识别 id（初筛幕为 NULL） */
+    uint64_t *fid;                 /* 输出：硬链接识别 id（两幕都收，见 pass1_hash/full_hash） */
+    unsigned char *stt;            /* 初筛幕输出：≤8KB 已定案标记（NULL=退化不标记） */
+    const unsigned char *skip;     /* 校验幕输入：已定案条目跳过（结果已 prefill，进度照加） */
 } DupJob;
 
 static void *dup_worker(void *p)
@@ -277,10 +481,18 @@ static void *dup_worker(void *p)
         if (dup_cancelled()) break;
         int i = xatomic_inc32(j->next) - 1;
         if (i >= j->n) break;
+        if (j->mode == 1 && j->skip && j->skip[i]) {   /* ≤8KB 已在第一幕定案：零 I/O 完成 */
+            xatomic_inc32(j->done);
+            continue;
+        }
         uint64_t h = 0;
         unsigned char ok;
         if (j->mode == 0) {
-            ok = (unsigned char)(sample_hash(&j->c, j->nodes[i], &h) ? 1 : 0);
+            uint64_t id = 0;
+            int settled = 0;
+            ok = (unsigned char)(pass1_hash(&j->c, j->nodes[i], &h, &id, &settled) ? 1 : 0);
+            if (j->fid) j->fid[i] = id;
+            if (j->stt) j->stt[i] = (unsigned char)(ok ? settled : 0);
         } else {
             uint64_t id = 0;
             ok = (unsigned char)(full_hash(&j->c, j->nodes[i], &h, &id, &sc) ? 1 : 0);
@@ -294,15 +506,21 @@ static void *dup_worker(void *p)
     return NULL;
 }
 
-/* 工作线程数：默认 4（实测打满 NVMe 的打开延迟；HDD 上也不吃亏多少）。
- * 可用环境变量 DS_DUP_THREADS 覆盖（1 = 完全退回串行，排障用）。 */
-static int dup_threads(void)
+/* 工作线程数（按盘）：DS_DUP_THREADS 手动指定时一切让人；否则默认 4——
+ * 只"降"不"升"：探测到机械盘（有寻道惩罚）降到 2，随机读开满只会让磁头来回抖、
+ * 整机跟着卡；SSD/探测不了维持 4。要快可以手动 DS_DUP_THREADS=8（C 盘实测
+ * pass1 -25%），但那属于用户自选的暴力档，不做默认。 */
+static int dup_threads_for(const char *root)
 {
     const char *e = getenv("DS_DUP_THREADS");
-    int t = (e && e[0]) ? atoi(e) : 4;
-    if (t < 1) t = 1;
-    if (t > 8) t = 8;
-    return t;
+    if (e && e[0]) {
+        int t = atoi(e);
+        if (t < 1) t = 1;
+        if (t > 8) t = 8;
+        return t;
+    }
+    if (xvol_seek_penalty(root) > 0) return 2;
+    return 4;
 }
 
 /* 跑一个工作单元：主线程也当工人（少开一条线程；线程开不出来时自然退化成串行）。
@@ -358,12 +576,14 @@ static int *dup_flatten_candidates(const Scanner *s, int *out_n)
     return out.v;
 }
 
-/* 每盘的工作集：初筛（cand→h/ok）与校验（surv→fh/fok/fid）的结果都放过这里 */
+/* 每盘的工作集：初筛（cand→h/ok/fid/settled）与校验（surv→fh/fok/fid）的结果都放过这里 */
 typedef struct {
     const Scanner *s;
     int *cand;  int ncand;                  /* 初筛：候选节点 */
-    uint64_t *h; unsigned char *ok;         /* 初筛结果 */
-    int *surv;  int nsurv;                  /* 校验：候选节点（组内已升序） */
+    uint64_t *h; unsigned char *ok;         /* 初筛结果：哈希（≤8KB 条目即全量哈希） */
+    uint64_t *cand_fid;                     /* 初筛结果：硬链接 id（第一幕顺手收，供预剔重） */
+    unsigned char *settled;                 /* 初筛结果：≤8KB 已定案标记 */
+    int *surv;  int nsurv;                  /* 校验：候选节点（组内已升序，已剔硬链接副本） */
     uint64_t *fh; unsigned char *fok; uint64_t *fid;   /* 校验结果 */
     int *cand_idx;                          /* 节点 → 候选下标（路径缓存寻址；NULL=退化不缓存） */
     char **cand_rel;                        /* 候选 rel 路径缓存（懒填一次，两幕共用） */
@@ -397,6 +617,53 @@ static int *dup_sample_groups(const Scanner *s, const DupSc *sc, int *out_n)
     free(kv);
     *out_n = out.n;
     return out.v;
+}
+
+/* 第一幕前的硬链接预剔（免开文件版）：扫描期枚举已经把每个文件的识别键挂在节点上
+ * （Node.fid），这里沿候选原序（同尺寸组内节点升序，与旧"读完才剔"的 keep-first
+ * 口径一致）过一遍哈希集合，同键只留首个——它的硬链接副本连第一幕的打开+读样都
+ * 省掉（系统盘 WinSxS 一类重灾区，C 盘实测 6.5 万候选里免掉 5.9 万次打开）。
+ * fid 未知（=0，异种 FS/枚举兜底）的不剔，交回第一幕现场 ident + 第二幕前的老预剔
+ * 兜底。识别键是扫描时刻的快照：扫描后文件被整体替换的极端竞态下，代价是"漏报一个
+ * 重复"（少读一个，不会多并一组）——宁缺勿错。返回剔除个数。 */
+static int dup_prefilter_hardlinks_node(const Scanner *s, int *cand, int ncand)
+{
+    HMap ids;
+    hm_init(&ids, (unsigned)(ncand > 0 ? ncand : 1) * 2);
+    if (!ids.slots) return 0;
+    int w = 0, dropped = 0;
+    for (int k = 0; k < ncand; k++) {
+        uint64_t idk = scan_node(s, cand[k])->fid;
+        if (idk && hm_seen(&ids, idk)) { dropped++; continue; }
+        if (idk) hm_add(&ids, idk, cand[k]);
+        cand[w++] = cand[k];
+    }
+    hm_free(&ids);
+    return dropped;
+}
+
+/* 硬链接预剔重（顺序，纯内存）：第一幕开每个候选时都收了 ident（pass1_hash），
+ * 这里沿 surv 原序走一遍哈希集合，同 id 只留首个——硬链接副本从此不再进第二幕，
+ * WinSxS 一类重灾区省掉的是"每个副本一次完整打开+全量读"。剔除口径与
+ * dup_full_groups 的 hm_seen 完全一致（surv 原序首见），且剔完后 full_groups 里
+ * 的 hm_seen 仍在，双保险不改判据。ident 收不到（=0）的不剔，交回原逻辑兜底。
+ * 返回剔除个数。 */
+static int dup_prefilter_hardlinks(DupSc *sc)
+{
+    if (!sc->cand_idx || !sc->cand_fid || sc->nsurv <= 0) return 0;
+    HMap ids; hm_init(&ids, (unsigned)sc->nsurv * 2);
+    if (!ids.slots) return 0;   /* 集合建不起来：不剔（第二幕照旧，full_groups 仍会剔） */
+    int w = 0, dropped = 0;
+    for (int j = 0; j < sc->nsurv; j++) {
+        int ci = sc->cand_idx[sc->surv[j]];
+        uint64_t idk = (ci >= 0) ? sc->cand_fid[ci] : 0;
+        if (idk && hm_seen(&ids, idk)) { dropped++; continue; }
+        if (idk) hm_add(&ids, idk, sc->surv[j]);
+        sc->surv[w++] = sc->surv[j];
+    }
+    sc->nsurv = w;
+    hm_free(&ids);
+    return dropped;
 }
 
 /* 全量分组（顺序，纯内存）：键=(全量哈希, 大小)——大小必须进键（与抽样键同构）：
@@ -456,16 +723,32 @@ int dup_run_all(const Scanner *const *ss, int n, DupGroup ***out_groups, int **o
     if (!gs || !cn || !sc) { free(gs); free(cn); free(sc); return 0; }
 
     dup_progress_reset();
-    int nt = dup_threads();
+    xatomic_store32(&g_opens, 0);
+    xatomic_store32(&g_dc_hits, 0);
+    if (dup_cache_enabled()) {
+        if (!g_dc_mu_ready) { xmutex_init(&g_dc_mu); g_dc_mu_ready = 1; }
+        dcache_load();
+    }
+    uint64_t T0 = xtick_ms();
+    uint64_t t_cand = 0, t_pass1 = 0, t_sgrp = 0, t_pref = 0, t_pass2 = 0, t_fgrp = 0;
+    int sum_cand = 0, sum_surv = 0, sum_groups = 0, opens_p1 = 0, opens_p2 = 0, sum_skip = 0;
+    int dropped_pre = 0, nt_min = 99, nt_max = 0;
 
     /* ① 候选表：每盘一张，整机一次算齐（进度分母从此固定，不再随"第几块盘"变）。
      * 顺带把"节点 → 候选下标"的反查表和 rel 路径缓存建出来（4 字节/节点，
      * 百万节点 4MB——换来两幕不再重复爬树重建路径，见 DupCtx 注释）。 */
     uint64_t total1 = 0;
+    uint64_t _ts = xtick_ms();
     for (int i = 0; i < n; i++) {
         sc[i].s = ss[i];
         sc[i].cand = dup_flatten_candidates(ss[i], &sc[i].ncand);
+        if (sc[i].cand) {
+            int dpre = dup_prefilter_hardlinks_node(ss[i], sc[i].cand, sc[i].ncand);
+            sc[i].ncand -= dpre;
+            dropped_pre += dpre;
+        }
         total1 += (uint64_t)sc[i].ncand;
+        sum_cand += sc[i].ncand;
         if (dup_cancelled()) goto abort;
         int nn = scan_node_count(ss[i]);
         sc[i].cand_idx = (int *)malloc((size_t)(nn > 0 ? nn : 1) * sizeof(int));
@@ -477,11 +760,16 @@ int dup_run_all(const Scanner *const *ss, int n, DupGroup ***out_groups, int **o
             free(sc[i].cand_idx); sc[i].cand_idx = NULL;
             free(sc[i].cand_rel); sc[i].cand_rel = NULL;
         }
+        sc[i].cand_fid = (uint64_t *)calloc((size_t)(sc[i].ncand > 0 ? sc[i].ncand : 1), sizeof(uint64_t));
+        sc[i].settled = (unsigned char *)calloc((size_t)(sc[i].ncand > 0 ? sc[i].ncand : 1), 1);
+        /* 这两张建不起来只是退化：worker 不收 id、不标定案，第二幕照旧全读（行为同旧版） */
     }
+    t_cand += xtick_ms() - _ts;
     xatomic_store32(&g_p_c1_total, total1 > 0x7FFFFFFFULL ? 0x7FFFFFFF : (int32_t)total1);
 
     /* ② 第一幕·初筛：并行抽样（读头尾各 4KB），结果按同一顺序写回每盘的数组 */
     xatomic_store32(&g_p_stage, 1);
+    _ts = xtick_ms();
     for (int i = 0; i < n; i++) {
         if (sc[i].ncand <= 0) continue;
         sc[i].h = (uint64_t *)malloc((size_t)sc[i].ncand * sizeof(uint64_t));
@@ -491,27 +779,48 @@ int dup_run_all(const Scanner *const *ss, int n, DupGroup ***out_groups, int **o
             free(sc[i].ok); sc[i].ok = NULL;
             continue;
         }
+        int nt = dup_threads_for(scan_abspath(ss[i]));
+        if (nt < nt_min) nt_min = nt;
+        if (nt > nt_max) nt_max = nt;
         DupJob job;
         job.c.s = ss[i]; job.c.cand_idx = sc[i].cand_idx; job.c.cand_rel = sc[i].cand_rel;
         job.nodes = sc[i].cand; job.n = sc[i].ncand; job.mode = 0;
         job.next = NULL; job.done = &g_p_c1_done;
-        job.hash = sc[i].h; job.ok = sc[i].ok; job.fid = NULL;
+        job.hash = sc[i].h; job.ok = sc[i].ok;
+        job.fid = sc[i].cand_fid;                          /* 第一幕顺手收硬链接 id */
+        job.stt = (sc[i].settled && sc[i].cand_fid) ? sc[i].settled : NULL;
+        job.skip = NULL;
         if (!dup_run_job(&job, nt)) goto abort;
         if (dup_cancelled()) goto abort;
     }
 
-    /* ③ 抽样分组 → 校验候选；发布整机校验总数（第二幕的分母，此刻精确已知） */
+    t_pass1 += xtick_ms() - _ts;
+    opens_p1 = (int)xatomic_load32(&g_opens);
+
+    /* ③ 抽样分组 → 硬链接预剔重 → 发布整机校验总数（分母=剔后，第二幕真实工作量） */
     uint64_t total2 = 0;
+    int dropped_hl = 0;
+    _ts = xtick_ms();
     for (int i = 0; i < n; i++) {
         if (!sc[i].h) continue;
         sc[i].surv = dup_sample_groups(ss[i], &sc[i], &sc[i].nsurv);
-        total2 += (uint64_t)sc[i].nsurv;
+        sum_surv += sc[i].nsurv;
     }
+    t_sgrp += xtick_ms() - _ts;
+    _ts = xtick_ms();
+    for (int i = 0; i < n; i++) {
+        if (!sc[i].surv) continue;
+        dropped_hl += dup_prefilter_hardlinks(&sc[i]);
+    }
+    t_pref += xtick_ms() - _ts;
+    for (int i = 0; i < n; i++) total2 += (uint64_t)sc[i].nsurv;
+    sum_surv -= dropped_hl;   /* trace 里的 surv 用剔后口径 */
     xatomic_store32(&g_p_c2_total, total2 > 0x7FFFFFFFULL ? 0x7FFFFFFF : (int32_t)total2);
     if (dup_cancelled()) goto abort;
 
     /* ④ 第二幕·校验：并行全量 hash + 硬链接 id */
     xatomic_store32(&g_p_stage, 2);
+    _ts = xtick_ms();
     for (int i = 0; i < n; i++) {
         if (sc[i].nsurv <= 0) continue;
         sc[i].fh = (uint64_t *)malloc((size_t)sc[i].nsurv * sizeof(uint64_t));
@@ -523,30 +832,69 @@ int dup_run_all(const Scanner *const *ss, int n, DupGroup ***out_groups, int **o
             free(sc[i].fid); sc[i].fid = NULL;
             continue;
         }
+        int nt = dup_threads_for(scan_abspath(ss[i]));
         DupJob job;
         job.c.s = ss[i]; job.c.cand_idx = sc[i].cand_idx; job.c.cand_rel = sc[i].cand_rel;
         job.nodes = sc[i].surv; job.n = sc[i].nsurv; job.mode = 1;
         job.next = NULL; job.done = &g_p_c2_done;
         job.hash = sc[i].fh; job.ok = sc[i].fok; job.fid = sc[i].fid;
-        if (!dup_run_job(&job, nt)) goto abort;
+        /* ④ 已定案条目（≤8KB，第一幕已算全量哈希）：结果此刻落位，worker 遇到即零 I/O
+         * 跳过、进度照加。cand_idx/settled/cand_fid 任一缺表就整体不跳（退路=旧路径）。
+         * fh 取的是第一幕的 plain 全量 XXH64——与 full_hash 对同文件算出的逐字节相同。 */
+        unsigned char *skip = NULL;
+        if (sc[i].cand_idx && sc[i].settled && sc[i].cand_fid) {
+            skip = (unsigned char *)calloc((size_t)sc[i].nsurv, 1);
+            if (skip) {
+                for (int j = 0; j < sc[i].nsurv; j++) {
+                    int ci = sc[i].cand_idx[sc[i].surv[j]];
+                    if (ci < 0 || !sc[i].settled[ci]) continue;
+                    sc[i].fh[j] = sc[i].h[ci];
+                    sc[i].fok[j] = 1;
+                    sc[i].fid[j] = sc[i].cand_fid[ci];
+                    skip[j] = 1;
+                    sum_skip++;
+                }
+            }
+        }
+        job.skip = skip;
+        if (!dup_run_job(&job, nt)) { free(skip); goto abort; }
+        free(skip);
         if (dup_cancelled()) goto abort;
     }
 
+    t_pass2 += xtick_ms() - _ts;
+    opens_p2 = (int)xatomic_load32(&g_opens) - opens_p1;
+
     /* ⑤ 全量分组（顺序；判据与旧版一致：全量哈希相等 + 硬链接只留首个） */
+    _ts = xtick_ms();
     for (int i = 0; i < n; i++) {
         if (!sc[i].fh) continue;
         dup_full_groups(ss[i], &sc[i], &sc[i].groups, &sc[i].ngroups);
+        sum_groups += sc[i].ngroups;
     }
+    t_fgrp += xtick_ms() - _ts;
 
     for (int i = 0; i < n; i++) { gs[i] = sc[i].groups; cn[i] = sc[i].ngroups; }
     for (int i = 0; i < n; i++) {   /* 中间数组在成功路径也要逐盘释放（与 abort 分支对称） */
         free(sc[i].cand); free(sc[i].h); free(sc[i].ok);
+        free(sc[i].cand_fid); free(sc[i].settled);
         if (sc[i].cand_rel) for (int k = 0; k < sc[i].ncand; k++) free(sc[i].cand_rel[k]);
         free(sc[i].cand_rel); free(sc[i].cand_idx);
         free(sc[i].surv); free(sc[i].fh); free(sc[i].fok); free(sc[i].fid);
     }
     free(sc);
     xatomic_store32(&g_p_stage, 0);
+    dcache_flush();
+    if (dup_trace()) {
+        fprintf(stderr, "[dup-trace] threads=%d..%d opens=%d\n", nt_min, nt_max, (int)xatomic_load32(&g_opens));
+        fprintf(stderr, "[dup-trace] candidates %6.0f ms (%d cand, -%d hl by node id)\n", (double)t_cand, sum_cand, dropped_pre);
+        fprintf(stderr, "[dup-trace] pass1      %6.0f ms (%d opens, %d cache-hits)\n", (double)t_pass1, opens_p1, (int)xatomic_load32(&g_dc_hits));
+        fprintf(stderr, "[dup-trace] sampleg    %6.0f ms (surv %d)\n", (double)t_sgrp, sum_surv);
+        fprintf(stderr, "[dup-trace] prefilt    %6.0f ms (-%d hardlink dups)\n", (double)t_pref, dropped_hl);
+        fprintf(stderr, "[dup-trace] pass2      %6.0f ms (%d opens, %d settled-skip)\n", (double)t_pass2, opens_p2, sum_skip);
+        fprintf(stderr, "[dup-trace] fullg      %6.0f ms (%d groups)\n", (double)t_fgrp, sum_groups);
+        fprintf(stderr, "[dup-trace] TOTAL      %6.0f ms\n", (double)(xtick_ms() - T0));
+    }
     *out_groups = gs;
     *out_counts = cn;
     return 1;
@@ -554,6 +902,7 @@ int dup_run_all(const Scanner *const *ss, int n, DupGroup ***out_groups, int **o
 abort:
     for (int i = 0; i < n; i++) {
         free(sc[i].cand); free(sc[i].h); free(sc[i].ok);
+        free(sc[i].cand_fid); free(sc[i].settled);
         if (sc[i].cand_rel) for (int k = 0; k < sc[i].ncand; k++) free(sc[i].cand_rel[k]);
         free(sc[i].cand_rel); free(sc[i].cand_idx);
         free(sc[i].surv); free(sc[i].fh); free(sc[i].fok); free(sc[i].fid);
@@ -638,6 +987,8 @@ int dup_report_json(const Scanner *s, const DupGroup *groups, int n, const char 
     qsort(ord, (size_t)n, sizeof(GOrd), cmp_gord);
     f = xfile_fopen(path_utf8, "wb");
     if (!f) goto oom;
+    /* 逐字符转义写盘同上：1MB 缓冲区把 flush 频率压下去（成员路径多时收益明显） */
+    setvbuf(f, NULL, _IOFBF, 1u << 20);
     fputs("{\"v\":1,\"groups\":[", f);
     for (int oi = 0; oi < n; oi++) {
         const DupGroup *g = ord[oi].g;

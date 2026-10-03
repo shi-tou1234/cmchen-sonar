@@ -133,6 +133,7 @@ for p in sorted(pathlib.Path("src").glob("*.c")):
     if p.name not in {"appwin.c"} and re.search(r"(?<![A-Za-z_])xremove_quiet\s*\(", t):
         bad.append((p.name, "xremove-call"))
     # xwipe_tree（自管目录整体清理：退出/启动时清空 %LOCALAPPDATA%\cmchen-sonar）
+    # v2.4.0 注：可选的重复查找指纹缓存放旁路 cmchen-sonar-cache，刻意避开这棵自清范围。
     # 同上，只许 appwin.c 调用——它是"清自己家目录"，不是第二个删除入口
     if p.name not in {"appwin.c"} and re.search(r"(?<![A-Za-z_])xwipe_tree\s*\(", t):
         bad.append((p.name, "xwipe-call"))

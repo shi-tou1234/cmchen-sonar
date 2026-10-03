@@ -36,6 +36,10 @@ void dup_set_cancel(volatile int32_t *flag);
  * 回调在工作线程里调（界面侧自己加锁），频率=每候选文件一次；不挂则完全不产生开销。 */
 void dup_set_progress(void (*cb)(const char *rel, void *ctx), void *ctx);
 void dup_reset_offline(void);
+/* 跨运行结果缓存的用户开关（扫描前由界面勾选决定；DS_DUP_CACHE=1/0 可强制覆盖）。
+ * 见 dedup.c 的 dup_cache_enabled：缓存把匿名指纹（识别键+大小+时间+哈希，无路径无名）
+ * 留在盘上跨运行复用——默认不勾不留。 */
+void dup_cache_set(int on);
 int  dup_offline_count(void);   /* 跨线程读：计数用原子存取维护 */
 void dup_free(DupGroup *groups, int n);
 /* 导出 JSON 报告（组按 size 降序、同 size 首路径升序；成员路径升序） */

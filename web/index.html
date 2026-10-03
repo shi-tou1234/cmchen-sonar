@@ -71,6 +71,8 @@
       <button id="custom-go" class="primary-btn">扫这个文件夹</button>
     </div>
     <label class="chk"><input type="checkbox" id="opt-dedup" checked> 同时找重复文件（要读文件内容，整盘时较慢）</label>
+    <label class="chk"><input type="checkbox" id="opt-dupcache"> 重复查找结果缓存（第二次扫描起，找重复大幅提速）</label>
+    <p class="muted">勾选后会把文件的匿名指纹（标识号、大小、修改时间、哈希——<b>不含路径和文件名</b>）存到程序数据旁的 cmchen-sonar-cache 文件夹；取消勾选即停用，删掉该文件夹即彻底丢弃。默认不勾、什么都不留。</p>
   </section>
 
   <!-- 扫描舞台 -->

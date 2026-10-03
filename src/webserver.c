@@ -277,6 +277,7 @@ typedef struct {
     char phase[16];                /* idle|scanning|dedup|ready|error */
     char mode[8];
     int skip_dup;                  /* 本次扫描跳过去重阶段 */
+    int dup_cache;                 /* 本次扫描是否启用跨运行指纹缓存（用户勾选；见 dedup.c dup_cache_set） */
     uint64_t files, bytes, bytes_total; /* bytes_total=进度分母（盘根=卷已用；自定义根=上次快照的根大小，估不到为 0） */
     char cur[500];
     char recent[1600];             /* 最近条目名（'\n' 分隔），扫描文件流动画用 */
@@ -824,6 +825,7 @@ static void publish_finish(SB *cache)
  * recent 会永远停在扫描段最后那个条目上——用户盯着一个不动的文件名，只会以为程序卡死。 */
 static char g_dup_ring[12][96];
 static int g_dup_ring_n, g_dup_ring_i;   /* 只在 g_srv.lock 里读写 */
+static volatile int32_t g_dup_last_ms;   /* 上次记录时刻（低 32 位）；0=尚未记录 */
 
 static void dup_progress_cb(const char *rel, void *ctx)
 {
@@ -831,6 +833,12 @@ static void dup_progress_cb(const char *rel, void *ctx)
     const char *base = strrchr(rel, '/');
     base = base ? base + 1 : rel;
     if (!base[0]) return;
+    /* 4 个工作线程每开一个文件都会打到这（每秒几千次），而消费者 /api/status 一秒
+     * 才轮询一次——按 50ms 节流：全套"锁内环形更新+拼串"一秒至多 20 回，轮询侧
+     * 抢锁的排队随之消失。时间戳先无锁读一挡，把白热路径上的锁也省掉。 */
+    uint32_t now32 = (uint32_t)xtick_ms();
+    uint32_t last = (uint32_t)xatomic_load32(&g_dup_last_ms);
+    if (last != 0 && (uint32_t)(now32 - last) < 50) return;
     xmutex_lock(&g_srv.lock);
     snprintf(g_dup_ring[g_dup_ring_i], sizeof g_dup_ring[0], "%s", base);
     g_dup_ring_i = (g_dup_ring_i + 1) % 12;
@@ -846,6 +854,7 @@ static void dup_progress_cb(const char *rel, void *ctx)
         off += l;
     }
     g_srv.recent[off] = 0;
+    xatomic_store32(&g_dup_last_ms, (int32_t)now32);
     xmutex_unlock(&g_srv.lock);
 }
 
@@ -960,11 +969,13 @@ static void *scan_thread(void *arg)
      * 在整盘上就是又一次"假死相"——所以这里必须分相，前端对 report 有不读文件的专属文案。 */
     xmutex_lock(&g_srv.lock);
     int skip_dup_now = g_srv.skip_dup;
+    dup_cache_set(g_srv.dup_cache);   /* 用户对指纹缓存的勾选，去重入口前生效 */
     snprintf(g_srv.phase, sizeof g_srv.phase, skip_dup_now ? "report" : "dedup");
     g_srv.error[0] = 0;
     g_srv.roots_done = 0;
     g_dup_ring_n = 0; g_dup_ring_i = 0;
     g_srv.recent[0] = 0;   /* 扫描段最后那个条目不许继续留在文件流上 */
+    xatomic_store32(&g_dup_last_ms, 0);   /* 节流挡板归零：去重首文件立刻可见 */
     xmutex_unlock(&g_srv.lock);
     if (xatomic_load32(&g_srv.stop_req)) { scan_abort(NULL); return NULL; }
     /* 跳过去重（整盘时最慢的一步，不勾选就直接出报告） */
@@ -1003,7 +1014,7 @@ static void *scan_thread(void *arg)
     return NULL;
 }
 
-static int start_scan(const char *mode, const char *root, int skip_dup)
+static int start_scan(const char *mode, const char *root, int skip_dup, int dup_cache)
 {
     if (xatomic_cas32(&g_srv.scanning, 0, 1) != 0) return 409;
     /* 删除线程可能正在读扫描结果做"是谁占着它"（无锁读）——它活着就不许释放旧结果重扫。
@@ -1023,6 +1034,7 @@ static int start_scan(const char *mode, const char *root, int skip_dup)
     free_results_locked();
     g_srv.plan = p;
     g_srv.skip_dup = skip_dup;
+    g_srv.dup_cache = dup_cache;
     snprintf(g_srv.mode, sizeof g_srv.mode, "%.7s", mode ? mode : "");
     /* 立刻把 phase 立成 scanning：线程从创建到第一次状态更新之间有一个毫秒级空窗，
      * 不立住的话这期间 /api/status 还在报 idle（前端停止/恢复逻辑会误判）。 */
@@ -1459,6 +1471,18 @@ static Tier dir_dominant_tier(const Scanner *s, int node, int *budget)
     return best;
 }
 
+/* /api/list 子项排序：size 降序，并列按收集序（兄弟链表遍历序）升序——与旧插入排序的
+ * 稳定序逐字节一致（插入排序只在"严格更小"时右移，等值保持原序）。ord 收集时钉死，
+ * qsort 本身不稳定也没关系。为什么是 qsort：单目录 5 万文件（下载夹一类）插入排序是
+ * ~12.5 亿次比较的 O(n²)，下钻卡秒级；qsort 同规模 ~85 万次比较。 */
+typedef struct { int idx; uint64_t size; int ord; } Kid;
+static int cmp_kid(const void *a, const void *b)
+{
+    const Kid *x = (const Kid *)a, *y = (const Kid *)b;
+    if (x->size != y->size) return x->size > y->size ? -1 : 1;
+    return x->ord - y->ord;   /* ord 取自数组下标，唯一且数值小，减法无溢出 */
+}
+
 /* GET /api/list?path=…：目录下钻——返回某已扫目录的子项（按大小降序，最多 100） */
 static void handle_list(xsock c, const char *query)
 {
@@ -1505,21 +1529,16 @@ static void handle_list(xsock c, const char *query)
         return;
     }
     const Node *nd = scan_node(hit, node);
-    typedef struct { int idx; uint64_t size; } Kid;
     Kid *kids = (Kid *)malloc((size_t)(nd->nchild > 0 ? nd->nchild : 1) * sizeof(Kid));
     int nk = 0;
     if (kids)
         for (int ch = nd->first_child; ch >= 0; ch = scan_node(hit, ch)->next_sib) {
             kids[nk].idx = ch;
             kids[nk].size = scan_node(hit, ch)->size;
+            kids[nk].ord = nk;
             nk++;
         }
-    for (int a = 1; a < nk; a++) { /* 插入排序按 size 降序 */
-        Kid key = kids[a];
-        int b = a - 1;
-        while (b >= 0 && kids[b].size < key.size) { kids[b + 1] = kids[b]; b--; }
-        kids[b + 1] = key;
-    }
+    if (nk > 1) qsort(kids, (size_t)nk, sizeof(Kid), cmp_kid);
     char num[96];
     sb_add(&out, "{\"path\":"); sb_json_str(&out, pdec);
     {
@@ -1614,7 +1633,6 @@ static void handle_treemap(xsock c, const char *query)
         free(nq);
     }
     const Node *nd = scan_node(hit, node);
-    typedef struct { int idx; uint64_t size; } Kid;
     Kid *kids = (Kid *)malloc((size_t)(nd->nchild > 0 ? nd->nchild : 1) * sizeof(Kid));
     if (!kids) {
         sb_add(&out, "{\"error\":\"out of memory\"}");
@@ -1626,14 +1644,11 @@ static void handle_treemap(xsock c, const char *query)
     for (int ch = nd->first_child; ch >= 0; ch = scan_node(hit, ch)->next_sib) {
         kids[nk].idx = ch;
         kids[nk].size = scan_node(hit, ch)->size;
+        kids[nk].ord = nk;
         nk++;
     }
-    for (int a = 1; a < nk; a++) { /* 插入排序按 size 降序（与清单面板同一口径） */
-        Kid key = kids[a];
-        int b = a - 1;
-        while (b >= 0 && kids[b].size < key.size) { kids[b + 1] = kids[b]; b--; }
-        kids[b + 1] = key;
-    }
+    /* size 降序、并列按收集序——与 /api/list 同一 cmp_kid（为什么是 qsort 见其上方注释） */
+    if (nk > 1) qsort(kids, (size_t)nk, sizeof(Kid), cmp_kid);
     typedef struct { int kid; uint64_t size; int agg; } Out;
     int cap = (nk > n ? n : nk) + 1;     /* 容量：最多画的项 + 一个聚合块 */
     TMItem *items = (TMItem *)calloc((size_t)(cap > 0 ? cap : 1), sizeof(TMItem));
@@ -2256,7 +2271,7 @@ int web_serve(int port, const char *autostart_root_utf8)
         }
         web_clear_launch_secrets();
     }
-    if (autostart_root_utf8 && autostart_root_utf8[0]) start_scan("custom", autostart_root_utf8, 0);
+    if (autostart_root_utf8 && autostart_root_utf8[0]) start_scan("custom", autostart_root_utf8, 0, 0);   /* 启动即扫：不带缓存勾选 */
 
     time_t last_seen_snapshot = 0;
     for (;;) {
@@ -2406,7 +2421,8 @@ int web_serve(int port, const char *autostart_root_utf8)
                     char *mode = json_get_string(body, "mode");
                     char *root = json_get_string(body, "root");
                     int skip_dup = json_get_bool(body, "skipDup", 0);
-                    int rc = start_scan(mode ? mode : "", root, skip_dup);
+                    int dup_cache = json_get_bool(body, "dupCache", 0);
+                    int rc = start_scan(mode ? mode : "", root, skip_dup, dup_cache);
                     if (rc == 202) send_json(cs, 202, "{\"started\":1}");
                     else if (rc == 409) send_json(cs, 409, "{\"error\":\"scan already running\"}");
                     else if (rc == 423) send_json(cs, 423, "{\"error\":\"删除作业还在进行中，等它完成再扫描\"}");

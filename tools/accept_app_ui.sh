@@ -118,7 +118,8 @@ echo "APPUI_CREDITS=$CREDITS"
 
 # 只收自己那份：$PID 是探到的本体进程号。
 # 走正常关窗（WM_CLOSE）而不是硬杀：这样应用会跑完它自己的退出收尾——
-# 其中一步是清空 %LOCALAPPDATA%\cmchen-sonar（0 残留口径），验收跑完不留现场。
+# 其中一步是清空 %LOCALAPPDATA%\cmchen-sonar（自管目录 0 残留口径），验收跑完不留现场。
+# v2.4.0 注：用户勾选的重复查找指纹缓存在旁路 cmchen-sonar-cache（默认不勾、不留痕），不在本验收范围内。
 # 关不掉再硬杀兜底（CI 上别为了优雅而卡住）。
 if [ -n "$PID" ]; then
   $PY tools/app_probe.py "$PID" --close >/dev/null 2>&1

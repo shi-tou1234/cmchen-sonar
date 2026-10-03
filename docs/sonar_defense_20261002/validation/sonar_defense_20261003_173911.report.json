@@ -2,15 +2,15 @@
   "schema": "ppt-master.pptx-postflight-report.v1",
   "status": "passed",
   "output": {
-    "path": "D:\\项目\\作业\\数据结构设计\\projects\\sonar_defense_20261002\\exports\\sonar_defense_20261003_090539.pptx",
-    "bytes": 3572679
+    "path": "D:\\项目\\作业\\数据结构设计\\docs\\sonar_defense_20261002\\exports\\sonar_defense_20261003_173911.pptx",
+    "bytes": 3616151
   },
   "source": {
     "svg_slide_count": 19,
     "layout_definition_count": 0,
     "fingerprint": {
       "algorithm": "sha256",
-      "digest": "50ec647b0cb880203a23ccf56e39227d3d4001f77dd97a80858e53b3523fa633",
+      "digest": "87bdac60c550f024b7a52a8e13c8cd0dd1d645509b0e712672d4ed348ff1ec17",
       "file_count": 19,
       "files": [
         {
@@ -83,7 +83,7 @@
         },
         {
           "file": "18_models.svg",
-          "sha256": "6d2c98b657c7d11bf0ffd784fa26f38d5c6c5489812244d20e8e48bb9eb76194"
+          "sha256": "ae78654db5a88962aac84c9b7d6e67a970517cc7d003216ed3536020027d232b"
         },
         {
           "file": "19_closing.svg",
@@ -115,13 +115,13 @@
   },
   "quality": {
     "status": "loaded",
-    "path": "projects\\sonar_defense_20261002\\validation\\svg_quality_report.json",
+    "path": "docs\\sonar_defense_20261002\\validation\\svg_quality_report.json",
     "schema": "ppt-master.svg-quality-report.v1",
     "stage": "final",
     "source_match": "passed",
     "source_fingerprint": {
       "algorithm": "sha256",
-      "digest": "50ec647b0cb880203a23ccf56e39227d3d4001f77dd97a80858e53b3523fa633",
+      "digest": "87bdac60c550f024b7a52a8e13c8cd0dd1d645509b0e712672d4ed348ff1ec17",
       "file_count": 19,
       "files": [
         {
@@ -194,7 +194,7 @@
         },
         {
           "file": "18_models.svg",
-          "sha256": "6d2c98b657c7d11bf0ffd784fa26f38d5c6c5489812244d20e8e48bb9eb76194"
+          "sha256": "ae78654db5a88962aac84c9b7d6e67a970517cc7d003216ed3536020027d232b"
         },
         {
           "file": "19_closing.svg",
@@ -274,6 +274,6 @@
     },
     "narration_timings": false
   },
-  "backup_path": "D:\\项目\\作业\\数据结构设计\\projects\\sonar_defense_20261002\\backup\\20261003_090539\\svg_output",
+  "backup_path": "D:\\项目\\作业\\数据结构设计\\docs\\sonar_defense_20261002\\backup\\20261003_173911\\svg_output",
   "conversion_trace_path": null
 }

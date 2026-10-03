@@ -5,6 +5,7 @@
 #include "xplat.h"
 #include "fsutil.h"
 #include <windows.h>
+#include <winioctl.h>   /* IOCTL_STORAGE_QUERY_PROPERTY：盘型探测（寻道惩罚位） */
 #include <shellapi.h>
 #include <bcrypt.h>
 #include <stdlib.h>
@@ -53,12 +54,82 @@ char *xpath_self_dir(void)
 
 /* ---------- 目录枚举 ---------- */
 
+/* FileIdBothDirectoryInfo 批量枚举：一次系统调用取一批条目，且每条自带 64 位文件
+ * 索引（NTFS=MFT 记录号，FAT/exFAT 也有等价物）——去重第一幕的硬链接预剔全靠它。
+ * Vista 起就有；卷/目录打不开或类不被支持时退回 FindFirstFileExW 老路（fid 全 0）。 */
+#define XDIR_BATCH 65536
+
 struct XDir {
     HANDLE h;
-    WIN32_FIND_DATAW fd;
-    int has_pending;      /* FindFirst 的首个结果还在 fd 里没取走 */
-    char name[1024];      /* 当前条目的 UTF-8 名（out->name 指向它） */
+    WIN32_FIND_DATAW fd;      /* 兜底路线用 */
+    unsigned char fid_enum;   /* 1=FileIdBothDirectoryInfo 批量枚举 */
+    unsigned char *buf;       /* 批量缓冲 */
+    DWORD buflen, bufpos;     /* 缓冲内有效量/已消费量 */
+    int has_pending;          /* 兜底路线：FindFirst 的首个结果还在 fd 里 */
+    char name[1024];          /* 当前条目的 UTF-8 名（out->name 指向它） */
 };
+
+int xvol_serial(const char *root_u8, uint64_t *serial)
+{
+    /* 只取盘符根（"X:\"）查询：GetVolumeInformationW 对 \\?\X:\ 卷根接受、对
+     * \\?\X:\子目录\ 不认——而扫描根多为子目录。盘符根是纯 ASCII，不需要扩长前缀。 */
+    if (!root_u8 || !(root_u8[0] && root_u8[1] == ':')) return 0;
+    wchar_t root[4] = L"A:\\";
+    root[0] = (wchar_t)root_u8[0];
+    DWORD serno = 0;
+    if (!GetVolumeInformationW(root, NULL, 0, &serno, NULL, NULL, NULL, 0)) return 0;
+    if (serial) *serial = serno;
+    return 1;
+}
+
+int xvol_seek_penalty(const char *root_u8)
+{
+    /* 问存储设备"随机读要不要付寻道钱"：机械盘 1，SSD 0，探测不了 -1。
+     * 路径 "C:\" → 设备名 "\\.\C:"（注意不是 \\?\ 扩长前缀，这是 DOS 设备命名空间）。
+     * 0 访问权就够发这个查询 IOCTL（文档口径），不需要管理员。 */
+    if (!root_u8 || !root_u8[0]) return -1;
+    wchar_t dev[8] = L"\\\\.\\:";
+    size_t n = strlen(root_u8);
+    if (!(n >= 2 && root_u8[1] == ':')) return -1;   /* 只认 "X:\" 形态的卷根 */
+    dev[4] = (wchar_t)root_u8[0];
+    HANDLE h = CreateFileW(dev, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                           OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    typedef struct {
+        ULONG Version;
+        ULONG Size;
+        BOOLEAN IncursSeekPenalty;
+    } DS_SEEK_PENALTY_DESC;   /* 老版 MinGW 的 winioctl.h 缺这个描述符，自带一份 */
+    STORAGE_PROPERTY_QUERY q;
+    memset(&q, 0, sizeof q);
+    q.PropertyId = StorageDeviceSeekPenaltyProperty;
+    q.QueryType = PropertyStandardQuery;
+    DS_SEEK_PENALTY_DESC dsc;
+    memset(&dsc, 0, sizeof dsc);
+    DWORD got = 0;
+    int ok = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof q,
+                             &dsc, sizeof dsc, &got, NULL);
+    CloseHandle(h);
+    if (!ok || got < sizeof dsc || dsc.Version < sizeof dsc) return -1;
+    return dsc.IncursSeekPenalty ? 1 : 0;
+}
+
+int xcache_dir(char *out, size_t cap)
+{
+    const char *la = getenv("LOCALAPPDATA");
+    if (!la || !la[0]) return 0;
+    /* 刻意不用 %LOCALAPPDATA%\cmchen-sonar：那是本程序的自管目录，启动/退出时会被
+     * 整体清空（0 残留口径）。缓存是跨运行的数据，住不进那间房——单独开邻居。 */
+    int n = snprintf(out, cap, "%s\\cmchen-sonar-cache", la);
+    if (n <= 0 || (size_t)n >= cap) return 0;
+    CreateDirectoryA(out, NULL);   /* 已存在时静默返回 */
+    return 1;
+}
+
+uint64_t xfile_id_make(uint64_t vol, uint64_t idx)
+{
+    return (vol << 32) ^ ((idx >> 32) * 0x9E3779B97F4A7C15ULL) ^ (uint64_t)(uint32_t)idx;
+}
 
 static wchar_t *dir_pattern(const char *u8path)
 {
@@ -83,24 +154,61 @@ static wchar_t *dir_pattern(const char *u8path)
 
 XDir *xdir_open(const char *u8path)
 {
+    XDir *d = (XDir *)calloc(1, sizeof(XDir));
+    if (!d) return NULL;
+    /* 首选批量枚举路线：目录句柄（FILE_FLAG_BACKUP_SEMANTICS 是枚举目录句柄的标配）
+     * + 64KB 批量缓冲。打不开/类不支持就整体退回 FindFirstFileExW 老路，行为同旧版。 */
+    wchar_t *w = fs_to_extended(u8path);
+    if (w) {
+        HANDLE h = CreateFileW(w, FILE_LIST_DIRECTORY,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        free(w);
+        if (h != INVALID_HANDLE_VALUE) {
+            d->buf = (unsigned char *)malloc(XDIR_BATCH);
+            if (d->buf) {
+                DWORD gerr = GetLastError();
+                if (gerr == ERROR_NO_MORE_FILES) {   /* 空目录：也是合法成功，但批里没有条目 */
+                    d->h = h;
+                    d->fid_enum = 1;
+                    d->buflen = 0;
+                    d->bufpos = 0;
+                    return d;
+                }
+                if (GetFileInformationByHandleEx(h, FileIdBothDirectoryInfo, d->buf, XDIR_BATCH)) {
+                    d->h = h;
+                    d->fid_enum = 1;
+                    d->buflen = XDIR_BATCH;   /* 真实批次终点在走到最后一条时反推（见 fill_fid） */
+                    d->bufpos = 0;
+                    return d;
+                }
+                if (GetLastError() == ERROR_NO_MORE_FILES) {
+                    d->h = h;
+                    d->fid_enum = 1;
+                    d->buflen = 0;
+                    d->bufpos = 0;
+                    return d;
+                }
+                free(d->buf);
+                d->buf = NULL;
+            }
+            CloseHandle(h);
+        }
+    }
     wchar_t *with = dir_pattern(u8path);
-    if (!with) return NULL;
+    if (!with) { free(d); return NULL; }
     WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileExW(with, FindExInfoBasic, &fd, FindExSearchNameMatch,
+    HANDLE h2 = FindFirstFileExW(with, FindExInfoBasic, &fd, FindExSearchNameMatch,
                                  NULL, FIND_FIRST_EX_LARGE_FETCH);
     free(with);
-    if (h == INVALID_HANDLE_VALUE) return NULL;
-    XDir *d = (XDir *)calloc(1, sizeof(XDir));
-    if (!d) { FindClose(h); return NULL; }
-    d->h = h; d->fd = fd; d->has_pending = 1;
+    if (h2 == INVALID_HANDLE_VALUE) { free(d); return NULL; }
+    d->h = h2; d->fd = fd; d->has_pending = 1;
     return d;
 }
 
-static int xdir_fill(XDir *d, XDirEnt *out)
+/* 兜底路线的填条目：与旧版逐字节同口径，fid 一律未知 */
+static int xdir_fill_find(XDir *d, XDirEnt *out)
 {
-    /* 直接转进 d->name：省掉每条目一次 malloc + free + 一次 snprintf("%s") + 一次多余的
-     * 编码转换。1024 字节足够装 NTFS 上限 255 个 UTF-16 字符的 UTF-8 形式（最坏 3 字节/字符）；
-     * 真装不下（只有异种文件系统才可能）时退回堆分配路径，保持"截断而非丢条目"的旧行为。 */
     int cn = WideCharToMultiByte(CP_UTF8, 0, d->fd.cFileName, -1, d->name, (int)sizeof d->name, NULL, NULL);
     if (cn <= 0) {
         char *nm = fs_utf16_to_utf8(d->fd.cFileName);
@@ -110,16 +218,64 @@ static int xdir_fill(XDir *d, XDirEnt *out)
     }
     out->name = d->name;
     out->size = fs_find_data_size64(&d->fd);
+    out->mtime = ((uint64_t)d->fd.ftLastWriteTime.dwHighDateTime << 32) | d->fd.ftLastWriteTime.dwLowDateTime;
     out->is_dir = fs_fd_is_dir(&d->fd) ? 1u : 0u;
     out->is_link = fs_fd_is_reparse(&d->fd) ? 1u : 0u;
+    out->fid = 0;
+    return 1;
+}
+
+/* 批量路线的填条目：名字不带 NUL（FileNameLength 是字节数），自己补 */
+static int xdir_fill_fid(XDir *d, XDirEnt *out)
+{
+    FILE_ID_BOTH_DIR_INFO *di = (FILE_ID_BOTH_DIR_INFO *)(d->buf + d->bufpos);
+    if (di->NextEntryOffset == 0) {
+        /* 最后一条：API 不说本批写了几字节，按这条自身的实际长度反推批次终点 */
+        d->buflen = d->bufpos + offsetof(FILE_ID_BOTH_DIR_INFO, FileName) + di->FileNameLength;
+        d->bufpos = d->buflen;
+    } else {
+        d->bufpos += di->NextEntryOffset;
+    }
+    int wn = (int)(di->FileNameLength / sizeof(WCHAR));
+    int cn = WideCharToMultiByte(CP_UTF8, 0, di->FileName, wn, d->name, (int)sizeof d->name - 1, NULL, NULL);
+    if (cn <= 0) {
+        /* 装不下（异种文件系统的超长名）：走堆分配，保持"截断而非丢条目"的旧行为 */
+        wchar_t *wide = (wchar_t *)malloc(((size_t)wn + 1) * sizeof(WCHAR));
+        if (!wide) return 0;
+        memcpy(wide, di->FileName, (size_t)wn * sizeof(WCHAR));
+        wide[wn] = 0;
+        char *nm = fs_utf16_to_utf8(wide);
+        free(wide);
+        if (!nm) return 0;
+        snprintf(d->name, sizeof d->name, "%s", nm);
+        free(nm);
+    } else {
+        d->name[cn] = 0;
+    }
+    out->name = d->name;
+    out->size = (uint64_t)di->EndOfFile.QuadPart;
+    out->mtime = (uint64_t)di->LastWriteTime.QuadPart;
+    out->is_dir = (di->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? 1u : 0u;
+    out->is_link = (di->FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ? 1u : 0u;
+    out->fid = (uint64_t)di->FileId.QuadPart;
     return 1;
 }
 
 int xdir_next(XDir *d, XDirEnt *out)
 {
     if (!d || !out) return 0;
-    if (d->has_pending) { d->has_pending = 0; return xdir_fill(d, out); }
-    if (FindNextFileW(d->h, &d->fd)) return xdir_fill(d, out);
+    if (d->fid_enum) {
+        if (d->bufpos >= d->buflen) {
+            if (!GetFileInformationByHandleEx(d->h, FileIdBothDirectoryInfo, d->buf, XDIR_BATCH)) {
+                return GetLastError() == ERROR_NO_MORE_FILES ? 0 : -1;
+            }
+            d->buflen = XDIR_BATCH;
+            d->bufpos = 0;
+        }
+        return xdir_fill_fid(d, out);
+    }
+    if (d->has_pending) { d->has_pending = 0; return xdir_fill_find(d, out); }
+    if (FindNextFileW(d->h, &d->fd)) return xdir_fill_find(d, out);
     DWORD e = GetLastError();
     return (e == ERROR_NO_MORE_FILES) ? 0 : -1;
 }
@@ -127,7 +283,8 @@ int xdir_next(XDir *d, XDirEnt *out)
 void xdir_close(XDir *d)
 {
     if (!d) return;
-    if (d->h != INVALID_HANDLE_VALUE) FindClose(d->h);
+    if (d->h != INVALID_HANDLE_VALUE) CloseHandle(d->h);
+    free(d->buf);
     free(d);
 }
 
@@ -303,14 +460,44 @@ XFile *xfile_open_ro(const char *u8)
     return f;
 }
 
+XFile *xfile_open_ro_seq(const char *u8)
+{
+    /* 与 open_ro 同一口径，外加顺序预读提示：校验幕从头读到尾，缓存管理器按
+     * 大粒度预读。只给"确定顺序全读"的打开用——头尾随机抽样的第一幕用它会
+     * 反向触发无谓预读。 */
+    wchar_t *w = fs_to_extended(u8);
+    if (!w) return NULL;
+    HANDLE h = CreateFileW(w, GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    XFile *f = (XFile *)malloc(sizeof(XFile));
+    if (!f) { CloseHandle(h); return NULL; }
+    f->h = h;
+    return f;
+}
+
 int xfile_pread(XFile *f, uint64_t off, void *buf, size_t n, size_t *got)
 {
     if (!f) return 0;
-    LARGE_INTEGER li;
-    li.QuadPart = (LONGLONG)off;
-    if (!SetFilePointerEx(f->h, li, NULL, FILE_BEGIN)) return 0;
+    /* 偏移走 OVERLAPPED 传给 ReadFile：省掉 SetFilePointerEx 那趟系统调用
+     * （初筛每文件两次 pread、校验幕每 64KB 一次，全是两趟变一趟）。文档明确
+     * 支持同步句柄传 OVERLAPPED 时 Offset/OffsetHigh 生效，且不移动句柄文件
+     * 位置——与 POSIX pread 的语义从此对齐。 */
+    OVERLAPPED ov;
+    memset(&ov, 0, sizeof ov);
+    ov.Offset = (DWORD)off;
+    ov.OffsetHigh = (DWORD)(off >> 32);
     DWORD rd = 0;
-    if (!ReadFile(f->h, buf, (DWORD)n, &rd, NULL)) return 0;
+    if (!ReadFile(f->h, buf, (DWORD)n, &rd, &ov)) {
+        /* OVERLAPPED 读取的 EOF 是"错误"不是"成功零字节"：起读点恰好在文件尾时
+         * 返回 FALSE + ERROR_HANDLE_EOF（旧 SetFilePointerEx+ReadFile 是 TRUE+0）。
+         * 不翻译回去，每个恰好 64KB 整数倍大小的文件都会在校验幕被误判读失败。 */
+        if (GetLastError() != ERROR_HANDLE_EOF) return 0;
+        rd = 0;
+    }
     if (got) *got = rd;
     return 1;
 }
@@ -320,8 +507,8 @@ int xfile_ident(XFile *f, uint64_t *id)
     BY_HANDLE_FILE_INFORMATION fi;
     if (!f || !id) return 0;
     if (!GetFileInformationByHandle(f->h, &fi)) return 0;
-    *id = ((uint64_t)fi.dwVolumeSerialNumber << 32) ^
-          ((uint64_t)fi.nFileIndexHigh * 0x9E3779B97F4A7C15ULL) ^ (uint64_t)fi.nFileIndexLow;
+    *id = xfile_id_make(fi.dwVolumeSerialNumber,
+                        ((uint64_t)fi.nFileIndexHigh << 32) | fi.nFileIndexLow);
     return 1;
 }
 

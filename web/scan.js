@@ -10,6 +10,7 @@ async function startScan(mode, root) {
   const skipDup = !$("opt-dedup").checked;
   const body = root ? { mode, root } : { mode };
   body.skipDup = skipDup;
+  body.dupCache = $("opt-dupcache").checked;
   const [r, t] = await api("/api/scan", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

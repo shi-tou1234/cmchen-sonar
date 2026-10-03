@@ -227,6 +227,23 @@ static const Rule RULES[] = {
 
 #endif /* _WIN32 ------------------------------------------------------------ */
 
+/* 规则模式明解码表：掩码只防静态扫盘，匹配需要明文——旧版每路径×每规则现场 ds_unmask
+ * 一次（rules_scan_totals 对全量文件节点各跑一遍，百万文件就是千万级解码循环）。
+ * 首次匹配前一次性解到这张静态表，之后纯读。解码幂等（逐字节写相同值），HTTP 线程与
+ * 扫描线程并发首次进入最坏各解一遍，结果一致。plen 越界的条目解成空串（同旧 continue 口径）。 */
+#define NRULES ((int)(sizeof(RULES) / sizeof(RULES[0])))
+static char g_pat[NRULES][64];
+static volatile int g_pat_ready = 0;
+
+static void rules_decode_all(void)
+{
+    for (int i = 0; RULES[i].pat; i++) {
+        if (RULES[i].plen == 0 || RULES[i].plen >= sizeof g_pat[0]) { g_pat[i][0] = 0; continue; }
+        ds_unmask(RULES[i].pat, RULES[i].plen, g_pat[i], sizeof g_pat[0]);
+    }
+    g_pat_ready = 1;
+}
+
 const char *rules_tier_name(Tier t)
 {
     switch (t) { case TIER_GREEN: return "green"; case TIER_YELLOW: return "yellow"; case TIER_RED: return "red"; default: return "none"; }
@@ -308,17 +325,27 @@ Tier rules_match(const char *rel, int *match_end_out, int *rule_out)
         return TIER_NONE;
     }
     size_t plen = strlen(rel);
-    char low[1024];
-    if (plen >= sizeof(low)) {
+    if (plen >= 1024) {
         /* 超长相对路径（≥1023 字节）：截断后的段尾判定可能把"切断处"当成段边界，
          * 让被截断的段名骗到绿灯——绿灯是永久删除白名单，宁可"不归类"也不冒这个险。 */
         if (match_end_out) *match_end_out = 0;
         if (rule_out) *rule_out = -1;
         return TIER_NONE;
     }
-    size_t n = plen < sizeof(low) - 1 ? plen : sizeof(low) - 1;
-    for (size_t i = 0; i < n; i++) low[i] = (char)tolower((unsigned char)rel[i]);
-    low[n] = 0;
+    const size_t n = plen;
+    /* 小写化按需：匹配器全程只读 low（原串可安全替代）；只有真含 A-Z 才填 1KB 栈缓冲。
+     * rules_scan_totals 对全量文件跑这套，"每路径一次 1KB 填充 × 百万路径"是实打实的
+     * 内存带宽，而全小写路径（POSIX 居多）从此零拷贝。 */
+    const char *low = rel;
+    char lowbuf[1024];
+    for (size_t i = 0; i < n; i++) {
+        if (rel[i] >= 'A' && rel[i] <= 'Z') {
+            for (size_t k = 0; k < n; k++) lowbuf[k] = (char)tolower((unsigned char)rel[k]);
+            lowbuf[n] = 0;
+            low = lowbuf;
+            break;
+        }
+    }
     Tier best = TIER_NONE;
     int best_rule = -1;
     size_t best_end = 0;
@@ -329,12 +356,10 @@ Tier rules_match(const char *rel, int *match_end_out, int *rule_out)
      * 永久删除（不进回收站）的一档。以 '/' 结尾的模式（.cache/、var/cache/）自带尾边界。
      * 含单独 '*' 段的模式（例：chrome / user data / * / cache 这样逐段给）走"逐段走"的通配分支：
      * '*' 恰好吃一段，其余整段相等——用途是把浏览器缓存精确锁到缓存子目录。 */
+    if (!g_pat_ready) rules_decode_all();
     for (int i = 0; RULES[i].pat; i++) {
-        /* 模式以掩码存放（见 tools/gen_strblob.py）：逐条解到栈缓冲再匹配。
-         * 解码只是异或流，15 来条 × 每路径一次，开销可忽略。 */
-        char pat[64];
-        if (RULES[i].plen == 0 || RULES[i].plen >= sizeof pat) continue;
-        ds_unmask(RULES[i].pat, RULES[i].plen, pat, sizeof pat);
+        /* 模式首次匹配前已整表解好（见文件上部 g_pat 注释）；掩码只防静态扫盘，明文只活内存。 */
+        const char *pat = g_pat[i];
         size_t l = strlen(pat);
         if (!l) continue;
         size_t end_i = 0;
@@ -386,19 +411,53 @@ void rules_copy(int rule, RuleCopy *out)
 TierTotals rules_scan_totals(const Scanner *s)
 {
     TierTotals t = { 0, 0, 0, 0 };
-    int N = scan_node_count(s), root = scan_root(s);
-    for (int i = 0; i < N; i++) {
-        const Node *nd = scan_node(s, i);
-        if (!nd || i == root || nd->is_dir || nd->is_trunc) continue;
-        char *rel = scan_rel_path(s, i);
-        if (!rel) continue;
-        switch (rules_tier_for_path(rel)) {
-            case TIER_GREEN: t.green += nd->self; break;
-            case TIER_YELLOW: t.yellow += nd->self; break;
-            case TIER_RED: t.red += nd->self; break;
-            default: t.other += nd->self;
+    int root = scan_root(s);
+    if (root < 0) return t;
+    /* 显式栈 DFS + 增量前缀：旧版每个文件节点 scan_rel_path 一次（malloc + 沿父链爬到根，
+     * 深树还是 O(深度²) 字符搬运），百万文件就是百万次分配外加整树重爬；这里前缀串沿栈帧
+     * 逐段继承（与 scan.c dig_node 同一模式），每节点摊还 O(自己的段长)。汇总口径不变：
+     * 只统计非目录、非 truncated 节点（root 本身是目录，天然排除）。 */
+    typedef struct { int node; int next; char *prefix; } TF;
+    int cap = 64, sp = 0;
+    TF *st = (TF *)malloc((size_t)cap * sizeof(TF));
+    if (!st) return t;
+    char *rp = (char *)calloc(1, 1);   /* 根前缀 = 空串（scan_rel_path 口径） */
+    if (!rp) { free(st); return t; }
+    st[sp].node = root; st[sp].next = scan_node(s, root)->first_child; st[sp].prefix = rp; sp++;
+    while (sp > 0) {
+        TF *fr = &st[sp - 1];
+        int c = fr->next;
+        if (c < 0) { free(fr->prefix); sp--; continue; }
+        fr->next = scan_node(s, c)->next_sib;
+        const Node *nd = scan_node(s, c);
+        if (!nd) continue;
+        const char *nm = scan_name(s, c);
+        size_t pl = strlen(fr->prefix), nl = strlen(nm);
+        char *cp = (char *)malloc(pl + 1 + nl + 1);
+        if (!cp) continue;   /* 内存不够：跳这一个孩子（同旧版 rel=NULL 就 continue 的口径） */
+        memcpy(cp, fr->prefix, pl);
+        if (pl) cp[pl] = '/';   /* 根的直接孩子继承空前缀，不带分隔符（同 scan_rel_path） */
+        memcpy(cp + pl + (pl ? 1 : 0), nm, nl + 1);
+        if (!nd->is_dir && !nd->is_trunc) {
+            switch (rules_tier_for_path(cp)) {
+                case TIER_GREEN: t.green += nd->self; break;
+                case TIER_YELLOW: t.yellow += nd->self; break;
+                case TIER_RED: t.red += nd->self; break;
+                default: t.other += nd->self; break;
+            }
         }
-        free(rel);
+        if (nd->first_child >= 0) {
+            if (sp >= cap) {
+                int nc = cap * 2;
+                TF *np = (TF *)realloc(st, (size_t)nc * sizeof(TF));
+                if (!np) { free(cp); continue; }   /* 扩不动：这孩子的子树不下（宁缺毋滥） */
+                st = np; cap = nc;                 /* np 之后本圈不再碰 fr，栈帧指针循环顶重取 */
+            }
+            st[sp].node = c; st[sp].next = nd->first_child; st[sp].prefix = cp; sp++;
+        } else {
+            free(cp);
+        }
     }
+    free(st);
     return t;
 }

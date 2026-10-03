@@ -12,6 +12,10 @@ typedef struct Node Node;
 struct Node {
     uint64_t size;      /* 子树总大小（文件节点=self） */
     uint64_t self;      /* 文件自身大小；目录为 0 */
+    uint64_t fid;       /* 文件识别键（xfile_id_make(卷序列号, 卷内索引)）；0=未知。
+                         * 枚举时顺手拿到，去重第一幕靠它免开文件剔硬链接。 */
+    uint64_t mtime;     /* 最后写入时间（枚举时顺手拿到）；与 (fid, self) 构成去重缓存的
+                         * "文件没变"指纹。目录恒 0。 */
     int parent;         /* 父节点索引，根= -1 */
     int first_child;    /* 首个子节点索引，无= -1 */
     int next_sib;       /* 兄弟链表，无= -1 */
