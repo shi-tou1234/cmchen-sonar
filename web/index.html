@@ -71,8 +71,8 @@
       <button id="custom-go" class="primary-btn">扫这个文件夹</button>
     </div>
     <label class="chk"><input type="checkbox" id="opt-dedup" checked> 同时找重复文件（要读文件内容，整盘时较慢）</label>
-    <label class="chk"><input type="checkbox" id="opt-dupcache"> 重复查找结果缓存（第二次扫描起，磁盘几乎不动）</label>
-    <p class="muted">勾选后会把文件的匿名指纹（标识号、大小、修改时间、变更时间、内容哈希——<b>不含路径和文件名</b>）存到程序数据旁的 cmchen-sonar-cache 文件夹。第二次起只要指纹没变就沿用上次的哈希、<b>连文件都不再读</b>——改过的文件照读不误，所以这是"信指纹"：要每轮都当场重读一遍，设 <code>DS_DUP_CACHE_VERIFY=1</code>。取消勾选即停用，删掉该文件夹即彻底丢弃。默认不勾、什么都不留。</p>
+    <label class="chk"><input type="checkbox" id="opt-dupcache"> 重复查找结果缓存（第二次找重复快很多）</label>
+    <p class="muted">文件没变就直接用上次的结果，不再重读一遍；改过的文件照读不误。只记文件编号、大小、时间和内容指纹，<b>不含路径和文件名</b>。缓存放在 <code>%LOCALAPPDATA%\cmchen-sonar-cache</code>（地址栏粘贴这串就能打开）；取消勾选即停用，删掉它即彻底丢掉。</p>
   </section>
 
   <!-- 扫描舞台 -->
