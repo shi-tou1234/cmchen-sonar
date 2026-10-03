@@ -6,13 +6,13 @@
 
 | 要什么 | 打开 |
 |---|---|
-| 演示稿（可编辑 PPTX，含动画 + 逐页备注） | [`exports/sonar_defense_20261002_230907.pptx`](exports/sonar_defense_20261002_230907.pptx) |
+| 演示稿（可编辑 PPTX，含动画 + 逐页备注） | [`exports/sonar_defense_20261003_090539.pptx`](exports/sonar_defense_20261003_090539.pptx) |
 | 打印 / 预览 PDF | [`exports/sonar_defense_19_slides_20261002_preview.pdf`](exports/sonar_defense_19_slides_20261002_preview.pdf) |
 | **每页截图（19 张 PNG，1920×1080）** | [`exports/slides_png/`](exports/slides_png/) |
 | 一眼看全套（19 页拼图） | [`exports/sonar_defense_19页总览.png`](exports/sonar_defense_19页总览.png) |
 | 逐页口播备注 | [`notes/`](notes/) |
 
-改版过程中的中间稿已按收尾要求清理，`exports/` 只留最新一版（230907）；迭代过程与每版差异见 [`迭代时间轴.md`](迭代时间轴.md)。
+改版过程中的中间稿已按收尾要求清理，`exports/` 只留最新一版（090539，界面截图已随程序 v2.3.3 重制）；迭代过程与每版差异见 [`迭代时间轴.md`](迭代时间轴.md)。
 
 ## 19 页结构
 

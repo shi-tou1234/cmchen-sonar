@@ -15,7 +15,6 @@ JOBS = [
     ("02_tiers.png",    "app_tiers.png",    (330, 120, 1300, 1000), 1200),
     ("03_treemap.png",  "app_treemap.png",  (330, 120, 1300, 1000), 1200),
     ("04_dups.png",     "app_dups.png",     (330, 120, 1300, 1000), 1100),
-    ("06_arch.png",     "app_arch.png",     (325, 110, 1105, 965), 1000),
 ]
 
 for src, out, (l, t, r, b), w in JOBS:

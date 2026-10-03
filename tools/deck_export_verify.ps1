@@ -2,7 +2,7 @@
 # Do NOT taskkill POWERPNT first (a killed instance makes the next COM call return null).
 # Keep this file ASCII-only: PowerShell 5.1 reads BOM-less files as ANSI and breaks on CJK.
 $ErrorActionPreference = "Stop"
-$pptx = (Resolve-Path "D:\项目\作业\数据结构设计\projects\sonar_defense_20261002\exports\sonar_defense_20261002_230907.pptx").Path
+$pptx = (Resolve-Path "D:\项目\作业\数据结构设计\projects\sonar_defense_20261002\exports\sonar_defense_20261003_090539.pptx").Path
 $dir  = Split-Path $pptx
 $pdf  = Join-Path $dir "sonar_defense_19_slides_20261002_preview.pdf"
 $png  = Join-Path $dir "slides_png"
