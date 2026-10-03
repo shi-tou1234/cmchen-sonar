@@ -320,8 +320,10 @@ typedef struct {
 } DupCtx;
 
 /* 节点 → 只读句柄：rel 路径拼到根上，走平台层打开（占用/不存在返回 NULL）。
- * seq=1 给"确定从头读到尾"的第二幕用（顺序预读提示）；头尾抽样的第一幕不能给。 */
-static XFile *open_node(const DupCtx *c, int node, int seq)
+ * 曾经第二幕试过"顺序预读提示"（FILE_FLAG_SEQUENTIAL_SCAN）：本机实测第二幕磁盘
+ * 忙碌占空比冲到 ~98%（初筛才 40%），看着吓人；撤掉后吞吐基本不变（缓存管理器对
+ * 连续读本来就会自启预读），"温和"优先。 */
+static XFile *open_node(const DupCtx *c, int node)
 {
     const Scanner *s = c->s;
     int ci = c->cand_idx ? c->cand_idx[node] : -1;
@@ -338,7 +340,7 @@ static XFile *open_node(const DupCtx *c, int node, int seq)
     if (owned) free(owned);
     if (!full) return NULL;
     xatomic_inc32(&g_opens);
-    XFile *f = seq ? xfile_open_ro_seq(full) : xfile_open_ro(full);
+    XFile *f = xfile_open_ro(full);
     free(full);
     if (f && xfile_is_offline(f)) {
         /* 云占位符/离线/重解析点：打开不下载，ReadFile 才联网——去重绝不替用户
@@ -368,7 +370,7 @@ static int pass1_hash(const DupCtx *c, int node, uint64_t *out_h,
         dcache_record(nd, *out_h, *out_settled);   /* 拷回本次记录集，收尾随树自剪 */
         return 1;            /* 三个指纹没变：第一幕连文件都不开 */
     }
-    XFile *f = open_node(c, node, 0);
+    XFile *f = open_node(c, node);
     if (!f) return 0;
     if (!*out_id && !xfile_ident(f, out_id)) *out_id = 0;
     unsigned char buf[SAMPLE_BYTES * 2 + 1];
@@ -421,7 +423,7 @@ static void scratch_free(FullScratch *sc)
 static int full_hash(const DupCtx *c, int node, uint64_t *out, uint64_t *idkey, FullScratch *sc)
 {
     uint64_t want = scan_node(c->s, node)->self;   /* 扫描时记录的大小：必须读满才算完整 */
-    XFile *f = open_node(c, node, 1);   /* 从头读到尾：吃顺序预读提示 */
+    XFile *f = open_node(c, node);
     if (!f) return 0;
     if (idkey) {
         uint64_t nid = scan_node(c->s, node)->fid;

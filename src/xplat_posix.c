@@ -310,13 +310,6 @@ XFile *xfile_open_ro(const char *u8)
     return f;
 }
 
-XFile *xfile_open_ro_seq(const char *u8)
-{
-    /* POSIX 侧没有等价的顺序预读提示（readahead 是显式调用不是打开标志），
-     * 与 open_ro 同实现；Windows 侧才真正多给 FILE_FLAG_SEQUENTIAL_SCAN。 */
-    return xfile_open_ro(u8);
-}
-
 int xfile_pread(XFile *f, uint64_t off, void *buf, size_t n, size_t *got)
 {
     if (!f) return 0;

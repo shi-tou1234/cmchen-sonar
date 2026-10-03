@@ -82,7 +82,6 @@ int xrename_replace(const char *from_u8, const char *to_u8);
 
 typedef struct XFile XFile;
 XFile *xfile_open_ro(const char *u8);     /* 打不开（占用/不存在）返回 NULL */
-XFile *xfile_open_ro_seq(const char *u8); /* 同上 + 顺序预读提示（仅 Windows 有实效），给"确定从头读到尾"的打开用 */
 int    xfile_pread(XFile *f, uint64_t off, void *buf, size_t n, size_t *got); /* 1=成功，got 可为 0=EOF */
 int    xfile_ident(XFile *f, uint64_t *id); /* 卷+文件索引 / dev+ino —— 硬链接识别 */
 /* 1 = 这文件"读它要联网、或读到的不是它自己"（云占位符/离线/虚拟/重解析点）：

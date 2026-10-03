@@ -460,25 +460,6 @@ XFile *xfile_open_ro(const char *u8)
     return f;
 }
 
-XFile *xfile_open_ro_seq(const char *u8)
-{
-    /* 与 open_ro 同一口径，外加顺序预读提示：校验幕从头读到尾，缓存管理器按
-     * 大粒度预读。只给"确定顺序全读"的打开用——头尾随机抽样的第一幕用它会
-     * 反向触发无谓预读。 */
-    wchar_t *w = fs_to_extended(u8);
-    if (!w) return NULL;
-    HANDLE h = CreateFileW(w, GENERIC_READ,
-                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           NULL, OPEN_EXISTING,
-                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-    free(w);
-    if (h == INVALID_HANDLE_VALUE) return NULL;
-    XFile *f = (XFile *)malloc(sizeof(XFile));
-    if (!f) { CloseHandle(h); return NULL; }
-    f->h = h;
-    return f;
-}
-
 int xfile_pread(XFile *f, uint64_t off, void *buf, size_t n, size_t *got)
 {
     if (!f) return 0;
