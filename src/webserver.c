@@ -36,6 +36,10 @@
 
 #define MAX_HEADER (16 * 1024)
 #define MAX_BODY (1024 * 1024)
+/* 单个请求的绝对处理期限（连接建立到读完头+体）：每字节重置的 IO 超时挡不住
+ * 滴灌（每 29s 发 1 字节可无限拖住单线程主循环，再诱发"心跳丢失→进程自杀"，
+ * P0-6），期限一到立刻放弃本次请求。 */
+#define REQUEST_DEADLINE_MS (10u * 1000u)
 #define TOPK 20
 #define TIER_MAX_ITEMS 50
 #define DUP_MAX_ITEMS 50
@@ -593,6 +597,9 @@ static unsigned char g_token_hash[32];
 static char g_token_hash_hex[65];
 static int g_token_set;
 static char g_token_raw[33];   /* 仅启动阶段使用；导航完成后清零 */
+static int g_bootstrap_spent;  /* 引导码一次性（P1-4）：/?t= 的首次成功导航即作废。
+                                * cookie 已在那次响应里种下，后续全走 cookie/头——
+                                * 启动 URL 从此不再是长期活凭据（History/书签里的 ?t= 失效）。 */
 
 static int token_generate(void)
 {
@@ -672,7 +679,7 @@ static const char *header_line(const char *hdr, const char *name, size_t *vlen)
     return NULL;
 }
 
-static int token_ok(const char *hdr, const char *query)
+static int token_ok(const char *hdr, const char *query, const char *path)
 {
     /* Cookie: ds_token=…；从 Cookie 里精确挑出键名（不是全块子串搜索） */
     size_t clen = 0;
@@ -707,7 +714,14 @@ static int token_ok(const char *hdr, const char *query)
                 char b[33];
                 memcpy(b, t, 32);
                 b[32] = 0;
-                if (token_ok_raw(b, 32)) return 1;
+                if (token_ok_raw(b, 32)) {
+                    /* 引导码一次性（P1-4）："/ 这次导航"成功后即作废——那一次响应种下了
+                     * HttpOnly cookie，页面后续请求全走 cookie。API 直挂 ?t= 的用法
+                     * （验收脚本）不受影响：cookie/头通道照常。 */
+                    if (g_bootstrap_spent) return 0;
+                    if (path && !strcmp(path, "/")) g_bootstrap_spent = 1;
+                    return 1;
+                }
             }
         }
     }
@@ -783,14 +797,28 @@ static void cleanup_run_state(void)
     }
 }
 
+/* 释放扫描结果的安全闸：删除线程可能正无锁读扫描树（fill_holders 的"是谁占着它"，
+ * 读点在 trash_thread 里、不持 g_srv.lock），它活着就绝不 free。
+ * 先在锁外等它收尾（与停机清理同款 60s 上限），等不到就整轮跳过释放——
+ * 结果漏到进程退出由 OS 回收，好过在活动线程脚下 free（N3，2026-10-05 审查）。
+ * 新扫描进不来（start_scan 对 g_trash_alive 回 423），所以这份"漏"不会失控增长。 */
+static void results_release_if_safe(void)
+{
+    for (int i = 0; i < 600 && xatomic_load32(&g_trash_alive); i++) xsleep_ms(100);
+    if (xatomic_load32(&g_trash_alive) != 0) return;
+    xmutex_lock(&g_srv.lock);
+    free_results_locked();
+    xmutex_unlock(&g_srv.lock);
+}
+
 /* 停止/停机：把半成品结果就地清掉、状态回 idle。全程锁内完成——并发读者要么看到
  * 旧的完整状态、要么看到干净的 idle，看不到半截（pending_cache 是还没移交的报告，
  * 还没进 g_srv，得由这里顺手放掉）。 */
 static void scan_abort(SB *pending_cache)
 {
-    xmutex_lock(&g_srv.lock);
     if (pending_cache) { free(pending_cache->buf); pending_cache->buf = NULL; }
-    free_results_locked();
+    results_release_if_safe();
+    xmutex_lock(&g_srv.lock);
     snprintf(g_srv.phase, sizeof g_srv.phase, "idle");
     g_srv.error[0] = 0;
     g_srv.cur[0] = 0;
@@ -800,23 +828,29 @@ static void scan_abort(SB *pending_cache)
 }
 
 /* 发布 ready（或在停止要求下放弃）。报告构建 + 存快照要花几秒，用户可能在这中间点了
- * 停止——发布前在锁内再看一眼，绝不把人家已经放弃的结果又端出来。 */
+ * 停止——发布前在锁内再看一眼，绝不把人家已经放弃的结果又端出来。
+ * 释放顺序有讲究：必须趁 scanning 仍为 1 时释放（CAS 挡住新扫描），释放完才把
+ * scanning 归零——反过来先归零再释放，新旧扫描线程会在结果数组上赛跑。 */
 static void publish_finish(SB *cache)
 {
     xmutex_lock(&g_srv.lock);
-    if (g_srv.stop_req) {
+    int stopped = (g_srv.stop_req != 0);
+    xmutex_unlock(&g_srv.lock);
+    if (stopped) {
         free(cache->buf);
-        free_results_locked();
+        results_release_if_safe();   /* 过删除线程安全闸（N3）；新扫描此刻进不来 */
+    }
+    xmutex_lock(&g_srv.lock);
+    if (stopped) {
         snprintf(g_srv.phase, sizeof g_srv.phase, "idle");
         g_srv.error[0] = 0;
-        g_srv.scanning = 0;
     } else {
         g_srv.report_cache = cache->buf;   /* 所有权移交；失败(NULL)时 /api/report 回 409 */
         snprintf(g_srv.phase, sizeof g_srv.phase, "ready");
-        g_srv.scanning = 0;
         g_srv.cur[0] = 0;
         g_srv.recent[0] = 0;
     }
+    g_srv.scanning = 0;
     xmutex_unlock(&g_srv.lock);
 }
 
@@ -936,15 +970,30 @@ static void *scan_thread(void *arg)
             return NULL;
         }
         xmutex_lock(&g_srv.lock);
+        int slots_ok = 1;
         if (g_srv.nscanners >= g_srv.scan_cap) {
+            /* 三张平行数组必须同进退：部分成功就提交会让 cap 与真实容量错位，
+             * 下一行写入就是堆越界（P0-5，2026-10-05 审查）。全成功才落地。 */
             int nc = g_srv.scan_cap ? g_srv.scan_cap * 2 : 8;
             Scanner **ps = (Scanner **)realloc(g_srv.scanners, (size_t)nc * sizeof(Scanner *));
             DupGroup **pd = (DupGroup **)realloc(g_srv.dups, (size_t)nc * sizeof(DupGroup *));
             int *pn = (int *)realloc(g_srv.ndups, (size_t)nc * sizeof(int));
-            if (ps) g_srv.scanners = ps;
-            if (pd) g_srv.dups = pd;
-            if (pn) g_srv.ndups = pn;
-            g_srv.scan_cap = nc;
+            if (ps && pd && pn) {
+                g_srv.scanners = ps;
+                g_srv.dups = pd;
+                g_srv.ndups = pn;
+                g_srv.scan_cap = nc;
+            } else {
+                free(ps); free(pd); free(pn);   /* 失败侧旧指针原样保留（未提交） */
+                slots_ok = 0;
+            }
+        }
+        if (!slots_ok) {   /* 同 scan_begin OOM 的收尾口径：报错、清扫描、状态回正 */
+            xmutex_unlock(&g_srv.lock);
+            scan_free(s);
+            status_set("error", "result slot array OOM");
+            xmutex_lock(&g_srv.lock); g_srv.scanning = 0; xmutex_unlock(&g_srv.lock);
+            return NULL;
         }
         g_srv.scanners[g_srv.nscanners] = s;
         g_srv.dups[g_srv.nscanners] = NULL;
@@ -1086,7 +1135,8 @@ static int cmp_topent(const void *a, const void *b)
 typedef struct TG {
     char *key;              /* 组绝对路径 = 根 + rel 前缀（到命中模式结束处） */
     uint64_t size, files;
-    struct TG *next;
+    struct TG *next;        /* 插入序链：检出"同尺寸并列"时的稳定次序，必须保留 */
+    struct TG *hnext;       /* 哈希桶链（查找用；见 tg_find/tg_insert） */
 } TG;
 
 /* 节点绝对路径：scan_full_path 首段是根名，换成交易用 abspath 前缀（malloc，调用方 free） */
@@ -1135,10 +1185,60 @@ typedef struct TC {
     int rule;
     uint64_t size, files;
     int places;
-    TG *groups;
+    TG *groups;             /* 插入序链（发射次序的来源） */
     int ngroups;
+    TG **buckets;           /* 锚点查找哈希索引：链地址法，敞口重哈希；
+                             * 旧版每文件沿 groups 链 strcmp，同规则锚点多时是 O(文件×锚点) */
+    unsigned nbuckets, nused;
     struct TC *next;
 } TC;
+
+/* FNV-1a 32：锚点 key 的哈希（查找不是安全面，够用就好） */
+static unsigned tg_hash(const char *s2)
+{
+    unsigned h = 2166136261u;
+    for (; *s2; s2++) { h ^= (unsigned char)*s2; h *= 16777619u; }
+    return h;
+}
+
+static TG *tg_find(TC *cat, const char *key)
+{
+    if (!cat->buckets) return NULL;
+    unsigned i = tg_hash(key) & (cat->nbuckets - 1);
+    for (TG *g = cat->buckets[i]; g; g = g->hnext)
+        if (strcmp(g->key, key) == 0) return g;
+    return NULL;
+}
+
+/* 取走 key 所有权建组；NULL=内存不足（调用方按旧口径 free(key) 并放弃这处锚点） */
+static TG *tg_insert(TC *cat, char *key)
+{
+    if (cat->nused >= cat->nbuckets) {
+        unsigned nb = cat->nbuckets ? cat->nbuckets * 2 : 16;
+        TG **nbuf = (TG **)calloc(nb, sizeof(TG *));
+        if (!nbuf) return NULL;
+        for (TG *g = cat->groups; g; g = g->next) {
+            unsigned i = tg_hash(g->key) & (nb - 1);
+            g->hnext = nbuf[i];
+            nbuf[i] = g;
+        }
+        free(cat->buckets);
+        cat->buckets = nbuf;
+        cat->nbuckets = nb;
+    }
+    TG *g = (TG *)calloc(1, sizeof(TG));
+    if (!g) return NULL;
+    g->key = key;
+    g->next = cat->groups;                 /* 头插：与旧实现同序（同尺寸并列的稳定次序靠它） */
+    cat->groups = g;
+    unsigned i = tg_hash(key) & (cat->nbuckets - 1);
+    g->hnext = cat->buckets[i];
+    cat->buckets[i] = g;
+    cat->nused++;
+    cat->ngroups++;
+    cat->places++;
+    return g;
+}
 
 /* 人类可读大小（"1.2 GB"），给动态文案用 */
 static void human_size(uint64_t n, char *buf, size_t bufsz)
@@ -1174,60 +1274,91 @@ static void emit_tiers_locked(SB *out, uint64_t *recycle_bytes, uint64_t *recycl
 {
     TierTotals tot = { 0, 0, 0, 0 };
     TC *cats[3] = { NULL, NULL, NULL };
+    /* 2026-10-05 审查重写（报告构建热点，P1-4）：旧版对每个文件节点 scan_rel_path
+     * （malloc + 爬父链重建整条路径）+ 全量链表 strcmp 找锚点组；百万文件是百万次分配
+     * 加平方级串比较。现在改成"增量前缀 DFS"（与 rules_scan_totals / dig_node 同一模式）：
+     * rel 串沿栈帧逐段继承、每节点摊还 O(自己段长)，锚点组挂哈希索引（tg_find/tg_insert）。
+     * 输出次序口径不变：TC 检出与 TG 插入都保持旧链表语义（同尺寸并列按先见次序）。 */
+    typedef struct { int node; int next; char *prefix; } TFr;
     for (int r = 0; r < g_srv.nscanners; r++) {
         const Scanner *s = g_srv.scanners[r];
-        int N = scan_node_count(s), root = scan_root(s);
-        for (int i = 0; i < N; i++) {
-            const Node *nd = scan_node(s, i);
-            if (!nd || i == root || nd->is_dir || nd->is_trunc) continue;
-            char *rel = scan_rel_path(s, i);
-            if (!rel) continue;
-            if (recycle_bytes && ci_contains(rel, "$recycle.bin")) {
-                *recycle_bytes += nd->self;
-                if (recycle_files) (*recycle_files)++;
-            }
-            int mend = 0, rule = -1;
-            Tier t = rules_match(rel, &mend, &rule);
-            if (t == TIER_NONE) { tot.other += nd->self; free(rel); continue; }
-            if (t == TIER_GREEN) tot.green += nd->self;
-            else if (t == TIER_YELLOW) tot.yellow += nd->self;
-            else tot.red += nd->self;
-            int bucket = t == TIER_GREEN ? 0 : t == TIER_YELLOW ? 1 : 2;
-            TC *cat = NULL;
-            for (TC *c = cats[bucket]; c; c = c->next)
-                if (c->rule == rule) { cat = c; break; }
-            if (!cat) {
-                cat = (TC *)calloc(1, sizeof(TC));
-                if (!cat) { free(rel); continue; }
-                cat->rule = rule;
-                cat->next = cats[bucket];
-                cats[bucket] = cat;
-            }
-            size_t alen = strlen(scan_abspath(s));
-            char *key = (char *)malloc(alen + 1 + (size_t)mend + 1);
-            TG *hit = NULL;
-            if (key) {
-                memcpy(key, scan_abspath(s), alen);
-                key[alen] = '/';
-                memcpy(key + alen + 1, rel, (size_t)mend);
-                key[alen + 1 + mend] = 0;
-                for (TG *g = cat->groups; g; g = g->next)
-                    if (strcmp(g->key, key) == 0) { hit = g; break; }
-                if (!hit) {
-                    hit = (TG *)calloc(1, sizeof(TG));
-                    if (hit) {
-                        hit->key = key;
-                        hit->next = cat->groups;
-                        cat->groups = hit;
-                        cat->ngroups++;
-                        cat->places++;
-                        key = NULL;
+        int root = scan_root(s);
+        if (root < 0) continue;
+        int cap = 64, sp = 0;
+        TFr *st = (TFr *)malloc((size_t)cap * sizeof(TFr));
+        char *rp = (char *)calloc(1, 1);   /* 根前缀 = 空串（scan_rel_path 口径） */
+        if (!st || !rp) { free(st); free(rp); continue; }
+        st[sp].node = root; st[sp].next = scan_node(s, root)->first_child; st[sp].prefix = rp; sp++;
+        while (sp > 0) {
+            TFr *fr = &st[sp - 1];
+            int c = fr->next;
+            if (c < 0) { free(fr->prefix); sp--; continue; }
+            fr->next = scan_node(s, c)->next_sib;
+            const Node *nd = scan_node(s, c);
+            if (!nd) continue;
+            const char *nm = scan_name(s, c);
+            size_t pl = strlen(fr->prefix), nl = strlen(nm);
+            char *cp = (char *)malloc(pl + 1 + nl + 1);
+            if (!cp) continue;
+            memcpy(cp, fr->prefix, pl);
+            if (pl) cp[pl] = '/';
+            memcpy(cp + pl + (pl ? 1 : 0), nm, nl + 1);
+            if (!nd->is_dir && !nd->is_trunc) {
+                if (recycle_bytes && ci_contains(cp, "$recycle.bin")) {
+                    *recycle_bytes += nd->self;
+                    if (recycle_files) (*recycle_files)++;
+                }
+                int mend = 0, rule = -1;
+                Tier t = rules_match(cp, &mend, &rule);
+                if (t == TIER_NONE) {
+                    tot.other += nd->self;
+                } else {
+                    if (t == TIER_GREEN) tot.green += nd->self;
+                    else if (t == TIER_YELLOW) tot.yellow += nd->self;
+                    else tot.red += nd->self;
+                    int bucket = t == TIER_GREEN ? 0 : t == TIER_YELLOW ? 1 : 2;
+                    TC *cat = NULL;
+                    for (TC *cc = cats[bucket]; cc; cc = cc->next)
+                        if (cc->rule == rule) { cat = cc; break; }
+                    if (!cat) {
+                        cat = (TC *)calloc(1, sizeof(TC));
+                        if (cat) {
+                            cat->rule = rule;
+                            cat->next = cats[bucket];
+                            cats[bucket] = cat;
+                        }
                     }
-                } else free(key);
+                    if (cat) {
+                        size_t alen = strlen(scan_abspath(s));
+                        char *key = (char *)malloc(alen + 1 + (size_t)mend + 1);
+                        TG *hit = NULL;
+                        if (key) {
+                            memcpy(key, scan_abspath(s), alen);
+                            key[alen] = '/';
+                            memcpy(key + alen + 1, cp, (size_t)mend);
+                            key[alen + 1 + mend] = 0;
+                            hit = tg_find(cat, key);
+                            if (!hit) hit = tg_insert(cat, key);
+                            if (hit) key = NULL;   /* 组接管所有权 */
+                            free(key);
+                        }
+                        if (hit) { hit->size += nd->self; hit->files++; cat->size += nd->self; cat->files++; }
+                    }
+                }
             }
-            if (hit) { hit->size += nd->self; hit->files++; cat->size += nd->self; cat->files++; }
-            free(rel);
+            if (nd->first_child >= 0) {
+                if (sp >= cap) {
+                    int nc = cap * 2;
+                    TFr *np = (TFr *)realloc(st, (size_t)nc * sizeof(TFr));
+                    if (!np) { free(cp); continue; }   /* 扩不动：这孩子的子树不下（宁缺勿滥） */
+                    st = np; cap = nc;
+                }
+                st[sp].node = c; st[sp].next = nd->first_child; st[sp].prefix = cp; sp++;
+            } else {
+                free(cp);
+            }
         }
+        free(st);
     }
     char num[80], hbuf[48], pbuf[512], what[1400];
     sb_add(out, "\"tiers\":{\"green\":{\"total\":");
@@ -1312,6 +1443,7 @@ static void emit_tiers_locked(SB *out, uint64_t *recycle_bytes, uint64_t *recycl
             sb_add(out, num);
             if (bestprev) bestprev->next = best->next;
             else cats[bucket] = best->next;
+            free(best->buckets);
             free(best);
         }
     }
@@ -1323,27 +1455,52 @@ static void send_json_sb(xsock c, int code, SB *sb);   /* 定义在下方 */
 static int under_scanned_root(const char *path_utf8, int allow_root);   /* 定义在下方 */
 static int find_node_by_abs(const Scanner *s, const char *abs_utf8, int *out_node);   /* 定义在下方 */
 
-/* 这个路径在扫描树里属于哪一档灯（找不到节点就返回 TIER_NONE）。
- * 永久删除的白名单判定用它——"可不可删"必须由扫描结果说了算，不能信前端传来的东西。 */
-static int tier_of_path(const char *path_utf8)
+/* 永久删除的绿灯判定（P1-5 收敛版）：必须在扫描树里、判成绿灯，且通过规则层的
+ * "出身特征"闸——裸段名绿灯（用户自己的 temp/npm-cache 目录）不再开放永久删除，
+ * 只许走回收站。abs 应传真实路径解析后的结果（见 delete_gate_ok）。 */
+static int purge_green_check(const char *path_utf8)
 {
-    /* 必须先绝对化：树里的路径是绝对路径，拿 "build/x" 这种相对路径来比一定比不中
-     * （表现就是"明明是绿灯却说不属于绿灯"）。 */
     char *abs = abs_path(path_utf8);
-    if (!abs) return TIER_NONE;
-    int tier = TIER_NONE;
-    for (int r = 0; r < g_srv.nscanners; r++) {
+    if (!abs) return 0;
+    int ok = 0;
+    for (int r = 0; r < g_srv.nscanners && !ok; r++) {
         int node = -1;
         if (!find_node_by_abs(g_srv.scanners[r], abs, &node)) continue;
         char *rel = scan_rel_path(g_srv.scanners[r], node);
         if (rel) {
-            tier = (int)rules_tier_for_path(rel);
+            int rule = -1;
+            Tier t = rules_match(rel, NULL, &rule);
+            ok = (t == TIER_GREEN) && rules_purge_green_ok(rule, rel);
             free(rel);
         }
         break;
     }
     free(abs);
-    return tier;
+    return ok;
+}
+
+/* 删除类端点（/api/trash、/api/trash-idle、/api/purge）的统一授权闸（P0-7 合并修）：
+ * ① 真实路径解析——junction/符号链接全部解析到最终落点，词法前缀骗不过它；
+ * ② 真实落点必须落在本次扫描根内。
+ * 解析失败（路径不存在/异种 FS）回退词法判定：不存在的路径会流到删除作业里得到
+ * "gone"的温和回执（验收 11g 依赖），存在却解析不了的路径本来也删不动。
+ * 成功时把真实路径交还调用方（*out_real，malloc，调用方 free；可传 NULL）。 */
+static int delete_gate_ok(const char *path_utf8, char **out_real)
+{
+    if (out_real) *out_real = NULL;
+    char *abs = abs_path(path_utf8);
+    if (!abs) return 0;
+    char *real = xrealpath_utf8(abs);
+    int ok = 0;
+    if (real) {
+        ok = under_scanned_root(real, 0);
+        if (ok && out_real) *out_real = real;
+        else free(real);
+    } else {
+        ok = under_scanned_root(abs, 0);   /* 词法回退（路径不存在 → 删除作业会回 gone） */
+    }
+    free(abs);
+    return ok;
 }
 
 /* 在已扫描树中按绝对路径定位节点（逐段大小写不敏感下行） */
@@ -1862,6 +2019,7 @@ static void report_build_locked(SB *out)
                     if (want_dir == 0) tf[ntf++] = e; else td[ntd++] = e;
                 }
             }
+            free(heap);   /* 堆数组本体逐 scanner 归还（path 指针已随 sorted 移交 tf/td，见下方 free） */
         }
         qsort(tf, (size_t)ntf, sizeof(TopEnt), cmp_topent);
         qsort(td, (size_t)ntd, sizeof(TopEnt), cmp_topent);
@@ -2285,10 +2443,16 @@ int web_serve(int port, const char *autostart_root_utf8)
         {
             time_t ls = (time_t)xatomic_load32(&g_srv.last_seen);
             if (ls != 0 && time(NULL) - ls > 60) { /* 心跳消失 60 秒=页面已关闭 */
-                status_set("idle", NULL);
-                cleanup_run_state();
-            puts("CLEANUP heartbeat lost, cleaned and exited"); fflush(stdout);
-                return 0;
+                /* 忙时不自杀（P0-6）：扫描/去重/删除作业没收尾就退出，会把进行中的
+                 * 活儿连同页面一起带走；最小化窗口的定时器节流（隐藏页 5 分钟后降到
+                 * 1 次/分）恰好能踩到 60 秒线——"程序自己退出了"就是这么来的。
+                 * 忙时跳过，等活儿干完回到空闲，下一轮循环再送走真正的孤儿服务。 */
+                if (!xatomic_load32(&g_srv.scanning) && !web_job_busy()) {
+                    status_set("idle", NULL);
+                    cleanup_run_state();
+                    puts("CLEANUP heartbeat lost, cleaned and exited"); fflush(stdout);
+                    return 0;
+                }
             }
             last_seen_snapshot = ls;
         }
@@ -2300,12 +2464,14 @@ int web_serve(int port, const char *autostart_root_utf8)
         xsock cs = accept(ls, NULL, NULL);
         if (cs == XSOCK_INVALID) continue;
         xnet_set_io_timeout(cs, 30000);
+        uint64_t req_t0 = xtick_ms();   /* 本请求的绝对期限起点（REQUEST_DEADLINE_MS） */
 
         char hdr[MAX_HEADER + 1];
         size_t hgot = 0, hlen = 0, clen = 0;
         int okreq = -1;
         char *body = NULL;
         for (;;) {
+            if (xtick_ms() - req_t0 > REQUEST_DEADLINE_MS) break;   /* 滴灌喂不进 deadline */
             if (hgot >= MAX_HEADER) break;
             int r = xnet_recv(cs, hdr + hgot, (size_t)(MAX_HEADER - hgot));
             if (r <= 0) break;
@@ -2362,7 +2528,7 @@ int web_serve(int port, const char *autostart_root_utf8)
                 }
                 /* 闸门二：全部请求（含静态资源）必须带 token —— 没有令牌连 app.js/style.css 都拿不到，
                  * 别人无法通过网页链接白拿界面代码 */
-                if (!token_ok(hdr, query)) {
+                if (!token_ok(hdr, query, path)) {
                     if (!strcmp(path, "/")) {
                         static const char *DENY =
                             "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
@@ -2517,7 +2683,7 @@ int web_serve(int port, const char *autostart_root_utf8)
                     } else if (strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0) {
                         sb_add(&out, "{\"code\":\"noready\",\"error\":\"还没有完成的扫描结果，先扫一次再删\"}");
                         send_json_sb(cs, 409, &out);
-                    } else if (!under_scanned_root(pathj, 0)) {
+                    } else if (!delete_gate_ok(pathj, NULL)) {
                         sb_add(&out, "{\"code\":\"outside\",\"error\":\"这个路径不在本次扫描范围内，出于安全考虑不处理\"}");
                         send_json_sb(cs, 400, &out);
                     } else if (!trash_submit(0, pathj)) {
@@ -2544,7 +2710,7 @@ int web_serve(int port, const char *autostart_root_utf8)
                     } else if (strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0) {
                         sb_add(&out, "{\"code\":\"noready\",\"error\":\"先扫一次再清理\"}");
                         send_json_sb(cs, 409, &out);
-                    } else if (!under_scanned_root(pathj, 0)) {
+                    } else if (!delete_gate_ok(pathj, NULL)) {
                         sb_add(&out, "{\"code\":\"outside\",\"error\":\"这个路径不在本次扫描范围内\"}");
                         send_json_sb(cs, 400, &out);
                     } else if (!trash_submit(1, pathj)) {
@@ -2557,9 +2723,11 @@ int web_serve(int port, const char *autostart_root_utf8)
                     free(pathj);
                 } else if (!strcmp(path, "/api/purge") && is_post) {
                     /* 永久删除：唯一一条不进回收站的路，用户要求只在"绿灯项"上开放。
-                     * 白名单在服务端算（tier_of_path）——前端藏按钮只是礼貌，
+                     * 授权走 delete_gate_ok（真实路径解析 + 扫描根内），绿灯判定走
+                     * purge_green_check（扫描树 + 规则层出身闸）——前端藏按钮只是礼貌，
                      * 真正的闸门必须在这儿，否则任何拿到令牌的人都能提一个任意路径来永久删。 */
                     char *pathj = json_get_string(body, "path");
+                    char *realp = NULL;
                     SB out; out.buf = NULL; out.len = out.cap = 0;
                     if (!pathj || !pathj[0]) {
                         sb_add(&out, "{\"code\":\"badpath\",\"error\":\"没指定路径\"}");
@@ -2570,21 +2738,27 @@ int web_serve(int port, const char *autostart_root_utf8)
                     } else if (strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0) {
                         sb_add(&out, "{\"code\":\"noready\",\"error\":\"先扫一次再删\"}");
                         send_json_sb(cs, 409, &out);
-                    } else if (!under_scanned_root(pathj, 0)) {
+                    } else if (!delete_gate_ok(pathj, &realp)) {
                         sb_add(&out, "{\"code\":\"outside\",\"error\":\"这个路径不在本次扫描范围内\"}");
                         send_json_sb(cs, 400, &out);
                     } else if (ci_contains(pathj, "$recycle.bin")) {
                         sb_add(&out, "{\"code\":\"inrecycle\",\"error\":\"这是回收站里的内容，不能在页面里再删一次\"}");
                         send_json_sb(cs, 400, &out);
-                    } else if (tier_of_path(pathj) != TIER_GREEN) {
+                        free(realp);
+                    } else if (!purge_green_check(realp ? realp : pathj)) {
+                        /* 白名单在服务端算（扫描树 + 规则层出身闸，P1-5）——前端藏按钮只是礼貌，
+                         * 真正的闸门必须在这儿，否则任何拿到令牌的人都能提一个任意路径来永久删。 */
                         sb_add(&out, "{\"code\":\"notgreen\",\"error\":\"只有绿灯（可再生的缓存/临时文件）才开放永久删除；这一项不属于绿灯，请走「移到回收站」。\"}");
                         send_json_sb(cs, 403, &out);
+                        free(realp);
                     } else if (!trash_submit(2, pathj)) {
                         sb_add(&out, "{\"code\":\"busy_job\",\"error\":\"上一条删除还在进行中，等它跑完再试\"}");
                         send_json_sb(cs, 409, &out);
+                        free(realp);
                     } else {
                         sb_add(&out, "{\"started\":1}");
                         send_json_sb(cs, 202, &out);
+                        free(realp);
                     }
                     free(pathj);
                 } else if (!strcmp(path, "/api/pick-folder") && is_post) {

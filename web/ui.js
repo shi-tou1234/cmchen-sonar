@@ -89,16 +89,31 @@ $("custom-pick").onclick = async () => {
   btn.textContent = old;
 };
 
+/* 让"看着能点"的 span/td 键盘可达（P1-16，2026-10-05 审查）：tabindex + role=button +
+ * Enter/Space 触发。鼠标能点的，Tab 也要能到——用在面包屑与下钻行这类伪按钮上。 */
+function kbClick(el, fn) {
+  el.tabIndex = 0;
+  el.setAttribute("role", "button");
+  el.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fn(e); }
+  });
+  return el;
+}
+
 /* ---------- 操作回执：右下角弹条，成功那条带"描出来"的对勾 ---------- */
 const TICK_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12.6l5 5 10-10.4"/></svg>`;
-function toast(kind, title, sub, life) {
+function toast(kind, title, sub, life, titleHtml) {
   const box = $("toasts");
   if (!box) return null;
+  /* title 一律过 esc()：它是注入汇点——服务端文案会回显用户可命名的路径（P0-4）。
+   * 确要排版标记的调用方走 titleHtml 显式开口（仅 actions.js 成功回执一处），
+   * 标记里的动态内容由调用方自行 esc()。 */
+  const titleOut = titleHtml ? title : esc(title);
   const el = document.createElement("div");
   el.className = "toast " + kind;
   el.style.setProperty("--life", (life || 3600) + "ms");
   const mark = kind === "ok" ? TICK_SVG : kind === "warn" ? "!" : "✕";
-  el.innerHTML = `<span class="tmark">${mark}</span><span class="tx">${title}${sub ? `<small>${esc(sub)}</small>` : ""}</span>`;
+  el.innerHTML = `<span class="tmark">${mark}</span><span class="tx">${titleOut}${sub ? `<small>${esc(sub)}</small>` : ""}</span>`;
   box.appendChild(el);
   while (box.children.length > 4) box.firstElementChild.remove(); /* 连点也不会糊一屏 */
   const kill = () => {
@@ -387,6 +402,35 @@ on("arch-btn", "onclick", archOpen);
 on("arch-close", "onclick", archClose);
 on("arch-done", "onclick", archClose);
 on("arch-overlay", "onclick", (e) => { if (e && e.target === $("arch-overlay")) archClose(); });   /* 点空白处关，点卡片不关 */
+
+/* ---------- 模态焦点陷阱（P1-18，2026-10-05 审查） ----------
+ * 两个全屏浮层都声明了 aria-modal="true"，但此前 Tab 会穿透到背后的页面——
+ * 键盘/读屏用户会跑到"看不见的按钮"上迷路。这里用一个文档级 Tab 处理器把焦点圈在
+ * 最上层可见浮层里（循环首尾）；可聚焦元素每次实时查询（浮层内容会变），
+ * Esc 关闭与焦点归还沿用各处已有的逻辑（tutClose/archClose 里的 tutPrevFocus/archPrevFocus）。 */
+const TRAP_ORDER = ["tut-overlay", "arch-overlay"];   /* DOM 序即层叠序：后者在上 */
+function topVisibleOverlay() {
+  let top = null;
+  for (const id of TRAP_ORDER) {
+    const ov = $(id);
+    if (ov && !ov.classList.contains("hidden")) top = ov;
+  }
+  return top;
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Tab") return;
+  const ov = topVisibleOverlay();
+  if (!ov) return;
+  const list = [...ov.querySelectorAll(
+    'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+  )].filter((n) => !n.disabled && n.getClientRects().length > 0);
+  if (!list.length) return;
+  const first = list[0], last = list[list.length - 1];
+  const active = document.activeElement;
+  if (e.shiftKey) {
+    if (active === first || !ov.contains(active)) { e.preventDefault(); last.focus(); }
+  } else if (active === last || !ov.contains(active)) { e.preventDefault(); first.focus(); }
+});
 
 /* 首次打开直接弹——不走定时器：页面被系统压在后台时 setTimeout 会被节流到分钟级，
  * 教程就会"迟到"到没人等它（应用窗口验收真踩到过一次）。同步打开 = 第一帧就带着教程。 */

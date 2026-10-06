@@ -12,7 +12,44 @@ permissions:
   contents: write
 
 jobs:
+  # 发版前置门禁（2026-10-05 审查补）：一个让 run_tests 全红的提交，从此不能靠打个
+  # tag 就把产物挂上 Release——先在 Linux 上跑一遍"构建 + 冻结指纹 + 核心验收
+  # （夹具/三档/去重/接口页）"。GUI 真点击验收不在这一步（headless runner 上没有
+  # 浏览器依赖保障），由 ci.yml 的矩阵承担。
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 · 钉死到 commit
+      - name: Install WebKitGTK + deps (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev pkg-config
+      - name: Build (WERROR gate)
+        run: make WERROR=1 cli
+      - name: Frozen fingerprint check
+        run: sha256sum -c frozen.sha256
+      - name: Core acceptance (non-GUI subset)
+        run: |
+          set -e
+          BIN=./build/cmchen-sonar
+          python3 tools/make_fixture.py
+          $BIN --dump-json tests/fixture_data/fixture build/rt_dump.json >/dev/null
+          python3 tools/fixture_check.py build/rt_dump.json
+          $BIN --plan full >/dev/null || true
+          $BIN --plan quick >/dev/null
+          $BIN --tiers-json tests/fixture_data/fixture build/rt_tiers.json >/dev/null
+          python3 tests/test_tiers_check.py build/rt_tiers.json
+          $BIN --dup-json tests/fixture_data/fixture build/rt_dup.json >/dev/null
+          python3 tests/test_dedup_check.py build/rt_dup.json
+          $BIN --assets-info | tail -1
+          python3 tests/test_plan_check.py "$BIN"
+          bash tools/accept_web.sh
+          echo "RELEASE VERIFY PASS"
+
   build:
+    needs: verify
     strategy:
       fail-fast: false
       matrix:
@@ -61,8 +98,8 @@ jobs:
           # 1) 内嵌资源必须都解得出来（加密或密钥掩码写错时这里立刻炸）
           ./"$BIN" --assets-info > build/assets.txt
           if grep -q ASSET_FAIL build/assets.txt; then echo "asset decrypt failed"; cat build/assets.txt; exit 1; fi
-          N=$(grep -c '^ASSET ' build/assets.txt)
-          [ "$N" = "10" ] || { echo "expected 10 embedded assets, got $N"; exit 1; }
+          N=$(grep -c '^ASSET ' build/assets.txt)   # 2026-10-05：10->11 panel_tm、11->12 algo_demo、12->13 algo_scenes（演示改全屏工作台后拆成播放器+场景两件）
+          [ "$N" = "13" ] || { echo "expected 13 embedded assets, got $N"; exit 1; }
           echo "assets decrypt ok ($N)"
 
           # 2) 反扒自查：产物里不该有明文界面代码 / 未加密的 gzip 流（按字节扫）
@@ -93,4 +130,5 @@ jobs:
           files: |
             ${{ matrix.asset }}
             ${{ matrix.asset }}.sha256
-          overwrite_files: true
+          # 2026-10-05 审查修订：去掉 overwrite_files——已发布的产物不许被同名静默
+          # 覆盖（配合可移动的 tag 等于发行物可被无声重写）。重发请换版本号。

@@ -25,7 +25,7 @@ esac
 if [ -z "$BROWSER" ] || [ ! -x "$BROWSER" ]; then echo "UI ACCEPT FAILED: 找不到可用浏览器（Edge/Chrome/Chromium）"; exit 1; fi
 if [ -n "$IS_WIN" ]; then EXE=./build/cmchen-sonar.exe; PY=python
 else EXE=./build/cmchen-sonar; PY=$(command -v python3 || echo python3); fi
-CDP=9333
+CDP=$($PY tools/pick_port.py 9333)   # 现找空闲口：僵尸浏览器占着固定口会造成'唯独真点击段超时'的幽灵红（2026-10-05 审查补）
 ROOT="build/uitest"
 PROFILE="build/_edgeprofile"
 

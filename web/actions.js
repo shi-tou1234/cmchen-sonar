@@ -50,7 +50,7 @@ async function doTrash(path, onTick) {
   }
   if (r.ok && code === "ok") {
     toast("ok", `已移入回收站 · <b>${esc(name)}</b>`,
-      "需要还原就去系统回收站；点「↻ 重新扫描」刷新上面的数字。", 4200);
+      "需要还原就去系统回收站；点「↻ 重新扫描」刷新上面的数字。", 4200, true);   /* titleHtml：加粗标记，name 已 esc() */
   } else if (code === "gone") {
     toast("warn", "这条已经不用再删了", "它已经不在了——刚才删过，或已被移走。", 3600);
   } else if (code === "noready" || code === "outside") {

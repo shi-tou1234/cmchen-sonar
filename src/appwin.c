@@ -80,6 +80,30 @@ static DWORD WINAPI exit_watchdog(LPVOID param)
 /* ---------- 资源里带着的 WebView2Loader.dll：释放到 %LOCALAPPDATA%\cmchen-sonar ---------- */
 #define IDR_WV2LOADER 2
 
+/* 带守卫的宽串拼接：任何一段装不下就整体失败，绝不静默截断/越界 */
+static int wcscat_checked(wchar_t *buf, size_t cch, const wchar_t *suffix)
+{
+    size_t len = wcslen(buf), sl = wcslen(suffix);
+    if (len + sl + 1 > cch) return -1;
+    memcpy(buf + len, suffix, (sl + 1) * sizeof(wchar_t));
+    return 0;
+}
+
+/* %LOCALAPPDATA%\cmchen-sonar[+后缀...]：拼接守卫必须按"拼完之后"的总长算。
+ * 旧三处调用点各写各的（extract_loader/wipe_app_data_dir/app 主流程）：守卫只查
+ * 环境变量本身装不装得下，变量装下了但没给后缀留余量就是 wcscat 越界——
+ * LOCALAPPDATA 接近 MAX_PATH 即栈溢出（P0-9，2026-10-05 审查精确定界：三处同款、
+ * 两处有洞）。抽成共享 helper：缓冲给 MAX_PATH*2，任何一段装不下整体失败。 */
+static int appdata_sonar_dir(wchar_t *buf, size_t cch, const wchar_t *const *suffixes)
+{
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, (DWORD)cch);
+    if (n == 0 || n >= (DWORD)cch) return -1;   /* 变量缺失或长到装不下 */
+    buf[n] = 0;
+    for (int i = 0; suffixes[i]; i++)
+        if (wcscat_checked(buf, cch, suffixes[i]) != 0) return -1;
+    return 0;
+}
+
 static int extract_loader(wchar_t *out_path, size_t out_cch)
 {
     /* 先看 exe 同目录有没有（开发时直接拷一份更省事），有就直接用 */
@@ -103,10 +127,9 @@ static int extract_loader(wchar_t *out_path, size_t out_cch)
     HGLOBAL hg = LoadResource(NULL, res);
     const void *data = hg ? LockResource(hg) : NULL;
     if (!data || size == 0) return -1;
-    wchar_t dir[MAX_PATH];
-    DWORD ln = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
-    if (ln == 0 || ln >= MAX_PATH) return -1;   /* 变量缺失或长到装不下：宁可让上层回退，也别 wcscat 越界 */
-    wcscat(dir, L"\\cmchen-sonar");
+    wchar_t dir[MAX_PATH * 2];
+    const wchar_t *dsfx[] = { L"\\cmchen-sonar", NULL };
+    if (appdata_sonar_dir(dir, MAX_PATH * 2, dsfx) != 0) return -1;   /* 变量缺失/过长：宁可让上层回退，也别拼接越界 */
     CreateDirectoryW(dir, NULL);
     wchar_t path[MAX_PATH * 2];
     _snwprintf(path, MAX_PATH * 2, L"%s\\WebView2Loader.dll", dir);
@@ -186,10 +209,9 @@ static void cleanup_wv2_traces(void)
  * 返回 0 = 已无残留，1 = 仍有残留（被占用等；下次启动会再试）。 */
 static int wipe_app_data_dir(void)
 {
-    wchar_t dir[MAX_PATH + 32];
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", dir, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return 1;
-    wcscat(dir, L"\\cmchen-sonar");
+    wchar_t dir[MAX_PATH * 2];
+    const wchar_t *wsfx[] = { L"\\cmchen-sonar", NULL };
+    if (appdata_sonar_dir(dir, MAX_PATH * 2, wsfx) != 0) return 1;
     char dir8[2048];
     if (!WideCharToMultiByte(CP_UTF8, 0, dir, -1, dir8, sizeof dir8, NULL, NULL)) return 1;
     return xwipe_tree(dir8) ? 0 : 1;
@@ -783,14 +805,14 @@ int app_run(void)
         if (con) ShowWindow(con, SW_HIDE);
     }
 
-    /* 用户数据目录放 LOCALAPPDATA（正常应用该有的位置），不在程序目录留东西 */
-    wchar_t udf[MAX_PATH];
-    DWORD udn = GetEnvironmentVariableW(L"LOCALAPPDATA", udf, MAX_PATH);
-    if (udn == 0 || udn >= MAX_PATH) {
+    /* 用户数据目录放 LOCALAPPDATA（正常应用该有的位置），不在程序目录留东西。
+     * 拼接守卫按"拼完之后"的总长算（P0-9）：缓冲 MAX_PATH*2，装不下走 APP_FALLBACK。 */
+    wchar_t udf[MAX_PATH * 2];
+    const wchar_t *usfx[] = { L"\\cmchen-sonar", NULL };
+    if (appdata_sonar_dir(udf, MAX_PATH * 2, usfx) != 0) {
         printf("APP_FALLBACK no LOCALAPPDATA\n");
         return 1;
     }
-    wcscat(udf, L"\\cmchen-sonar");
     CreateDirectoryW(udf, NULL);   /* 父目录先建（开发态没走过 loader 释放路径时它可能不存在） */
     if (getenv("DS_WEBVIEW_DEBUG_PORT")) {
         /* 调试口模式（验收脚本在用）：每次用独立的用户数据目录 + PID 后缀。
@@ -801,9 +823,14 @@ int app_run(void)
         char pid[40];
         snprintf(pid, sizeof pid, "\\wv2-dbg-%lu", (unsigned long)GetCurrentProcessId());
         wchar_t *wpid = fs_utf8_to_utf16(pid, -1);
-        if (wpid) { wcscat(udf, wpid); free(wpid); }
+        int rc = wpid ? wcscat_checked(udf, MAX_PATH * 2, wpid) : -1;
+        free(wpid);
+        if (rc != 0) { printf("APP_FALLBACK no LOCALAPPDATA\n"); return 1; }
     } else {
-        wcscat(udf, L"\\wv2");
+        if (wcscat_checked(udf, MAX_PATH * 2, L"\\wv2") != 0) {
+            printf("APP_FALLBACK no LOCALAPPDATA\n");
+            return 1;
+        }
     }
     CreateDirectoryW(udf, NULL);
 

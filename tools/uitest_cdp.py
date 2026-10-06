@@ -487,6 +487,97 @@ TUT_JS = r"""
 })()
 """
 
+# 2026-10-06 二次重排：算法工作台改成**五个栏目**（架构总览 + 四个算法，各占一栏）。
+# 上一版"一页到底 + 顶部锚点"的两条病根：锚点按钮没有样式（裸 button）、讲解与动画
+# 隔着一整屏滚动。现在浮层里也是主界面那套「目录 + 栏目」：左侧栏目栏互斥切换，
+# 每个算法一栏 = 左边常驻讲解 + 右边它自己的演示与逐帧字幕（同屏）。
+# 覆盖：打开浮层 → 默认亮「架构总览」、四个算法栏目默认收着 → 每节"讲解"常驻非空 →
+# 点栏目按钮真的换内容（总览隐身、算法上屏、按钮点亮）→ 每节点自己的"单步"两次、
+# 字幕要推进（树图那节还要真画出新方块）→ 步数计数格式对 → 播放进播放态 →
+# 期间零未捕获错误 → 关掉浮层。
+ARCH_JS = r"""
+(async () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const out = { fail: null };
+  window.__archErr = 0;
+  window.addEventListener("error", () => { window.__archErr++; });
+  window.addEventListener("unhandledrejection", () => { window.__archErr++; });
+  const btn = document.getElementById("arch-btn");
+  const ov = document.getElementById("arch-overlay");
+  if (!btn || !ov) { out.fail = "架构入口/浮层缺失"; return JSON.stringify(out); }
+  btn.click();
+  await sleep(420);
+  const overview = document.getElementById("arch-pane-ov");
+  out.opened = !ov.classList.contains("hidden") && !!overview;
+  if (!out.opened) { out.fail = "点了架构按钮没打开工作台"; return JSON.stringify(out); }
+  /* 这一条是本轮重排的核心判据：五个栏目由左侧栏目栏**互斥切换**——打开时默认亮
+     架构总览、四个算法都收着。哪天又变回"一整面拉到底"，这里当场变红。 */
+  const items = Array.prototype.slice.call(document.querySelectorAll("#algo-tabs .rail-item"));
+  const secs = Array.prototype.slice.call(document.querySelectorAll("#algo-secs .alg"));
+  out.rail = items.length;
+  out.defaultPane = overview.classList.contains("active") && overview.offsetHeight > 0 &&
+                    secs.every((s) => !s.classList.contains("active"));
+  out.sections = secs.map((s) => s.id);
+  out.sectionIds = ["alg-scan", "alg-topk", "alg-tm", "alg-dup"].every((k) => !!document.getElementById(k));
+  /* 讲解常驻、且是"三段以上"的硬信息（教训/代价/不变量），不是一句漂亮话 */
+  out.intro = secs.every((s) => {
+    const lead = s.querySelector(".alg-lead");
+    return !!lead && lead.textContent.trim().length > 12 && s.querySelectorAll(".alg-fact").length >= 3;
+  });
+  out.parts = secs.every((s) => !!s.querySelector(".ad-stage") && !!s.querySelector(".ad-side") &&
+                                 !!s.querySelector(".ad-ctrl") && !!s.querySelector(".ad-cap"));
+  /* 栏目切换是真互斥：点「① 扫描器」，总览隐身、扫描器上屏、按钮点亮 */
+  items[1].click(); await sleep(340);
+  const scan = document.getElementById("alg-scan");
+  out.switched = scan.offsetHeight > 0 && overview.offsetHeight === 0 &&
+                 items[1].classList.contains("on") && !items[0].classList.contains("on");
+  const caps = [], counters = [];
+  let tm0 = 0, tm1 = 0;
+  for (let i = 0; i < secs.length; i++) {
+    items[i + 1].click(); await sleep(120);
+    const s = secs[i];
+    const step = s.querySelector(".ad-ctrl").querySelectorAll("button")[2];
+    const cap0 = s.querySelector(".ad-cap").textContent;
+    step.click(); await sleep(90); step.click(); await sleep(170);
+    const cap1 = s.querySelector(".ad-cap").textContent;
+    caps.push(cap0.length > 8 && cap1.length > 8 && cap0 !== cap1);
+    counters.push(/^\d+ \/ \d+$/.test(s.querySelector(".ad-count").textContent));
+    if (i === 2) {
+      tm0 = s.querySelector(".ad-stage").querySelectorAll("rect").length;
+      step.click(); step.click(); await sleep(240);
+      tm1 = s.querySelector(".ad-stage").querySelectorAll("rect").length;
+    }
+  }
+  out.capsAdvance = caps.every(Boolean);
+  out.counter = counters.every(Boolean);
+  out.tmRects = tm1 > tm0 && tm0 > 0;
+  const first = secs[0];
+  items[1].click(); await sleep(120);
+  const ctrl = first.querySelector(".ad-ctrl");
+  const play = ctrl.querySelectorAll("button")[1];
+  play.click(); await sleep(1400);
+  out.playing = play.textContent.indexOf("暂停") >= 0;
+  play.click(); await sleep(120);
+  ctrl.querySelectorAll("button")[3].click(); await sleep(150);
+  out.errs = window.__archErr;
+  document.getElementById("arch-close").click(); await sleep(260);
+  out.closed = ov.classList.contains("hidden");
+  if (!out.rail || out.rail !== 5) out.fail = "栏目数不是 5（架构 + 四个算法）：" + out.rail;
+  else if (!out.defaultPane) out.fail = "打开时默认栏目不是架构总览（或算法栏目没收好）";
+  else if (!out.sectionIds || out.sections.length !== 4) out.fail = "四个算法小节不全：" + out.sections.join(",");
+  else if (!out.intro) out.fail = "有算法小节缺常驻讲解（.alg-lead / .alg-fact）";
+  else if (!out.parts) out.fail = "有算法小节缺舞台/状态检查器/播放条/字幕";
+  else if (!out.switched) out.fail = "点栏目按钮没换内容（总览没隐身 / 按钮没点亮）";
+  else if (!out.capsAdvance) out.fail = "有演示单步不推进";
+  else if (!out.counter) out.fail = "步数计数格式不对";
+  else if (!out.tmRects) out.fail = "树图单步没画出新方块";
+  else if (!out.playing) out.fail = "播放没进播放态";
+  else if (out.errs) out.fail = "演示期间前端有未捕获错误 " + out.errs;
+  else if (!out.closed) out.fail = "架构浮层没关掉";
+  return JSON.stringify(out);
+})()
+"""
+
 
 def main():
     app_mode = "--app-mode" in sys.argv
@@ -657,6 +748,20 @@ def main():
     except Exception as e:
         print("空间地图步骤异常:", e)
 
+    # 算法演示：按上面 ARCH_JS 的覆盖清单真点一遍（2026-10-05 与系统架构合并后的新功能）
+    arch_ok = False
+    try:
+        r3 = ws.cmd("Runtime.evaluate", {"expression": ARCH_JS, "awaitPromise": True, "returnByValue": True})
+        v3 = r3.get("result", {}).get("result", {}).get("value")
+        if not v3:
+            print("算法演示脚本异常:", json.dumps(r3.get("result", {}).get("exceptionDetails", r3), ensure_ascii=False)[:600])
+        ad = json.loads(v3) if v3 else {"fail": "脚本没返回"}
+        print("--- 算法演示 ---")
+        print(json.dumps(ad, ensure_ascii=False, indent=2))
+        arch_ok = not ad.get("fail")
+    except Exception as e:
+        print("算法演示步骤异常:", e)
+
     res = ws.cmd("Runtime.evaluate", {"expression": DRIVE_JS, "awaitPromise": True, "returnByValue": True})
     val = res.get("result", {}).get("result", {}).get("value")
     if not val:
@@ -673,7 +778,7 @@ def main():
         any(t.startswith("ok") for t in data.get("toasts", [])),
         bool(data.get("swept")),
         not str(data.get("title", "")).startswith("ERR:"),
-        tm_ok, nav_ok, scan_ok, tut_ok,
+        tm_ok, nav_ok, scan_ok, tut_ok, arch_ok,
     ]
     ok = all(conds)
     print("UITEST_ASSERTIONS=%d" % len(conds))

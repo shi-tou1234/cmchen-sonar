@@ -47,6 +47,9 @@ static int collect_top(const Scanner *s, int want_dir, int K, DSPair **out)
         const Node *nd = scan_node(s, i);
         if (!nd || i == root || nd->is_trunc) continue;
         if (nd->is_dir != (unsigned)want_dir) continue;
+        /* 先比后建（与 webserver 报告路同款闸门，N5）：确定能入堆才爬树拼路径——
+         * 旧版百万节点每个都 malloc+拼路径再 free，堆只收 20 个。 */
+        if (!(t.n < t.cap || nd->size > t.buf[0].size)) continue;
         char *path = scan_rel_path(s, i);
         if (!path) continue;
         TKItem ev;

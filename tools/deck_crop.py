@@ -5,7 +5,7 @@ import os
 from PIL import Image
 
 SRC = "assets/deck_shots"
-DST = "projects/sonar_defense_20261002/images"
+DST = "docs/答辩演示-过程文件/images"   # 2026-10-05：演示稿工程从 projects/ 搬来 docs/，过程文件统一收进这个文件夹
 os.makedirs(DST, exist_ok=True)
 S = 2  # deviceScaleFactor
 

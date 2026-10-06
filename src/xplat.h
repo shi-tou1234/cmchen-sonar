@@ -60,6 +60,12 @@ uint64_t xfile_id_make(uint64_t vol, uint64_t idx);
 /* 单路径属性查询（GetFileAttributesW 的替身）。返回 1=存在；0=不存在/查不到。
  * size 可 NULL；is_dir/is_link 可 NULL。 */
 int xstat(const char *u8, uint64_t *size, int *is_dir, int *is_link);
+/* 真实路径解析：把路径里的 junction / 符号链接全部解析到最终落点，返回规范绝对
+ * 路径（UTF-8，malloc，调用方 free）；打不开/不存在返回 NULL。
+ * 删除授权用它——词法前缀判定看不见链接背后的真实位置（P0-7）。
+ * Windows=CreateFileW(FILE_FLAG_BACKUP_SEMANTICS)+GetFinalPathNameByHandleW；
+ * POSIX=realpath()。 */
+char *xrealpath_utf8(const char *utf8);
 /* 清只读/加写权限（Windows=FILE_ATTRIBUTE_READONLY；POSIX=u+w）。失败 0。 */
 int xset_writable(const char *u8);
 /* 静默删除一个文件或空目录（失败=0，不报错）。
@@ -127,6 +133,17 @@ int xfile_mtime(const char *u8, struct tm *out);
 
 int xrandom(void *buf, size_t n);         /* 系统级随机；失败 0 */
 int xsha256(const void *in, size_t n, unsigned char out[32]);
+/* 流式 SHA-256（树摘要这类大输入用：增量喂，不在内存里攒整棵树的文本）。
+ * 与一次性版本同一条实现；init → update* → final，final 后方可读 out。 */
+typedef struct {
+    uint32_t h[8];
+    uint64_t total;            /* 已喂入字节数 */
+    unsigned char buf[64];
+    size_t buflen;
+} XSha256Ctx;
+void xsha256_init(XSha256Ctx *c);
+void xsha256_update(XSha256Ctx *c, const void *data, size_t n);
+int xsha256_final(XSha256Ctx *c, unsigned char out[32]);   /* 1=成功 */
 /* AES-256-CBC 解密（与 tools/embed_assets.py 逐字节对照；密文须是 16 的倍数）。
  * outlen=明文字节数（无 padding，按密文长度直出）。1=成功。 */
 int xaes256cbc_decrypt(const unsigned char key[32], const unsigned char iv[16],

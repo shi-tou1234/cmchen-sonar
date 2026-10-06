@@ -69,8 +69,14 @@ int app_run(void)
         printf("APP_FALLBACK server not ready\n");
         return 1;
     }
-    printf("APP_SERVE %s\n", g_url);
-    fflush(stdout);
+    {   /* 只打"到 ? 为止"：令牌不进 stdout/管道/回滚缓冲（与 Windows 侧同口径，P1-3） */
+        char masked[512];
+        snprintf(masked, sizeof masked, "%s", g_url);
+        char *q = strchr(masked, '?');
+        if (q) *q = 0;
+        printf("APP_SERVE %s\n", masked);
+        fflush(stdout);
+    }
 
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -96,6 +102,8 @@ int app_run(void)
         [g_win setContentMinSize:NSMakeSize(900, 620)];
 
         WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
+        /* 无痕到底（2026-10-05 审查）：不持久化数据仓——cookie/History 只在内存，退出即散 */
+        cfg.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
         WKWebView *web = [[WKWebView alloc] initWithFrame:[[g_win contentView] bounds] configuration:cfg];
         [cfg release];
         SonarWinDelegate *del = [[SonarWinDelegate alloc] init];
@@ -114,6 +122,8 @@ int app_run(void)
             return 1;
         }
         [web loadRequest:[NSURLRequest requestWithURL:u]];
+        /* 导航已带上完整地址（含引导码），明文不必再留在进程里：cookie 通道从这里开始（P1-3） */
+        memset(g_url, 0, sizeof g_url);
 
         ds_ui_loop_set(1);
         [g_win makeKeyAndOrderFront:nil];

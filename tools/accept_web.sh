@@ -27,20 +27,27 @@ rm -rf "$PROBE2"; mkdir -p "$PROBE2/sub"
 printf 'idle-a' > "$PROBE2/a.bin"
 printf 'idle-bb' > "$PROBE2/sub/b.bin"
 # 第三个探针：永久删除的白名单（绿灯放行 / 非绿灯必须被拒），外加一个链接陷阱：
-# pip-cache 里放一个 junction/符号链接指向隔壁 safe_target——递归永久删必须"只摘链接、绝不进目标"。
+# pip/cache 里放一个 junction/符号链接指向隔壁 safe_target——递归永久删必须"只摘链接、绝不进目标"。
 # 这曾经是个真 bug：链接在属性上就是"目录"，顺着递归就会把 safe_target 里的数据一起永久删掉。
+# 说明（P1-5 收敛后）：绿灯的永久删除分两档——结构性模式（pip/cache 这类多段锚点）放行；
+# 裸段名（temp / pip-cache 这类用户自己的工作目录也可能叫的名字）只许走回收站，
+# 下面 7c3 专门钉这一条，所以本探针的绿灯用结构性写法。
 PROBE3="tests/fixture_data/fixture/_purge_probe"
-rm -rf "$PROBE3"; mkdir -p "$PROBE3/pip-cache" "$PROBE3/plain_dir" "$PROBE3/safe_target"
-printf 'purge-p' > "$PROBE3/pip-cache/a.tmp"
+rm -rf "$PROBE3"; mkdir -p "$PROBE3/pip/cache" "$PROBE3/plain_dir" "$PROBE3/safe_target" "$PROBE3/temp"
+printf 'purge-p' > "$PROBE3/pip/cache/a.tmp"
 printf 'purge-q' > "$PROBE3/plain_dir/b.bin"
+printf 'purge-r' > "$PROBE3/temp/t.tmp"
 printf 'keep-me' > "$PROBE3/safe_target/keep.bin"
 if [ -n "$IS_WIN" ]; then
   # 注意用 //J：单个 /J 会被 MSYS 当路径改写掉，mklink 收不到参数（踩过）
-  cmd //c mklink //J "$(cygpath -w "$PROBE3/pip-cache/jlink")" "$(cygpath -w "$PROBE3/safe_target")" >/dev/null 2>&1
+  cmd //c mklink //J "$(cygpath -w "$PROBE3/pip/cache/jlink")" "$(cygpath -w "$PROBE3/safe_target")" >/dev/null 2>&1
 else
-  ln -s ../safe_target "$PROBE3/pip-cache/jlink" 2>/dev/null
+  # 相对符号链接以"链接所在目录"为基准：链接住在 pip/cache/ 里，目标是仓库探针根下的
+  # safe_target——要往上跳两级。写成 ../safe_target 会指到不存在的 pip/safe_target
+  # （Windows 分支用绝对路径所以本机一直是绿的；这两级是 CI 首跑 POSIX 才暴露的）。
+  ln -s ../../safe_target "$PROBE3/pip/cache/jlink" 2>/dev/null
 fi
-[ -e "$PROBE3/pip-cache/jlink/keep.bin" ] && ok purge_probe_link_ready || bad purge_probe_link_ready
+[ -e "$PROBE3/pip/cache/jlink/keep.bin" ] && ok purge_probe_link_ready || bad purge_probe_link_ready
 # 第四个探针：伪造一个回收站（里面放个名字带 Temp 的东西）。
 # 这曾经是个真 bug：回收站里的内容被重新归类进"临时文件"绿灯，用户看到"删了重扫还在"。
 # 第五个探针：名字里带 temp 但不是 temp 那一段（template）。
@@ -93,6 +100,11 @@ wait_job() {
 # 「怎么删」那段已收进「具体位置」标题行的动作胶囊（2026-10-01），不再单独一行，
 # 所以这里盯三段 + 那个胶囊标记。
 IDX=$(curl -sf --compressed "$B/?t=$TOKEN")
+# 2b. 引导码一次性（P1-4）：上面那次 "/?t=" 导航成功后引导码即作废——裸 curl（不带 cookie）
+#     再拿同一个 ?t= 进来必须吃 403，启动 URL 从此不再是长期活凭据。
+#     （页面自己的后续请求靠那次响应种下的 HttpOnly cookie，不受影响。）
+GP2=$(curl -s -o /dev/null -w "%{http_code}" "$B/?t=$TOKEN")
+[ "$GP2" = "403" ] && ok bootstrap_spent_403 || bad "bootstrap_spent_403($GP2)"
 if echo "$IDX" | grep -q "可自动清理" && echo "$IDX" | grep -q "需人工判断" && echo "$IDX" | grep -q "谨慎清理"; then
   ok html_three_lights; else bad html_three_lights; fi
 if echo "$IDX" | grep -q 'data-field="what"' && echo "$IDX" | grep -q 'data-field="can_delete"' \
@@ -363,15 +375,44 @@ rm -rf "$PROBE2" 2>/dev/null
 PG=$(curl -s -o build/rt_purge_bad.json -w "%{http_code}" -H "$AUTH" -X POST "$B/api/purge" -d "{\"path\":\"$PROBE3/plain_dir\"}")
 [ "$PG" = "403" ] && ok purge_non_green_refused || bad "purge_non_green_refused($PG)"
 [ -f "$PROBE3/plain_dir/b.bin" ] && ok purge_non_green_intact || bad purge_non_green_intact
-P2=$(curl -s -o /dev/null -w "%{http_code}" -H "$AUTH" -X POST "$B/api/purge" -d "{\"path\":\"$PROBE3/pip-cache\"}")
+# 7c3. P1-5 收敛：裸段名绿灯（用户自己的工作目录也叫 temp/pip-cache 这类名字）不再开放
+#      永久删除——判绿照旧（界面口径不变），但不可恢复的那条路只留给结构性锚点；此处必须 403。
+PB=$(curl -s -o /dev/null -w "%{http_code}" -H "$AUTH" -X POST "$B/api/purge" -d "{\"path\":\"$PROBE3/temp\"}")
+[ "$PB" = "403" ] && ok purge_bare_green_refused || bad "purge_bare_green_refused($PB)"
+[ -f "$PROBE3/temp/t.tmp" ] && ok purge_bare_green_intact || bad purge_bare_green_intact
+P2=$(curl -s -o /dev/null -w "%{http_code}" -H "$AUTH" -X POST "$B/api/purge" -d "{\"path\":\"$PROBE3/pip/cache\"}")
 [ "$P2" = "202" ] && ok purge_green_202 || bad "purge_green_202($P2)"
 PC=$(wait_job)
 [ "$PC" = "ok" ] && ok purge_green_ok || bad "purge_green_ok($PC)"
-[ ! -f "$PROBE3/pip-cache/a.tmp" ] && ok purge_files_gone || bad purge_files_gone
+[ ! -f "$PROBE3/pip/cache/a.tmp" ] && ok purge_files_gone || bad purge_files_gone
 # 链接必须"只摘自己"：目标目录里的 keep.bin 一根毫毛都不能少，链接本身要消失
 [ -f "$PROBE3/safe_target/keep.bin" ] && ok purge_link_not_followed || bad purge_link_not_followed
-[ ! -e "$PROBE3/pip-cache/jlink" ] && ok purge_link_gone || bad purge_link_gone
+[ ! -e "$PROBE3/pip/cache/jlink" ] && ok purge_link_gone || bad purge_link_gone
 rm -rf "$PROBE3" 2>/dev/null
+
+# 7c2. 删除授权必须解析 junction/符号链接（P0-7，2026-10-05 审查）：在扫描范围内放一个
+#      指向扫描范围之外的 junction，经它访问的文件必须被 400 拒掉——词法前缀看不见
+#      链接背后的真实位置；不做真实路径解析时这条会 202 通过并让 shell 对目标动手。
+LINK_TARGET="build/rt_link_target"
+rm -rf "$LINK_TARGET"; mkdir -p "$LINK_TARGET"
+printf 'outside-root' > "$LINK_TARGET/outside.bin"
+PROBE6="tests/fixture_data/fixture/_link_probe"
+rm -rf "$PROBE6"; mkdir -p "$PROBE6"
+if [ -n "$IS_WIN" ]; then
+  # //J：单个 /J 会被 MSYS 当路径改写（同 7c 的注释）
+  cmd //c mklink //J "$(cygpath -w "$PROBE6/jout")" "$(cygpath -w "$LINK_TARGET")" >/dev/null 2>&1
+else
+  ln -s "$(pwd)/$LINK_TARGET" "$PROBE6/jout" 2>/dev/null
+fi
+if [ -e "$PROBE6/jout/outside.bin" ]; then
+  LK=$(curl -s -o build/rt_link_bypass.json -w "%{http_code}" -H "$AUTH" -X POST "$B/api/trash" \
+       -d "{\"path\":\"$PROBE6/jout/outside.bin\"}")
+  [ "$LK" = "400" ] && ok trash_junction_bypass_refused || bad "trash_junction_bypass_refused($LK)"
+  [ -f "$LINK_TARGET/outside.bin" ] && ok trash_junction_target_intact || bad trash_junction_target_intact
+else
+  bad trash_junction_probe_ready
+fi
+rm -rf "$PROBE6" "$LINK_TARGET" 2>/dev/null
 
 # 7d. 回收站里的内容不许再被归类成"可清理"（否则就是"删了重扫还在"那个 bug）
 if [ -n "$IS_WIN" ]; then RC_NEEDLE='$recycle.bin'; else RC_NEEDLE='.trash'; fi
@@ -477,6 +518,43 @@ GC=$(wait_job)
 if [ -n "$IS_WIN" ]; then DRPATH="D:/"; else DRPATH="/"; fi
 DR=$(curl -s -o /dev/null -w "%{http_code}" -H "$AUTH" -X POST "$B/api/trash" -d "{\"path\":\"$DRPATH\"}")
 [ "$DR" = "400" ] && ok trash_drive_root_refused || bad "trash_drive_root_refused($DR)"
+
+# 11h2. 畸形 Content-Length（超大/负数/截断/重复）：手写 HTTP body 解析器的负向判据。
+#       每种都必须 4xx 收场，绝不许把未初始化的堆尾巴当 JSON 解析、更不许提交删除作业。
+$PY - "$PORT" "$TOKEN" <<'PY2' && ok body_cl_malformed_blocked || bad body_cl_malformed_blocked
+import socket, sys
+port, tok = int(sys.argv[1]), sys.argv[2]
+H = ("Host: 127.0.0.1\r\nX-Ds-Token: %s\r\n" % tok).encode()
+cases = [
+    # ① 超大：超过 MAX_BODY(1MB)
+    b"POST /api/trash HTTP/1.1\r\n" + H + b"Content-Length: 999999999999\r\n\r\n",
+    # ② 负数：strtoull 会回绕成巨值，必须按超大处理
+    b"POST /api/trash HTTP/1.1\r\n" + H + b"Content-Length: -5\r\n\r\n",
+    # ③ 截断：声明 20 字节只发 14 再半关闭 → 短读必须被拒（不能解析残体）
+    b"POST /api/trash HTTP/1.1\r\n" + H + b"Content-Length: 20\r\n\r\n" + b'{"path":"short"',
+    # ④ 重复头：取首个 8，body 恰 8 字节——语义上必须走"缺 path"的拒绝路径
+    b"POST /api/trash HTTP/1.1\r\n" + H
+    + b"Content-Length: 8\r\nContent-Length: 999999999999\r\n\r\n" + b'{"a":123}',
+]
+for i, req in enumerate(cases):
+    s = socket.create_connection(("127.0.0.1", port), timeout=8)
+    s.sendall(req)
+    if i == 2:
+        s.shutdown(socket.SHUT_WR)   # 半关闭：让服务端的短读立即返回，不白等 IO 超时
+    resp = b""
+    try:
+        while len(resp) < 64:
+            chunk = s.recv(256)
+            if not chunk:
+                break
+            resp += chunk
+    except socket.timeout:
+        pass
+    s.close()
+    text = resp.decode("latin-1", "replace")
+    assert text.startswith("HTTP/1.1 4"), (i, text[:100])          # 400/403，绝不是 200/202
+    assert '"started"' not in text, (i, text[:120])                 # 更不许真的提交作业
+PY2
 
 # 11i. 单 exe 分发路径：把 exe 放进没有 web/ 的目录里跑，界面只能来自"解密出来的内嵌资源"，
 #      且解出来的字节必须和 web/ 源文件一模一样（加解密往返的端到端验证）

@@ -215,6 +215,13 @@ int xstat(const char *u8, uint64_t *size, int *is_dir, int *is_link)
     return 1;
 }
 
+/* 真实路径解析（见 xplat.h）：POSIX=realpath()，把符号链接全链解析成最终落点。
+ * gnu99 下 _DEFAULT_SOURCE 可见；NULL 自动分配（glibc/Darwin 都支持）。删除授权用（P0-7）。 */
+char *xrealpath_utf8(const char *utf8)
+{
+    return realpath(utf8, NULL);
+}
+
 int xset_writable(const char *u8)
 {
     struct stat st;
@@ -338,15 +345,22 @@ int xvol_seek_penalty(const char *root_u8)
 
 int xcache_dir(char *out, size_t cap)
 {
+    char parent[480];
     const char *x = getenv("XDG_CACHE_HOME");
     if (x && x[0]) {
         if (snprintf(out, cap, "%s/cmchen-sonar", x) <= 0) return 0;
+        if (snprintf(parent, sizeof parent, "%s", x) <= 0) return 0;
     } else {
         const char *h = getenv("HOME");
         if (!h || !h[0]) return 0;
         if (snprintf(out, cap, "%s/.cache/cmchen-sonar", h) <= 0) return 0;
+        if (snprintf(parent, sizeof parent, "%s/.cache", h) <= 0) return 0;
     }
-    mkdir(out, 0755);   /* 已存在时静默返回 */
+    /* 先立父级再立末级：裸 runner（ubuntu CI）家目录下没有 ~/.cache，只 mkdir 末级
+     * 会整体失败、缓存文件根本写不出来（dedup_cache_roundtrip 首跑 POSIX 就栽在这；
+     * Windows 的 %LOCALAPPDATA% 永远存在所以从没暴露）。两级都已存在时静默返回。 */
+    mkdir(parent, 0755);
+    mkdir(out, 0755);
     return 1;
 }
 

@@ -54,30 +54,59 @@ static void sha256_block(const unsigned char blk[64], uint32_t h[8])
 
 int xsha256(const void *in, size_t n, unsigned char out[32])
 {
-    if (!out || (!in && n)) return 0;
-    uint32_t h[8] = { 0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
-                      0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u };
-    const unsigned char *p = (const unsigned char *)in;
-    size_t off = 0;
-    while (n - off >= 64) { sha256_block(p + off, h); off += 64; }
-    unsigned char last[128];
-    size_t rem = n - off;
-    memcpy(last, p + off, rem);
-    last[rem] = 0x80;
-    size_t total = (rem + 1 + 8 <= 55) ? 64 : 128;
-    memset(last + rem + 1, 0, total - rem - 1 - 8);
-    uint64_t bits = (uint64_t)n * 8;
-    for (int i = 0; i < 8; i++)
-        last[total - 1 - i] = (unsigned char)(bits >> (8 * i));   /* 大端 */
-    sha256_block(last, h);
-    if (total == 128) sha256_block(last + 64, h);
-    for (int i = 0; i < 8; i++) {
-        out[i * 4]     = (unsigned char)(h[i] >> 24);
-        out[i * 4 + 1] = (unsigned char)(h[i] >> 16);
-        out[i * 4 + 2] = (unsigned char)(h[i] >> 8);
-        out[i * 4 + 3] = (unsigned char)(h[i]);
+    XSha256Ctx c;
+    xsha256_init(&c);
+    xsha256_update(&c, in, n);
+    return xsha256_final(&c, out);
+}
+
+/* ---- 流式接口：树摘要等"大输入"用，不在内存里攒文本 ---- */
+void xsha256_init(XSha256Ctx *c)
+{
+    static const uint32_t IV[8] = { 0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+                                    0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u };
+    memcpy(c->h, IV, sizeof IV);
+    c->total = 0;
+    c->buflen = 0;
+}
+
+void xsha256_update(XSha256Ctx *c, const void *data, size_t n)
+{
+    const unsigned char *p = (const unsigned char *)data;
+    if (!c || (!p && n)) return;
+    c->total += n;
+    if (c->buflen) {
+        size_t need = 64 - c->buflen;
+        if (n < need) { memcpy(c->buf + c->buflen, p, n); c->buflen += n; return; }
+        memcpy(c->buf + c->buflen, p, need);
+        sha256_block(c->buf, c->h);
+        p += need; n -= need; c->buflen = 0;
     }
-    xsecure_zero(h, sizeof h);
+    while (n >= 64) { sha256_block(p, c->h); p += 64; n -= 64; }
+    if (n) { memcpy(c->buf, p, n); c->buflen = n; }
+}
+
+int xsha256_final(XSha256Ctx *c, unsigned char out[32])
+{
+    if (!c || !out) return 0;
+    uint64_t bits = c->total * 8;
+    unsigned char pad[128];
+    size_t rl = c->buflen;
+    memcpy(pad, c->buf, rl);
+    pad[rl++] = 0x80;
+    size_t total = (rl + 8 <= 64) ? 64 : 128;
+    memset(pad + rl, 0, total - rl - 8);
+    for (int i = 0; i < 8; i++)
+        pad[total - 1 - i] = (unsigned char)(bits >> (8 * i));   /* 大端 */
+    sha256_block(pad, c->h);
+    if (total == 128) sha256_block(pad + 64, c->h);
+    for (int i = 0; i < 8; i++) {
+        out[i * 4]     = (unsigned char)(c->h[i] >> 24);
+        out[i * 4 + 1] = (unsigned char)(c->h[i] >> 16);
+        out[i * 4 + 2] = (unsigned char)(c->h[i] >> 8);
+        out[i * 4 + 3] = (unsigned char)(c->h[i]);
+    }
+    xsecure_zero(c->h, sizeof c->h);
     return 1;
 }
 

@@ -23,7 +23,7 @@ esac
 if [ -z "$BROWSER" ] || [ ! -x "$BROWSER" ]; then echo "DUP ACCEPT FAILED: 找不到可用浏览器（Edge/Chrome/Chromium）"; exit 1; fi
 if [ -n "$IS_WIN" ]; then EXE=./build/cmchen-sonar.exe; PY=python
 else EXE=./build/cmchen-sonar; PY=$(command -v python3 || echo python3); fi
-CDP=9335
+CDP=$($PY tools/pick_port.py 9335)   # 现找空闲口（同上：010-05 审查补）
 PROFILE="build/_edgeprofile_dup"
 GRP="tests/fixture_data/fixture/dup"
 

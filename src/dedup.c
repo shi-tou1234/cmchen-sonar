@@ -189,7 +189,10 @@ static void dcache_load(void)
     /* 不认识的头 / 条数离谱：当没有缓存，绝不让坏文件拖垮本次运行。
      * v1（三指纹、无全量哈希）刻意不认——格式和数据语义都变了，宁可让用户重建一次。 */
     if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "DSC2", 4) != 0 ||
-        fread(&n, 4, 1, f) != 1 || n > (32u << 20)) {
+        fread(&n, 4, 1, f) != 1 || n > (256u << 20) / sizeof(DCRec)) {
+        /* 条数上限改按字节算（256MB 载荷上限 ≈ 480 万条）：旧上限按条数 32M，
+         * DCRec≈56B → 一份损坏/伪造的缓存文件能许诺 1.9GB 载荷，开放寻址表再翻倍，
+         * "绝不让坏文件拖垮本次运行"就成了一句空话（P1-8，2026-10-05 审查）。 */
         fclose(f);
         return;
     }
@@ -290,6 +293,23 @@ static void dcache_flush(void)
         remove(tmp);
     }
 }
+
+/* 一轮去重的缓存账本归零：上一轮的运行记录集与磁盘表整体作废。
+ * 这是注释承诺的"随树自剪"真正落地的地方（旧实现 g_dc_run_n 从不归零、g_dc_disk
+ * 也从不清——同一进程扫 N 轮，记录集每轮 +候选数×56B、缓存文件被历史记录越写越厚，
+ * 承诺的收敛行为不存在；P0-1，2026-10-05 审查钉死）。只在 dup_run_all 入口、
+ * 工作线程尚未启动时调用，无需持锁。 */
+static void dcache_reset_run(void)
+{
+    g_dc_run_n = 0;
+    if (g_dc_disk) {
+        free(g_dc_disk);
+        g_dc_disk = NULL;
+        g_dc_disk_cap = 0;
+        g_dc_disk_n = 0;
+    }
+}
+
 
 /* ---------- 整体进度：初筛/校验各自的"已做/总数"，整机口径 ----------
  * stage: 0=不在去重 1=初筛 2=校验。写=工作线程（原子加），读=HTTP 线程（原子读）。 */
@@ -893,6 +913,7 @@ int dup_run_all(const Scanner *const *ss, int n, DupGroup ***out_groups, int **o
     throttle_init();   /* 温柔档：读 DS_DUP_IO_MBPS，未设就是空开关（见 throttle_charge） */
     if (dup_cache_enabled()) {
         if (!g_dc_mu_ready) { xmutex_init(&g_dc_mu); g_dc_mu_ready = 1; }
+        dcache_reset_run();   /* 先清上一轮的账（P0-1），再从文件装载 */
         dcache_load();
     }
     uint64_t T0 = xtick_ms();

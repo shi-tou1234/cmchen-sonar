@@ -62,8 +62,14 @@ int app_run(void)
         printf("APP_FALLBACK server not ready\n");
         return 1;
     }
-    printf("APP_SERVE %s\n", g_url);
-    fflush(stdout);
+    {   /* 只打"到 ? 为止"：令牌不进 stdout/管道/回滚缓冲（与 Windows 侧同口径，P1-3） */
+        char masked[sizeof g_url];
+        snprintf(masked, sizeof masked, "%s", g_url);
+        char *q = strchr(masked, '?');
+        if (q) *q = 0;
+        printf("APP_SERVE %s\n", masked);
+        fflush(stdout);
+    }
 
     g_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_default_size(GTK_WINDOW(g_win), 1240, 860);
@@ -71,11 +77,17 @@ int app_run(void)
     gtk_window_set_title(GTK_WINDOW(g_win), "cmchen Sonar");
     g_signal_connect(g_win, "destroy", G_CALLBACK(on_destroy), NULL);
 
-    GtkWidget *view = webkit_web_view_new();
+    /* 无痕到底（2026-10-05 审查）：用临时（ephemeral）WebKit 上下文——cookie/缓存/
+     * History 只在内存里，进程退出即散。Windows 侧是"退出全清 + 启动前清扫"，
+     * 这里从源头就不落盘，三平台"不留浏览痕迹"的口径对齐。 */
+    WebKitWebContext *ctx = webkit_web_context_new_ephemeral();
+    GtkWidget *view = webkit_web_view_new_with_context(ctx);
     g_signal_connect(view, "notify::title", G_CALLBACK(on_title), NULL);
     g_signal_connect(view, "decide-policy", G_CALLBACK(on_decide), NULL);
     gtk_container_add(GTK_CONTAINER(g_win), view);
     webkit_web_view_load_uri(WEBKIT_WEB_VIEW(view), g_url);
+    /* 导航已带上完整地址（含引导码），明文不必再留在进程里：cookie 通道从这里开始（P1-3） */
+    memset(g_url, 0, sizeof g_url);
 
     ds_ui_loop_set(1);
     gtk_widget_show_all(g_win);

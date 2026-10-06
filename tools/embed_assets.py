@@ -18,6 +18,9 @@ FILES = [("index.html", "ds_web_index"), ("style.css", "ds_web_style"),
          ("pure.js", "ds_web_pure"),
          ("app.js", "ds_web_app"), ("ui.js", "ds_web_ui"),
          ("scan.js", "ds_web_scan"), ("panels.js", "ds_web_panels"),
+         ("panel_tm.js", "ds_web_panel_tm"),
+         ("algo_demo.js", "ds_web_algo_demo"),
+         ("algo_scenes.js", "ds_web_algo_scenes"),
          ("actions.js", "ds_web_actions"),
          ("favicon.png", "ds_web_favicon"), ("brand.png", "ds_web_brand")]
 
@@ -169,7 +172,7 @@ for fname, sym in FILES:
     manifest[fname] = {"gz_len": len(gz), "fnv1a32": fnv1a32(gz), "raw_len": len(raw),
                        "seed": seed}
 
-parts.append("const WebAsset ds_web_assets[] = {\n" + "\n".join(emits) + "\n  { NULL, NULL, 0, 0, 0 },\n};\n")
+parts.append("const WebAsset ds_web_assets[] = {\n" + "\n".join(emits) + "\n  { NULL, NULL, 0, 0, 0, 0 },\n};\n")
 # 内容没变就不落盘：web/ 没改时 webassets.c 的 mtime 不动，增量编译才能真正跳过
 # 这个 6900 行的大文件（否则每次构建都重编它，.o 规则形同虚设）。产物本身字节级可复现
 # （gzip mtime=0 + 文件名派生种子），所以"内容相同"就能保证"构建结果相同"。

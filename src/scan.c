@@ -8,6 +8,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <ctype.h>
+#include <limits.h>   /* INT_MAX：名字池偏移上限检查 */
 
 typedef struct {
     XDir *dir;           /* 平台目录枚举句柄（首个条目由它自己缓冲，帧只管句柄） */
@@ -19,11 +20,13 @@ typedef struct {
 /* 与 scan.h 内联 stack 字段对齐：重定义内部栈 */
 typedef struct {
     Node *nodes; int nnodes, cap_nodes;
-    char *pool; int pool_used, pool_cap;
+    char *pool; size_t pool_used, pool_cap;   /* size_t 记账：瓶池翻倍/累加不再有 int 溢出 */
     Frame *stack; int sp, stack_cap;
     int done, root;
     char *abspath;   /* 根绝对路径（UTF-8，反斜杠风格，去尾部分隔符） */
     uint64_t files, dirs, denied, truncated;
+    uint64_t bytes_seen;   /* 已见文件的 self 之和（进度用，O(1) 累加；
+                            * 目录树 size 改为扫描收尾时逆序一趟汇总，见 finalize_sizes） */
     const char *err;
     char **ex;       /* 排除前缀（小写、'/' 风格、无尾分隔符） */
     int nex;
@@ -44,16 +47,17 @@ static void grow_nodes(ScanImpl *s)
 
 static int pool_add(ScanImpl *s, const char *name)
 {
-    int need = (int)strlen(name) + 1;
+    size_t need = strlen(name) + 1;
     if (s->pool_used + need > s->pool_cap) {
-        int nc = s->pool_cap ? s->pool_cap * 2 : 8192;
+        size_t nc = s->pool_cap ? s->pool_cap * 2 : 8192;
         while (s->pool_used + need > nc) nc *= 2;
-        char *p = (char *)realloc(s->pool, (size_t)nc);
+        char *p = (char *)realloc(s->pool, nc);
         if (!p) return -1;
         s->pool = p; s->pool_cap = nc;
     }
-    memcpy(s->pool + s->pool_used, name, (size_t)need);
-    int off = s->pool_used;
+    if (s->pool_used > (size_t)INT_MAX) return -1;   /* 偏移要用 int 传给 Node：超限宁缺勿错 */
+    memcpy(s->pool + s->pool_used, name, need);
+    int off = (int)s->pool_used;
     s->pool_used += need;
     return off;
 }
@@ -80,9 +84,17 @@ static int new_node(ScanImpl *s, int parent, const char *name, int is_dir)
     return idx;
 }
 
-static void add_size_up(ScanImpl *s, int node, uint64_t sz)
+/* 大小汇总改为"扫描收尾逆序一趟 O(n)"（原实现每加一个文件沿父链上溯 O(n×深度)）。
+ * 成立条件：子节点编号恒大于父节点（new_node 先建父、索引顺序分配）——逆序走一遍，
+ * 先把 self 记到自身、再把子树和上卷给父，一趟即得与旧版逐字节一致的结果。
+ * 扫描中途的实时进度用 bytes_seen 单独记账，不依赖这棵树。 */
+static void finalize_sizes(ScanImpl *s)
 {
-    while (node >= 0) { s->nodes[node].size += sz; node = s->nodes[node].parent; }
+    for (int i = s->nnodes - 1; i > 0; i--) {
+        s->nodes[i].size += s->nodes[i].self;
+        int p = s->nodes[i].parent;
+        if (p >= 0) s->nodes[p].size += s->nodes[i].size;
+    }
 }
 
 static char *name_of(const ScanImpl *s, int node)
@@ -215,7 +227,7 @@ static void handle_entry(ScanImpl *s, int dir_node, const XDirEnt *e)
                     s->nodes[ch].fid = xfile_id_make(s->vol_serial, e->fid);
                 s->nodes[ch].mtime = e->mtime;
                 s->nodes[ch].ctime = e->ctime;
-                add_size_up(s, ch, s->nodes[ch].self);
+                s->bytes_seen += s->nodes[ch].self;   /* 进度累加 O(1)；树上的 size 收尾一趟汇总 */
                 s->files++;
             }
         }
@@ -272,6 +284,7 @@ int scan_step_ms(Scanner *hs, int budget_ms)
     ScanImpl *s = (ScanImpl *)hs;
     uint64_t t0 = xtick_ms();
     int dirs_finished = 0;
+    unsigned tick = 0;
     while (s->sp > 0) {
         Frame *fr = &s->stack[s->sp - 1];
         XDirEnt e;
@@ -290,9 +303,14 @@ int scan_step_ms(Scanner *hs, int budget_ms)
                 s->denied++;
             }
         }
-        if ((long long)(xtick_ms() - t0) >= budget_ms) return dirs_finished;
+        /* 每 256 个条目才查一次时钟：百万文件省下百万次时钟调用，超预算最多多跑
+         * 256 个条目的时间（亚毫秒）；budget<=0 时退回逐条检查（语义=不超预算）。 */
+        if ((++tick & 255u) == 0 || budget_ms <= 0) {
+            if ((long long)(xtick_ms() - t0) >= budget_ms) return dirs_finished;
+        }
     }
     s->done = 1;
+    finalize_sizes(s);   /* 收尾一趟 O(n)：此后树上 size 与旧版逐字节一致，交给消费者 */
     return dirs_finished;
 }
 
@@ -334,7 +352,7 @@ void scan_progress(const Scanner *hs, uint64_t *files, uint64_t *dirs, uint64_t 
     ScanImpl *s = (ScanImpl *)hs;
     if (files) *files = s->files;
     if (dirs) *dirs = s->dirs;
-    if (bytes) *bytes = (s->root >= 0) ? s->nodes[s->root].size : 0;
+    if (bytes) *bytes = s->bytes_seen;   /* O(1) 累计的已见字节（收尾前也实时可见） */
     if (cur_dir && cur_sz) {
         cur_dir[0] = 0;
         if (s->sp > 0) {
@@ -501,27 +519,16 @@ int scan_dump_json(const Scanner *hs, const char *path_utf8,
     return 0;
 }
 
-/* ---- 树摘要：DFS（子节点按名升序）行 "relpath\tsize\n"，bcrypt SHA-256 hex ---- */
+/* ---- 树摘要：DFS（子节点按名升序）行 "relpath\tsize\n"，SHA-256 hex ----
+ * 2026-10-05 审查修订：改流式哈希——旧版先把整棵树的文本攒进内存再一次性 SHA-256，
+ * 百万节点可达数百 MB，且 sb_add 的 OOM 会静默产出部分文本的摘要；现在逐行喂给
+ * XSha256Ctx，内存里只有一行的余量，失败语义也变得干净。 */
 
 typedef struct { const char *k; int v; } KV;
 static int cmp_kv(const void *a, const void *b)
 {
     const KV *x = (const KV *)a, *y = (const KV *)b;
     return strcmp(x->k, y->k);
-}
-
-typedef struct { char *buf; size_t len, cap; } SB;
-static void sb_add(SB *s, const char *str)
-{
-    size_t l = strlen(str);
-    while (s->len + l + 1 > s->cap) {
-        size_t nc = s->cap ? s->cap * 2 : 65536;
-        char *p = (char *)realloc(s->buf, nc);
-        if (!p) return;
-        s->buf = p; s->cap = nc;
-    }
-    memcpy(s->buf + s->len, str, l + 1);
-    s->len += l;
 }
 
 /* 摘要遍历同样是显式栈（同 dump_node 的理由）：每帧自带"排好序的孩子清单"和本节点前缀串。
@@ -545,16 +552,22 @@ static void dig_frame_open(DigFrame *fr, const ScanImpl *s, int node, char *pref
     fr->kvs = kvs; fr->n = n;
 }
 
-static void dig_node(SB *sb, const ScanImpl *s, int root, const char *prefix)
+static void dig_emit(XSha256Ctx *h, const char *prefix, uint64_t size)
+{
+    char szbuf[32];
+    int n = snprintf(szbuf, sizeof szbuf, "\t%llu\n", (unsigned long long)size);
+    if (prefix[0]) xsha256_update(h, prefix, strlen(prefix));
+    if (n > 0) xsha256_update(h, szbuf, (size_t)n);
+}
+
+static void dig_node(XSha256Ctx *h, const ScanImpl *s, int root, const char *prefix)
 {
     int cap = 64, sp = 0;
     DigFrame *st = (DigFrame *)malloc((size_t)cap * sizeof(DigFrame));
     if (!st) return;
     char *rp = strdup(prefix);
     if (!rp) { free(st); return; }
-    char szbuf[32];
-    snprintf(szbuf, sizeof szbuf, "\t%llu\n", (unsigned long long)s->nodes[root].size);
-    sb_add(sb, rp); sb_add(sb, szbuf);
+    dig_emit(h, rp, s->nodes[root].size);
     dig_frame_open(&st[sp], s, root, rp); sp++;
     while (sp > 0) {
         DigFrame *fr = &st[sp - 1];
@@ -570,8 +583,7 @@ static void dig_node(SB *sb, const ScanImpl *s, int root, const char *prefix)
         if (!cp) continue;                      /* 内存不够：跳这一个孩子（同递归版） */
         if (fr->prefix[0]) sprintf(cp, "%s/%s", fr->prefix, cn);
         else strcpy(cp, cn);
-        snprintf(szbuf, sizeof szbuf, "\t%llu\n", (unsigned long long)s->nodes[child].size);
-        sb_add(sb, cp); sb_add(sb, szbuf);
+        dig_emit(h, cp, s->nodes[child].size);
         if (sp >= cap) {
             int nc = cap * 2;
             DigFrame *p = (DigFrame *)realloc(st, (size_t)nc * sizeof(DigFrame));
@@ -587,13 +599,11 @@ static void dig_node(SB *sb, const ScanImpl *s, int root, const char *prefix)
 char *scan_tree_digest_hex(const Scanner *hs)
 {
     const ScanImpl *s = (const ScanImpl *)hs;
-    SB sb; sb.buf = NULL; sb.len = sb.cap = 0;
-    if (s->root >= 0) dig_node(&sb, s, s->root, "");
-    if (!sb.buf) sb.buf = (char *)calloc(1, 1);
+    XSha256Ctx ctx;
+    xsha256_init(&ctx);
+    if (s->root >= 0) dig_node(&ctx, s, s->root, "");
     unsigned char hash[32];
-    int ok = sb.buf && xsha256(sb.buf, sb.len, hash);
-    free(sb.buf);
-    if (!ok) return NULL;
+    if (!xsha256_final(&ctx, hash)) return NULL;
     char *hex = (char *)malloc(65);
     if (!hex) return NULL;
     for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", hash[i]);

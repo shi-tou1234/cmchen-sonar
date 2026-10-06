@@ -59,11 +59,21 @@ static void key_bytes(unsigned char out[32])
     xsecure_zero(pool, sizeof pool);   /* 拼完就擦，别在栈上再留一份 */
 }
 
+/* 反调试的编译期开关：**默认关**（P1-19，2026-10-05 审查）。
+ * 收益（抬逆向成本）远小于风险：用户开着 WinDbg 调别的东西、或某个正常软件进程名
+ * 恰好含工具名子串，界面就会拒绝解密 → 503 白屏，而普通用户没有自助逃生口
+ * （DS_NO_TOOL_SCAN 是内部人才知道的口子）。要发"加固版"就在 CFLAGS 里加
+ * -DDS_ANTIDEBUG=1 —— 与报告第八章"安全边界"的口径一致：这是抬成本，不是安全边界。 */
+#ifndef DS_ANTIDEBUG
+#define DS_ANTIDEBUG 0
+#endif
+
 #ifdef _WIN32
 /* ---------- 调试器闸门（Windows：四道检测） ---------- */
 /* 常见逆向工具进程名（小写子串）——掩码存放（见 tools/gen_strblob.py），启动时解一次：
  * 静态扫可打印字符不再直接拿到这份名单（抬成本用）。命中就拒绝解密——正常用户不会开着这些。
  * 万一误判（自己也开着一个），设 DS_NO_TOOL_SCAN=1 可以跳过这项。 */
+#if DS_ANTIDEBUG
 static char g_re_tools[SB_TOOL_COUNT][32];
 static int g_re_tools_ready;
 
@@ -92,8 +102,13 @@ static int re_tool_running(void)
         int cn = WideCharToMultiByte(CP_UTF8, 0, pe.szExeFile, -1, name, sizeof name, NULL, NULL);
         if (cn <= 0) continue;
         for (int i = 0; name[i]; i++) if (name[i] >= 'A' && name[i] <= 'Z') name[i] = (char)(name[i] + 32);
-        for (int t = 0; t < SB_TOOL_COUNT && !hit; t++)
-            if (strstr(name, g_re_tools[t])) hit = 1;
+        for (int t = 0; t < SB_TOOL_COUNT && !hit; t++) {
+            /* 精确匹配（去 .exe 扩展后全等），不再子串扫描：子串会让 scylla-server.exe
+             * 这类正常软件误伤、整个界面拒绝解密变白屏（P1-19）。 */
+            size_t tl = strlen(g_re_tools[t]);
+            if (strncmp(name, g_re_tools[t], tl) == 0 && (name[tl] == 0 || name[tl] == '.'))
+                hit = 1;
+        }
     } while (!hit && Process32NextW(snap, &pe));
     CloseHandle(snap);
     return hit;
@@ -127,7 +142,7 @@ static int hw_breakpoints(void)
     return hit;
 }
 
-int ds_debugger_present(void)
+static int debugger_probe(void)
 {
     if (IsDebuggerPresent()) return 1;
     BOOL remote = FALSE;
@@ -151,23 +166,44 @@ int ds_debugger_present(void)
     if (re_tool_running()) return 1;
     return 0;
 }
+#endif /* DS_ANTIDEBUG */
+
+int ds_debugger_present(void)
+{
+#if DS_ANTIDEBUG
+    /* 判定缓存 10 秒：页面加载连发 ~7 个资源请求，每个都做两轮全系统快照
+     * （进程表 + 线程表）是白交的税；10 秒粒度对"是否被调试"足够新鲜（P2）。 */
+    static uint32_t cache_at; static int cache_val;
+    uint32_t now = (uint32_t)xtick_ms();
+    if (cache_at != 0 && (uint32_t)(now - cache_at) < 10000u) return cache_val;
+    int v = debugger_probe();
+    cache_at = now ? now : 1u;   /* now==0（开机后第一毫秒）用 1 占位，保持缓存有效 */
+    cache_val = v;
+    return v;
+#else
+    return 0;   /* 默认不查：见文件上部 DS_ANTIDEBUG 说明 */
+#endif
+}
 
 /* 把当前线程对调试器藏起来（NtSetInformationThread + ThreadHideFromDebugger）。
  * 建议在每个我们自己的线程开头调一次：挂上调试器后再启动的线程，调试器看不到。 */
 void ds_hide_thread_from_debugger(void)
 {
+#if DS_ANTIDEBUG
     HMODULE nt = GetModuleHandleA("ntdll.dll");
     if (!nt) return;
     typedef LONG (WINAPI *PfnSit)(HANDLE, ULONG, PVOID, ULONG);
     PfnSit sit = (PfnSit)(void *)GetProcAddress(nt, "NtSetInformationThread");
     if (sit) sit(GetCurrentThread(), 0x11 /*ThreadHideFromDebugger*/, NULL, 0);
+#endif
+    /* DS_ANTIDEBUG=0（默认）：不隐藏——调用点原样保留，行为退化成空 */
 }
 
 #else /* POSIX：轻量两道，够用就好（macOS/Linux 没有"隐藏线程"这回事） */
 
 int ds_debugger_present(void)
 {
-#if defined(__linux__)
+#if DS_ANTIDEBUG && defined(__linux__)
     /* /proc/self/status 的 TracerPid：正被 ptrace 着就是有调试器 */
     FILE *f = fopen("/proc/self/status", "r");
     if (!f) return 0;
@@ -178,7 +214,7 @@ int ds_debugger_present(void)
     }
     fclose(f);
     return traced;
-#elif defined(__APPLE__)
+#elif DS_ANTIDEBUG && defined(__APPLE__)
     struct kinfo_proc info;
     size_t sz = sizeof info;
     int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid() };
@@ -186,7 +222,7 @@ int ds_debugger_present(void)
     if (sysctl(mib, 4, &info, &sz, NULL, 0) != 0) return 0;
     return (info.kp_proc.p_flag & P_TRACED) ? 1 : 0;
 #else
-    return 0;
+    return 0;   /* 默认不查：见文件上部 DS_ANTIDEBUG 说明 */
 #endif
 }
 

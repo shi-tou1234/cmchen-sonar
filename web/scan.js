@@ -30,6 +30,9 @@ async function startScan(mode, root) {
   lastScan = { mode, root };
   progPrev = null; progSpeed = 0;      /* 新扫描的速度重新起算，别继承上一轮的 */
   $("prog-eta").textContent = "";
+  /* 失联残留复位（上一轮可能停在失联的变淡态）：不复位的话，重扫成功进度条仍是灰的 */
+  $("prog-fill").style.opacity = "";
+  $("prog-pct").parentElement.style.opacity = "";
   /* 停止按钮复位（上一轮可能停在"正在停止…"） */
   $("prog-stop").disabled = false;
   $("prog-stop").textContent = "停止扫描";
@@ -56,6 +59,8 @@ on("prog-stop", "onclick", async () => {
 let lastReport = null;   /* 最近一次报告 JSON（导出与自检用；数字来源仍是内核） */
 let progPrev = null, progSpeed = 0;   /* 上一次采样点与平滑后的速率（每轮扫描开始时清空） */
 
+let pollFailCount = 0;   /* 连续失联次数：退避重排的依据（600ms 起、2s 封顶） */
+
 function pollStatus() {
   if (pollTimer) clearTimeout(pollTimer);
   pollTimer = setTimeout(async () => {
@@ -65,11 +70,21 @@ function pollStatus() {
       st = JSON.parse(t);
     } catch (e) { st = null; }
     if (!st) {
-      $("prog-text").textContent = "服务没响应了——黑窗可能被关掉了。重新打开 cmchen Sonar 即可恢复。";
-      $("prog-fill").style.opacity = "0.25"; /* 进度条原地变淡表示失联，不再假装 100% */
+      /* 失联不再断链（P0-3，2026-10-05 审查）：一次网络抖动不该把轮询永久打死、
+       * 停止扫描也没人收尾。原地变淡表示失联，按退避重排下一拍——服务恢复即自愈；
+       * 恢复后的透明度复位在下面的正常分支里做（这里只管"变淡 + 继续等"）。 */
+      pollFailCount++;
+      $("prog-text").textContent = "服务暂时没响应——黑窗若被关掉请重新打开 cmchen Sonar；正在自动重试…";
+      $("prog-fill").style.opacity = "0.25";
       $("prog-pct").parentElement.style.opacity = ".35";
+      pollTimer = setTimeout(pollStatus, Math.min(2000, 600 * pollFailCount));
       return;
     }
+    pollFailCount = 0;
+    /* 从失联里活过来了（含同一次扫描中途失联又恢复）：复位失联分支压下的透明度。
+     * startScan 的复位只管"新一轮"，这里管"同一轮"，两处都要有。 */
+    $("prog-fill").style.opacity = "";
+    $("prog-pct").parentElement.style.opacity = "";
     /* 用户点了停止：服务端把状态回 idle 后，这里收尾——按钮复位、回开始屏。
      * （服务失联走上面的分支；全新打开的页面根本不会进入轮询，所以 idle 不会误伤初始态。） */
     if (st.phase === "idle") {
@@ -116,6 +131,10 @@ function pollStatus() {
     /* 不确定式钉满整条（沿用旧口径）；去重/report 阶段只流动、宽度跟真实台阶走，不冒充满格 */
     $("prog-fill").style.width = (indet && st.phase !== "dedup" && st.phase !== "report" ? 100 : Math.min(100, pct)) + "%";
     $("prog-pct").textContent = indet ? "–" : pct;
+    {   /* 读屏口径（P1-10）：不定进度移除 valuenow，确定进度实时更新 */
+      const pa = $("prog-aria");
+      if (pa) { if (indet) pa.removeAttribute("aria-valuenow"); else pa.setAttribute("aria-valuenow", String(pct)); }
+    }
     setBadge("progress-card", indet ? "…" : pct + "%");   /* 目录栏上也能看到扫到哪了 */
     $("prog-files").textContent = (st.files || 0).toLocaleString();
     /* 速度与剩余时间：拿两次采样的字节差算速率，指数平滑一下（不然数字会乱跳）。

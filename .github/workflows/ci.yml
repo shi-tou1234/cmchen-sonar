@@ -9,6 +9,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# 同一分支的连续推送取消旧跑（PR 双触发也不重复烧机）：2026-10-05 审查补的地基项。
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     strategy:
@@ -19,6 +24,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 · 钉死到 commit（防可变 tag 被移动/劫持）
+        with:
+          fetch-depth: 0                     # doc_sync 的提交数对账要数全历史，浅克隆只会数到 1
 
       - name: Install MinGW-w64 (Windows)
         if: runner.os == 'Windows'
@@ -55,9 +62,35 @@ jobs:
           Write-Host "RECYCLE_BIN_OK"
           exit 0
 
-      - name: Full acceptance suite
+      - name: Full acceptance suite (Windows：警告即错误门禁)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          WERROR: "1"
+        run: bash tools/run_tests.sh
+
+      - name: Full acceptance suite (macOS)
+        if: runner.os == 'macOS'
         shell: bash
         run: bash tools/run_tests.sh
+
+      - name: Full acceptance suite (Linux：警告即错误门禁)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          WERROR: "1"
+        run: bash tools/run_tests.sh
+
+      - name: Acceptance logs on failure
+        if: failure()
+        shell: bash
+        run: |
+          # 失败时把账本摊开（不上传工件也能在日志里看到"红在哪一条"）
+          for f in build/rt_*.log build/rt_*.txt; do
+            [ -f "$f" ] || continue
+            echo "===== $f (tail) ====="
+            tail -40 "$f"
+          done
 
       - name: App window smoke (macOS / Linux)
         if: runner.os != 'Windows'
@@ -78,3 +111,39 @@ jobs:
           grep -E "APP_SERVE|APP_UI|APP_FALLBACK|^SERVE http" build/_appsmoke.log || true
           kill $APID 2>/dev/null || true
           echo "APP SMOKE PASS"
+
+  # Linux 消毒器任务（2026-10-05 审查补）：ASan + UBSan 下跑"无 GUI 的核心验收"，
+  # 抓内存错误与未定义行为。detect_leaks=0：本项目有若干"故意泄漏到进程退出"的
+  # 设计（如 g_dc_disk 的缓存表），LeakSanitizer 会把它们全报成噪音。
+  san:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 · 钉死到 commit
+        with:
+          fetch-depth: 0                     # doc_sync 的提交数对账要数全历史
+      - name: Install WebKitGTK + deps (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev pkg-config
+      - name: Sanitizer build (WERROR=1 SAN=1)
+        run: make WERROR=1 SAN=1 cli
+      - name: Core acceptance under ASan/UBSan
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:strict_string_checks=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          set -e
+          BIN=./build/cmchen-sonar
+          python3 tools/make_fixture.py
+          $BIN --plan quick >/dev/null
+          $BIN --dump-json tests/fixture_data/fixture build/rt_dump.json >/dev/null
+          python3 tools/fixture_check.py build/rt_dump.json
+          $BIN --tiers-json tests/fixture_data/fixture build/rt_tiers.json >/dev/null
+          python3 tests/test_tiers_check.py build/rt_tiers.json
+          $BIN --dup-json tests/fixture_data/fixture build/rt_dup.json >/dev/null
+          python3 tests/test_dedup_check.py build/rt_dup.json
+          $BIN --assets-info | tail -1
+          bash tools/accept_web.sh
+          echo "SAN ACCEPT PASS"

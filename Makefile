@@ -11,6 +11,11 @@
 #
 # 注意：Windows 的最小 make 是 MinGW-w64 自带的 mingw32-make（本机 D:\mingw64\bin）。
 
+# 公共加固/减面（三平台同口径，GCC/clang 都认）：不写 .comment 标识、去掉用不着的
+# 异常展开表、函数/数据分段配合链接期 gc-sections 减体积。2026-10-05 审查修订：
+# 原先只写在 Windows 分支，POSIX 构建在裸奔——提到公共段。
+HARDEN := -fno-ident -fno-asynchronous-unwind-tables -fno-unwind-tables -ffunction-sections -fdata-sections
+
 ifdef OS
 # ---------------- Windows（MinGW-w64） ----------------
 CC      = gcc
@@ -22,7 +27,6 @@ EXE     := build/cmchen-sonar.exe
 # （-flto 见下面公共段落的说明）
 CPPFLAGS += -D__USE_MINGW_ANSI_STDIO=1 -D_WIN32_WINNT=0x0A00
 CFLAGS   += -std=c99 -O2 -Wall -Wextra -flto
-HARDEN   := -fno-ident -fno-asynchronous-unwind-tables -fno-unwind-tables -ffunction-sections -fdata-sections
 LDFLAGS  := -mwindows -static -s -flto -Wl,--gc-sections -Wl,--nxcompat -Wl,--dynamicbase -Wl,--high-entropy-va
 LDLIBS   := -lbcrypt -lshell32 -lole32 -luuid -lws2_32 -ladvapi32
 PLATFORM_SRC := src/xplat_win.c src/trash.c src/pickdir.c src/appwin.c
@@ -48,6 +52,20 @@ LDFLAGS := -Wl,--gc-sections -flto
 LDLIBS  := $(shell pkg-config --libs gtk+-3.0 $(WEBKIT_PKG))
 PLATFORM_SRC := src/xplat_posix.c src/trash_posix.c src/pickdir_gtk.c src/appwin_gtk.c
 endif
+endif
+
+# 消毒器构建（SAN=1）：ASan + UBSan，抓内存错误与未定义行为——
+# CI 的 Linux san 任务用（`make SAN=1`）；本地普通构建不带（发布口径 -O2）。
+# 注意：MinGW 的 ASan 支持不完整，SAN=1 只面向 POSIX。
+ifdef SAN
+CFLAGS  += -fsanitize=address,undefined -fno-omit-frame-pointer -g
+LDFLAGS += -fsanitize=address,undefined
+endif
+
+# 警告即错误（WERROR=1）：CI 门禁用（Windows 主矩阵 + Linux san 任务带，
+# mac 暂不带——本地没有 clang 环境可先验证，避免把 CI 打红）。
+ifdef WERROR
+CFLAGS += -Werror
 endif
 
 # 平台无关的公共源（纯逻辑 + 平台层公共件）
@@ -76,11 +94,13 @@ OBJS := $(addprefix build/,$(notdir $(SRCS)))
 OBJS := $(OBJS:.c=.o)
 OBJS := $(OBJS:.m=.o)
 
+# -isystem third_party：第三方头按系统头待遇——它们自身的告警（WebView2.h 的
+# extern 初始化警告等）不该拦下自家的 -Werror 门禁。
 build/%.o: src/%.c
-	$(CC) $(CFLAGS) $(CPPFLAGS) $(HARDEN) -Ithird_party -MMD -MP -c $< -o $@
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(HARDEN) -isystem third_party -MMD -MP -c $< -o $@
 
 build/%.o: src/%.m
-	$(CC) $(CFLAGS) $(CPPFLAGS) $(HARDEN) -Ithird_party -MMD -MP -c $< -o $@
+	$(CC) $(CFLAGS) $(CPPFLAGS) $(HARDEN) -isystem third_party -MMD -MP -c $< -o $@
 
 $(EXE): $(OBJS) $(RES)
 	$(CC) $(OBJS) $(RES) $(LDFLAGS) -o $@ $(LDLIBS)

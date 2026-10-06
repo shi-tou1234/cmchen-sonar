@@ -28,8 +28,8 @@ const vm = require("vm");
 const ROOT = path.join(__dirname, "..");
 const IDX = fs.readFileSync(path.join(ROOT, "web", "index.html"), "utf8");
 // 拆成多份后：前端 = 这份清单（顺序与 index.html 的 <script> 一致）
-const UI_SCRIPTS = ["web/pure.js", "web/app.js", "web/ui.js", "web/scan.js", "web/panels.js", "web/actions.js"];
-const UI_ONLY = ["web/app.js", "web/ui.js", "web/scan.js", "web/panels.js", "web/actions.js"];
+const UI_SCRIPTS = ["web/pure.js", "web/app.js", "web/ui.js", "web/scan.js", "web/panels.js", "web/panel_tm.js", "web/algo_scenes.js", "web/algo_demo.js", "web/actions.js"];
+const UI_ONLY = ["web/app.js", "web/ui.js", "web/scan.js", "web/panels.js", "web/panel_tm.js", "web/algo_scenes.js", "web/algo_demo.js", "web/actions.js"];
 const APP = UI_ONLY.map((f) => fs.readFileSync(path.join(ROOT, f), "utf8")).join("\n");
 
 let pass = 0, fail = 0;
@@ -116,15 +116,60 @@ const not_listed = scripts.filter((s) => !listed.includes(s));
 ok("embedded_scripts", not_listed.length === 0,
    "页面要加载但没进内嵌清单（exe 里会白屏）：" + not_listed.join(", "));
 
-// 拆开之后防止再长回一个巨无霸：单份前端脚本超过 700 行就报红
-const fat = UI_SCRIPTS
-  .map((f) => [f, fs.readFileSync(path.join(ROOT, f), "utf8").split("\n").length])
-  .filter(([, n]) => n > 700);
-ok("file_sizes", fat.length === 0,
-   "单个前端脚本超过 700 行（拆开的收益会被长回去抹平）：" + fat.map(([f, n]) => f + "=" + n).join(", "));
+// 拆开之后防止再长回巨型单件（2026-10-05 审查修订）：闸门从"行数"改成"字节数"，
+// 并覆盖 web/** 全部界面文件（此前 .css/.html 完全裸奔；行数闸门也挡不住用超长单行堆出的体积）。
+const SIZE_LIMIT = { ".js": 32 * 1024, ".css": 80 * 1024, ".html": 30 * 1024 };
+const fat = [];
+for (const f of fs.readdirSync(path.join(ROOT, "web"))) {
+  const ext = path.extname(f);
+  if (!SIZE_LIMIT[ext]) continue;
+  const n = fs.statSync(path.join(ROOT, "web", f)).size;
+  if (n > SIZE_LIMIT[ext]) fat.push(f + "=" + n + "B>" + SIZE_LIMIT[ext] + "B");
+}
+ok("file_sizes", fat.length === 0, "界面文件体积超限（防巨无霸回潮）：" + fat.join(", "));
+
+// 悬空关键帧（2026-10-05 审查实锤类）：animation 引用的名字必须在 style.css 里
+// 有对应 @keyframes——.toast::after 曾引用不存在的 toast-life，倒计时条画出来却
+// 从不缩（一根撒谎的进度条）。这类"引用不存在"从此自动变红。
+{
+  const cssText = fs.readFileSync(path.join(ROOT, "web", "style.css"), "utf8");
+  const defined = new Set([...cssText.matchAll(/@keyframes\s+([A-Za-z0-9_-]+)/g)].map((m) => m[1]));
+  // ds-reveal 一类关键帧由脚本按按钮位置动态拼出来（app.js），定义域要算上全部前端 JS
+  for (const f of fs.readdirSync(path.join(ROOT, "web"))) {
+    if (!f.endsWith(".js")) continue;
+    const js = fs.readFileSync(path.join(ROOT, "web", f), "utf8");
+    for (const m of js.matchAll(/@keyframes\s+([A-Za-z0-9_-]+)/g)) defined.add(m[1]);
+  }
+  const used = new Set([...cssText.matchAll(/animation(?:-name)?:\s*([A-Za-z0-9_-]+)/g)]
+    .map((m) => m[1]).filter((n) => n !== "none" && n !== "var"));
+  const dangling = [...used].filter((n) => !defined.has(n));
+  ok("css_keyframes_defined", dangling.length === 0,
+     "animation 引用了不存在的关键帧：" + dangling.join(", "));
+}
 
 // ---------- 3. 纯函数：已知用例 ----------
 const pure = require(path.join(ROOT, "web", "pure.js"));
+
+// 算法演示：帧生成器必须真能跑（Node 下无 DOM 时 algo_demo.js 导出它们）——
+// 四个演示各自"帧数够、每帧有说明、关键不变量成立"，跑挂/跑空/跑疯都在这里变红。
+{
+  const ad = require(path.join(ROOT, "web", "algo_scenes.js"));
+  let okAll = true, det = [];
+  const names = ["scan", "topk", "tm", "dup"];
+  for (const n of names) {
+    const frames = ad[n]();
+    if (!(frames.length >= 3)) { okAll = false; det.push(n + "=frames:" + frames.length); }
+    if (!frames.every((f) => typeof f.cap === "string" && f.cap.length > 5)) { okAll = false; det.push(n + "=cap"); }
+  }
+  const sc = ad.scan();
+  if (!(sc.some((f) => f.trunc === 1))) { okAll = false; det.push("scan=trunc"); }
+  const tk = ad.topk();
+  if (!tk.every((f) => f.heap.length <= 3)) { okAll = false; det.push("topk=K"); }
+  const tm = ad.tm();
+  if (tm[tm.length - 1].rects.length !== 6) { okAll = false; det.push("tm=cover"); }
+  if (ad.dup().length < 5) { okAll = false; det.push("dup=stages"); }
+  ok("algo_demo_frames", okAll, "算法演示帧生成失败： " + det.join(", "));
+}
 ok("eta_known_cases",
    pure.etaText(500, 1000, 100) === "约 100 B/s · 还剩 5 秒" &&
    pure.etaText(0, 1000, 0) === "" &&

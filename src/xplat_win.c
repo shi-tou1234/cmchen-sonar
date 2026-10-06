@@ -206,13 +206,16 @@ XDir *xdir_open(const char *u8path)
     return d;
 }
 
-/* 兜底路线的填条目：与旧版逐字节同口径，fid 一律未知 */
+/* 兜底路线的填条目：与旧版逐字节同口径，fid 一律未知。
+ * 内部失败（名字转不出来）返回 -1=枚举错误，绝不能 return 0——在 xdir_next 的
+ * 契约里 0 是"目录干净结束"，内部失败冒充 EOF 会把本目录剩余条目静默吞掉
+ * （N4，2026-10-05 审查）。 */
 static int xdir_fill_find(XDir *d, XDirEnt *out)
 {
     int cn = WideCharToMultiByte(CP_UTF8, 0, d->fd.cFileName, -1, d->name, (int)sizeof d->name, NULL, NULL);
     if (cn <= 0) {
         char *nm = fs_utf16_to_utf8(d->fd.cFileName);
-        if (!nm) return 0;
+        if (!nm) return -1;
         snprintf(d->name, sizeof d->name, "%s", nm);
         free(nm);
     }
@@ -226,7 +229,9 @@ static int xdir_fill_find(XDir *d, XDirEnt *out)
     return 1;
 }
 
-/* 批量路线的填条目：名字不带 NUL（FileNameLength 是字节数），自己补 */
+/* 批量路线的填条目：名字不带 NUL（FileNameLength 是字节数），自己补。
+ * 内部失败返回 -1=枚举错误（同 xdir_fill_find 的契约说明：0 会被当成"目录干净
+ * 结束"，一条超长名的堆分配失败就把剩余条目全吞掉——N4）。 */
 static int xdir_fill_fid(XDir *d, XDirEnt *out)
 {
     FILE_ID_BOTH_DIR_INFO *di = (FILE_ID_BOTH_DIR_INFO *)(d->buf + d->bufpos);
@@ -242,12 +247,12 @@ static int xdir_fill_fid(XDir *d, XDirEnt *out)
     if (cn <= 0) {
         /* 装不下（异种文件系统的超长名）：走堆分配，保持"截断而非丢条目"的旧行为 */
         wchar_t *wide = (wchar_t *)malloc(((size_t)wn + 1) * sizeof(WCHAR));
-        if (!wide) return 0;
+        if (!wide) return -1;
         memcpy(wide, di->FileName, (size_t)wn * sizeof(WCHAR));
         wide[wn] = 0;
         char *nm = fs_utf16_to_utf8(wide);
         free(wide);
-        if (!nm) return 0;
+        if (!nm) return -1;
         snprintf(d->name, sizeof d->name, "%s", nm);
         free(nm);
     } else {
@@ -308,6 +313,46 @@ int xstat(const char *u8, uint64_t *size, int *is_dir, int *is_link)
     }
     free(w);
     return 1;
+}
+
+char *xrealpath_utf8(const char *utf8)
+{
+    /* 打开"路径本身"（目录要 FILE_FLAG_BACKUP_SEMANTICS；0 访问权不惊动独占锁），
+     * 再让 GetFinalPathNameByHandleW 把整条链上的 junction/符号链接解析成最终落点。
+     * 词法前缀看不见链接背后的真实位置——删除授权必须用这里的结果（P0-7）。 */
+    wchar_t *w = fs_to_extended(utf8);
+    if (!w) return NULL;
+    HANDLE h = CreateFileW(w, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    wchar_t stackbuf[MAX_PATH];
+    DWORD need = GetFinalPathNameByHandleW(h, stackbuf, MAX_PATH, 0);
+    wchar_t *big = NULL, *name = stackbuf;
+    if (need == 0) { CloseHandle(h); return NULL; }
+    if (need >= MAX_PATH) {   /* 装不下：按报来的长度再来一次 */
+        big = (wchar_t *)malloc(((size_t)need + 1) * sizeof(wchar_t));
+        if (!big || GetFinalPathNameByHandleW(h, big, need, 0) == 0) {
+            free(big);
+            CloseHandle(h);
+            return NULL;
+        }
+        name = big;
+    }
+    CloseHandle(h);
+    /* 剥 \\?\ 前缀（UNC 形态 \\?\UNC\server\share 还原成 \\server\share） */
+    wchar_t *p = name;
+    if (p[0] == L'\\' && p[1] == L'\\' && p[2] == L'?' && p[3] == L'\\') {
+        p += 4;
+        if (p[0] == L'U' && p[1] == L'N' && p[2] == L'C' && p[3] == L'\\') {
+            size_t rl = wcslen(p);
+            memmove(p + 2, p + 4, (rl - 3) * sizeof(wchar_t));
+            p[0] = L'\\'; p[1] = L'\\';   /* "UNC\server\share" → "\\server\share" */
+        }
+    }
+    char *out = fs_utf16_to_utf8(p);
+    free(big);
+    return out;
 }
 
 int xset_writable(const char *u8)

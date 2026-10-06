@@ -13,6 +13,9 @@
     green/temp gt.dat 3072B    green/npm-cache gn.dat 4096B    green/pip-cache gp.dat 5120B（绿灯样本）
     yellow/node_modules/pkg/idx.js 10240B    yellow/Downloads/dl.zip 20480B（黄灯样本）
     red/appdata_huge/blob.dat 30720B（红灯样本）
+    red/appdata_huge/temp/t.bin 35000B（N1 钉判据：更深绿 temp vs 更浅红 appdata_huge，
+                                                裁决=高档位优先 → 必须判红；旧"全局最深"
+                                                实现会判绿，与 manifest 前缀口径相撞变红）
     locked/l1..l3.dat 4096B×3（icacls 拒绝访问；扫描计 denied，内容不可见）
 主树 3000 文件大小唯一（j+1），保证 Top-20 边界无并列。
 """
@@ -126,6 +129,7 @@ def build():
     write(ROOT / "yellow" / "node_modules" / "pkg" / "idx.js", 10240, 4)
     write(ROOT / "yellow" / "Downloads" / "dl.zip", 20480, 5)
     write(ROOT / "red" / "appdata_huge" / "blob.dat", 30720, 6)
+    write(ROOT / "red" / "appdata_huge" / "temp" / "t.bin", 35000, 7)
     for li in range(1, 4):
         write(ROOT / "locked" / f"l{li}.dat", 4096, 40 + li)
     if IS_WIN:

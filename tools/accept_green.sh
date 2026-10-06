@@ -23,7 +23,7 @@ esac
 if [ -z "$BROWSER" ] || [ ! -x "$BROWSER" ]; then echo "GREEN ACCEPT FAILED: 找不到可用浏览器（Edge/Chrome/Chromium）"; exit 1; fi
 if [ -n "$IS_WIN" ]; then EXE=./build/cmchen-sonar.exe; PY=python
 else EXE=./build/cmchen-sonar; PY=$(command -v python3 || echo python3); fi
-CDP=9336
+CDP=$($PY tools/pick_port.py 9336)   # 现找空闲口（同上：2026-10-05 审查补）
 PROFILE="build/_edgeprofile_green"
 GRN="tests/fixture_data/fixture/green"
 

@@ -8,14 +8,14 @@
   /* 纸与墨 */
   --bg-0: #f4ebd4; --bg-1: #eadfc0;
   --paper: #fbf6e9; --paper-2: #f4ecda;
-  --ink: #2a2015; --ink-2: #61513a; --ink-3: #8d7c5e;
+  --ink: #2a2015; --ink-2: #61513a; --ink-3: #6f5f45;   /* 2026-10-05：由 #8d7c5e 调深，约 3.8:1 -> 约 5.4:1（AA） */
   --line: #e3d6b6; --line-2: #d3c298;
   /* 点缀 */
   --accent: #9c4a1a; --accent-deep: #7c3912;
-  --gold: #a97e24; --gold-soft: #d8b866;
+  --gold: #8a6418; --gold-soft: #d8b866;   /* 2026-10-05：由 #a97e24 调深，约 3.3:1 -> 约 4.7:1（AA） */
   /* 三灯 */
   --green: #2f6e44;  --green-bg: #e6efe2;
-  --yellow: #96690b; --yellow-bg: #f4e8c9;
+  --yellow: #8a5f0a; --yellow-bg: #f4e8c9;   /* 2026-10-05：由 #96690b 调深，约 4.3:1 -> 约 5.0:1（AA） */
   --red: #a93226;    --red-bg: #f3dfd8;
   --blue: #4a6b8a;   --blue-bg: #e6ecef;
 
@@ -117,7 +117,12 @@ button:focus-visible, .crumb:focus-visible { outline: 2px solid var(--gold); out
 .primary-btn:hover { transform: translateY(-1px); background: linear-gradient(160deg, #443317, #2c2009); box-shadow: var(--shadow-2); }
 .ghost-btn { background: color-mix(in srgb, var(--paper) 45%, transparent); color: var(--ink-2); border-color: var(--line-2); }
 .ghost-btn:hover { color: var(--ink); border-color: var(--ink-3); background: color-mix(in srgb, var(--paper) 85%, transparent); }
-.mini { padding: 3px 12px; font-size: 12.5px; border-radius: 8px; }
+.mini { padding: 3px 12px; font-size: 12.5px; border-radius: 8px;
+  /* 命中区提升（2026-10-05 审查）：小按钮恰好包着所有破坏性操作，触控/误点成本高——
+   * 视觉尺寸基本不变，把可点区域撑到 24px 高（桌面指针场景的合理折中；纯触屏再按 44px 走）。 */
+  min-height: 24px; }
+.mini::before { content: ""; position: absolute; inset: -6px -4px; }   /* 透明外扩命中区 */
+.mini { position: relative; }
 /* 行内二次确认：第一次点，按钮自己变成"再点一次确认"；第二次点才真删。
    （不用原生 confirm()——它被浏览器"阻止更多对话框"勾掉后会静默失效，按钮就变成摆设） */
 .primary-btn.armed, .ghost-btn.armed {
@@ -266,7 +271,11 @@ button:focus-visible, .crumb:focus-visible { outline: 2px solid var(--gold); out
   animation: indet-run 1.5s var(--eq5) infinite;
 }
 /* 【循环】一直跑的提示 */
-@keyframes indet-run { from { margin-left: -36%; } to { margin-left: 102%; } }
+@keyframes indet-run { from { transform: translateX(-112.5%); } to { transform: translateX(318.75%); } }
+/* 2026-10-05 审查修订：原实现用 margin-left 做无限循环（每帧重排），与文件头
+ * "只动 transform/opacity"的自我声明矛盾。translateX 走合成器；百分比基准是
+ * 元素自身宽度（32% 轨道宽）——-112.5%→318.75% 折算回轨道系就是原来的
+ * -36%→102%，视觉轨迹逐像素一致。 */
 
 /* 停止扫描按钮：跟在进度条下面，不抢舞台大数字的视觉 */
 .prog-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
@@ -463,6 +472,7 @@ tr.row-note-row td { padding: 0 8px 10px; }
 /* 陈旧页面 / 令牌失效的横幅：这种情况必须一眼看见，不能藏在页脚 */
 .top-alert {
   position: sticky; top: 0; z-index: 50;
+  grid-column: 1 / -1;   /* 插进 .shell 双列 grid 时跨满整行，不许被侧栏列压成 188px */
   display: flex; align-items: center; gap: 10px;
   width: min(1080px, calc(100% - 44px)); margin: 10px auto 0;
   padding: 11px 16px; border-radius: 10px;
@@ -556,6 +566,220 @@ tr.row-note-row td { padding: 0 8px 10px; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(16px) scale(.955); } to { opacity: 1; transform: none; } }
 /* 【退场】内容消失 */
 @keyframes toast-out { to { opacity: 0; transform: translateY(10px) scale(.97); } }
+/* 【倒计时条】.toast::after 引用的关键帧此前根本不存在——条画出来了却从不缩，
+ * 是一根撒谎的进度条（2026-10-05 审查）。scaleX 收缩，合成器友好。 */
+@keyframes toast-life { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+/* ---------- 算法与架构：全屏工作台（五个栏目，2026-10-06 二次重排） ----------
+ * 浮层里也用主界面那套「目录 + 栏目」：左侧栏目栏一次亮一栏，点哪栏右边换成哪栏。
+ * 每个算法一屏放完——左栏常驻讲解、右栏它自己的演示与逐帧字幕，文字与动画同屏。
+ * 上一版"一页到底 + 顶部锚点"的两条病根：锚点按钮没有样式；讲解与动画隔屏相望。 */
+.arch-card { display: flex; flex-direction: column; }   /* 尺寸覆写见下方"全屏工作台覆写"（须在其后） */
+
+/* 栏目栏：主界面「目录」条目的同款（编号列 + 标题 + 一句话说明），只是说明常驻不悬停 */
+.arch-rail {
+  flex: none; width: 212px; overflow: auto;
+  padding: 2px 10px 10px 2px; border-right: 1px dashed var(--line-2);
+}
+.arch-rail-title { font: 600 10.5px/1 var(--num); letter-spacing: .2em; color: var(--ink-3); padding: 4px 2px 9px 9px; }
+.rail-item {
+  display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: baseline; gap: 8px;
+  width: 100%; text-align: left; background: none; border: 0; border-left: 2px solid transparent;
+  border-radius: 0 10px 10px 0; padding: 7px 8px 7px 9px; margin-bottom: 2px; cursor: pointer;
+  transition: background-color var(--dur-2) ease, border-color var(--dur-2) ease;
+}
+.rail-item .no { font: 700 13px/1.4 var(--num); color: var(--ink-3); text-align: center; }
+.rail-item .ttl {
+  display: block; font-size: 13.5px; font-weight: 500; letter-spacing: .01em; color: var(--ink-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: color var(--dur-2) ease;
+}
+.rail-item .sub {
+  display: block; margin-top: 1px; font-size: 11.5px; color: var(--ink-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.arch-rail-hint { margin: 10px 2px 0 9px; font-size: 11px; color: var(--ink-3); opacity: .8; }
+.rail-item:hover { background: color-mix(in srgb, var(--gold) 9%, transparent); }
+.rail-item:hover .ttl { color: var(--accent-deep); }
+.rail-item.on { background: color-mix(in srgb, var(--gold) 13%, transparent); border-left-color: var(--gold); }
+.rail-item.on .ttl { color: var(--accent-deep); font-weight: 700; }
+.rail-item.on .no { color: var(--gold); }
+
+/* 右侧内容区：一次只亮一个栏目。内容比面板矮时垂直居中（幻灯片式构图），
+   比面板高时 auto 外边距归零、照常滚动——两种都成立。 */
+.arch-pane {
+  flex: 1; overflow: auto; padding: 12px 18px 14px 16px; min-width: 0;
+  display: flex; flex-direction: column;
+}
+.alg-list { display: contents; }
+.arch-block { display: none; }
+.arch-block.active { display: block; animation: panel-in .24s var(--eq) both; margin: auto 0; }
+.arch-body { font-size: 13.5px; line-height: 1.8; }
+
+/* 一栏算法：眉标 +（左）常驻讲解 +（右）演示 */
+.alg { display: none; }
+.alg.active { display: block; animation: panel-in .24s var(--eq) both; margin: auto 0; }
+.alg-head {
+  display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap;
+  padding-bottom: 8px; border-bottom: 1px solid var(--line);
+}
+.alg-no { font: 700 15px/1 var(--num, monospace); color: var(--gold); }
+.alg-title { font: 700 17px/1.4 var(--serif); color: var(--ink); margin: 0; }
+.alg-src { font: 600 12px var(--mono); color: var(--accent-deep); }
+.alg-badge {
+  font-size: 11.5px; color: var(--ink-3); border: 1px dashed var(--line);
+  border-radius: 999px; padding: 2px 10px; margin-left: auto;
+}
+/* 讲解栏：一句话 → 怎么看（指着旁边的动画说）→ 原理/代价/不变量（脚注式，不成卡片墙） */
+.alg-grid {
+  display: grid; grid-template-columns: minmax(232px, 276px) minmax(0, 1fr);
+  gap: 14px 20px; align-items: start; padding-top: 12px;
+}
+.alg-notes { min-width: 0; }
+.alg-lead { margin: 0 0 10px; font-size: 13.5px; line-height: 1.8; color: var(--ink); }
+.alg-watch {
+  margin: 0 0 4px; padding: 9px 12px; border-radius: 0 9px 9px 0;
+  background: rgba(169, 126, 36, .07); border-left: 3px solid var(--gold);
+  font-size: 12.5px; line-height: 1.8; color: var(--ink-2);
+}
+.alg-watch b { color: var(--ink); }
+.alg-facts { display: flex; flex-direction: column; }
+.alg-fact { padding: 8px 2px 9px; border-top: 1px dashed var(--line-2); }
+.alg-fact b { display: block; font: 700 12.5px/1.5 var(--serif); color: var(--accent-deep); margin-bottom: 3px; }
+.alg-fact span { display: block; font-size: 12.5px; line-height: 1.75; color: var(--ink-2); }
+.alg-demo { min-width: 0; }
+
+/* 演示区：舞台 + 状态检查器 + 播放条 + 字幕（字幕＝这一帧的旁白，金线贴着舞台） */
+.ad-work { display: flex; gap: 14px; min-height: 0; align-items: stretch; }
+.ad-stage {
+  flex: 1.7; min-width: 0; min-height: 330px;
+  border: 1px dashed var(--line); border-radius: 12px; padding: 12px;
+  overflow: hidden; position: relative; background: var(--paper-2, transparent);
+  display: flex; flex-direction: column; gap: 9px;
+}
+.ad-side {
+  flex: 1; min-width: 230px; max-width: 330px;
+  border-left: 1px solid var(--line); padding: 4px 0 4px 14px;
+  display: flex; flex-direction: column; gap: 10px; overflow: auto;
+}
+.ad-vstack { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--ink-2); }
+.ad-vstack b { color: var(--ink); font-size: 12.5px; }
+.ad-kv { font-size: 12.5px; color: var(--ink-2); line-height: 1.9; }
+.ad-kv b { color: var(--gold); font-family: var(--serif); font-size: 13.5px; }
+.ad-muted { color: var(--ink-3); font-size: 12px; }
+.ad-sub { font-size: 12px; color: var(--ink-3); }
+.ad-sub2 { display: block; font-size: 12px; font-weight: 600; color: var(--ink-3); margin-bottom: 5px; }
+.ad-ctrl { display: flex; gap: 8px; margin: 10px 0 8px; align-items: center; }
+.ad-speed {
+  margin-left: auto; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--paper); color: var(--ink-2); padding: 3px 6px; font-size: 12.5px;
+}
+.ad-progressline { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.ad-progress { flex: 1; height: 6px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 10%, transparent); overflow: hidden; }
+.ad-progress-fill { height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, #b06a3a, #d8b866); transition: width .25s var(--eq); }
+.ad-count { font-family: var(--num, monospace); font-size: 12.5px; color: var(--ink-2); min-width: 64px; text-align: right; }
+.ad-cap {
+  font-size: 13.5px; color: var(--ink); line-height: 1.8; min-height: 2.6em;
+  margin-top: 2px; padding: 1px 0 1px 12px; border-left: 3px solid var(--gold-soft, var(--gold));
+}
+/* 中屏（浮层 ~96vw，视口 ≤1200px）：讲解挪到演示上方整行排，别把舞台挤扁 */
+@media (max-width: 1200px) {
+  .alg-grid { grid-template-columns: 1fr; }
+}
+
+/* 场景一：扫描器（SVG 树 + 右侧栈）
+ * 高度交给 viewBox 的宽高比自己长：写死高度会让长宽比不合适的图被 overflow:hidden 拦腰裁掉。 */
+.ad-svg {
+  width: 100%; max-width: 820px; height: auto; max-height: 460px;
+  align-self: center; flex: none; display: block;   /* 别被压扁：宽度交给 max-width，高度交给宽高比 */
+}
+.ad-edge { stroke: var(--line); stroke-width: 1.4; transition: stroke var(--dur-3) var(--eq); }
+.ad-edge.lit { stroke: var(--gold); stroke-width: 2.2; }
+.ad-node {
+  fill: var(--paper); stroke: var(--line); stroke-width: 1.2;
+  transition: fill var(--dur-3) var(--eq), stroke var(--dur-3) var(--eq);
+}
+.ad-node.dir { stroke-dasharray: none; }
+.ad-node.junc { stroke-dasharray: 4 3; }
+.ad-node.seen { fill: color-mix(in srgb, var(--gold) 20%, var(--paper)); stroke: var(--gold); }
+.ad-node.cur { fill: color-mix(in srgb, var(--green) 24%, var(--paper)); stroke: var(--green); stroke-width: 2.4; }
+.ad-node.cut { fill: color-mix(in srgb, var(--red) 18%, var(--paper)); stroke: var(--red); }
+.ad-node-tx { fill: var(--ink); font-size: 13px; font-family: var(--num, monospace); }
+.ad-node-sub { fill: var(--ink-3); font-size: 11px; font-family: var(--num, monospace); }
+.ad-chip {
+  border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px;
+  font-size: 12px; font-family: var(--num, monospace); color: var(--ink-2);
+  transition: opacity var(--dur-3) var(--eq), transform var(--dur-3) var(--eq);
+}
+.ad-chip.stack { border-radius: 6px; }
+.ad-chip.stack.top { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 14%, transparent); color: var(--accent-deep); font-weight: 600; }
+.ad-chip.out { opacity: .45; text-decoration: line-through; }
+
+/* 场景二：Top-K（**堆数组** + 本轮读到的数 + 淘汰区）
+ * 堆在内存里就是个数组，画成数组比画成树更贴近事实，也不依赖任何手排坐标——
+ * 旧版那棵"槽位树 + 写死 px 的数字卡"舞台一窄就整体错位，是被用户点名的那一屏。 */
+.ad-tk-line { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.ad-tk-hint { font-size: 12px; color: var(--ink-3); }
+.ad-gate { font-size: 12px; font-weight: 600; color: var(--green); }
+.ad-tk-arr { display: flex; gap: 12px; }
+.ad-tk-arr .ad-cell { flex: 0 1 132px; }        /* 格子别被拉成一整条：看着才像"数组的三个位置" */
+.ad-tk-stream .ad-cell { flex: 0 1 100px; }
+.ad-cell { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ad-cell-tag { font: 600 11.5px/1 var(--num, monospace); color: var(--ink-3); }
+.ad-cell-box {
+  min-height: 46px; display: grid; place-items: center; padding: 3px;
+  border: 1.6px dashed var(--line-2); border-radius: 10px;
+}
+.ad-cell.head .ad-cell-box { border-style: solid; border-color: var(--green); background: color-mix(in srgb, var(--green) 7%, transparent); }
+.ad-cell.head .ad-cell-tag { color: var(--green); }
+.ad-cell.dim .ad-cell-box { opacity: .65; }
+.ad-tk-stream { display: flex; gap: 8px; }
+.ad-tk-stream .ad-cell-box { min-height: 40px; }
+.ad-tk-evrow {
+  display: flex; gap: 8px; flex-wrap: wrap; align-content: flex-start;
+  min-height: 44px; padding-top: 6px; border-top: 1px dashed var(--line-2);
+}
+.ad-tok {
+  width: 100%; min-height: 38px; display: grid; place-items: center; border-radius: 9px;
+  font-family: var(--num, monospace); font-size: 16px;
+  border: 1px solid var(--line); background: var(--paper); color: var(--ink-2);
+  transition: transform .5s var(--eq5), background var(--dur-3) var(--eq), border-color var(--dur-3) var(--eq), color var(--dur-3) var(--eq), opacity var(--dur-3) var(--eq);
+}
+.ad-tk-evrow .ad-tok { width: 52px; }
+.ad-tok.in { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 16%, var(--paper)); color: var(--accent-deep); }
+.ad-tok.in.top { border-color: var(--green); background: color-mix(in srgb, var(--green) 16%, var(--paper)); color: var(--green); font-weight: 700; }
+.ad-tok.hl { outline: 2px solid var(--gold); outline-offset: 1px; }
+.ad-tok.out { opacity: .4; text-decoration: line-through; }
+.ad-tok.drop { opacity: .5; text-decoration: line-through; border-style: dotted; }
+.ad-tok.wait { opacity: .62; }
+
+/* 场景三：树图（rect 几何属性过渡 = 方块生长/挪位） */
+.ad-rect { transition: x .5s var(--eq5), y .5s var(--eq5), width .5s var(--eq5), height .5s var(--eq5), opacity .4s var(--eq); opacity: .92; }
+.ad-tm-tx { fill: #fff; font-size: 15px; font-family: var(--num, monospace); transition: opacity .3s var(--eq); }
+
+/* 场景四：三幕流水线（卡片住进各自的泳道，换幕时整张卡搬过去）
+ * 旧版把卡片全挂在第①条泳道里、再 translate 出门——泳道 overflow:hidden 当场裁掉，
+ * 8 张卡只剩 1 张看得见。现在一律走常规流，谁也裁不着谁。 */
+.ad-lanes3 { flex: 1 1 auto; display: flex; gap: 10px; min-height: 250px; }
+.ad-lane3 {
+  flex: 1; min-width: 0; border: 1px dashed var(--line); border-radius: 10px; padding: 8px 10px;
+  display: flex; flex-direction: column; gap: 7px;
+  transition: border-color var(--dur-3) var(--eq), background var(--dur-3) var(--eq);
+}
+.ad-lane3 > b { font-size: 12.5px; color: var(--ink-2); font-weight: 600; }
+.ad-lane3.active { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 8%, transparent); }
+.ad-lane3.done { border-color: color-mix(in srgb, var(--green) 45%, transparent); }
+.ad-lane-body { display: flex; flex-direction: column; gap: 6px; }
+.ad-card {
+  border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px;
+  font-size: 12.5px; font-family: var(--num, monospace); background: var(--paper); color: var(--ink-2);
+  transition: transform .55s var(--eq5), opacity var(--dur-3) var(--eq), border-color var(--dur-3) var(--eq);
+}
+.ad-card.out { opacity: .35; text-decoration: line-through; border-style: dashed; }
+.ad-card.keep { border-color: var(--green); color: var(--green); font-weight: 600; }
+.ad-card.drop { opacity: .55; border-style: dotted; }
+
+/* ---------- 三灯区块 ---------- */
 
 /* ---------- 三灯区块 ---------- */
 /* ---------- 三灯区块 ---------- */
@@ -613,6 +837,8 @@ tr.row-note-row td { padding: 0 8px 10px; }
 @keyframes rise { from { opacity: 0; transform: translateY(30px) scale(.985); } to { opacity: 1; transform: none; } }
 /* 【入场】内容出现 */
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+/* 【入场】内容出现 */
+@keyframes arch-in { from { transform: translateY(12px) scale(.996); } to { transform: none; } }
 /* 【氛围】背景与光晕 */
 @keyframes breathe { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 /* 【入场】内容出现 */
@@ -674,6 +900,18 @@ html[data-theme="dark"] body .seg-bar, html[data-theme="dark"] body .od-bar { ba
 html[data-theme="dark"] body ::-webkit-scrollbar-thumb { border-color: var(--bg-0); }
 html[data-theme="dark"] body ::selection { background: rgba(169,126,36,.45); }
 
+/* 算法演示这一块里的"小标题 / 在堆里的数字"原本用 --accent-deep（#7c3912），
+   而这个变量**没有暗色取值**，暗底上等于糊住（对比度约 1.6:1）。这里只把演示这一块
+   换成会随主题翻转的 --gold；全局的 --accent-deep 暗色缺口是既有问题，另记待办、本次不动。 */
+html[data-theme="dark"] body .alg-src, html[data-theme="dark"] body .alg-fact b,
+html[data-theme="dark"] body .rail-item.on .ttl, html[data-theme="dark"] body .rail-item:hover .ttl,
+html[data-theme="dark"] body .ad-tok.in, html[data-theme="dark"] body .ad-chip.stack.top { color: var(--gold); }
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) body .alg-src, html:not([data-theme="light"]) body .alg-fact b,
+  html:not([data-theme="light"]) body .rail-item.on .ttl, html:not([data-theme="light"]) body .rail-item:hover .ttl,
+  html:not([data-theme="light"]) body .ad-tok.in, html:not([data-theme="light"]) body .ad-chip.stack.top { color: var(--gold); }
+}
+
 /* ---------- 减动效：全部静止，内容直出 ---------- */
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
@@ -691,6 +929,18 @@ html[data-theme="dark"] body ::selection { background: rgba(169,126,36,.45); }
   .stat .num { font-size: 28px; }
   .custom-box { flex-direction: column; align-items: stretch; }
   .sub-row { flex-direction: column; align-items: flex-start; gap: 4px; }
+  /* 算法工作台：讲解收成一列，舞台与检查器上下排；栏目栏压成顶部一条胶囊 */
+  .arch-main { flex-direction: column; }
+  .arch-rail { width: auto; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    border-right: 0; border-bottom: 1px dashed var(--line-2); padding: 2px 0 10px; }
+  .arch-rail-title, .arch-rail-hint { display: none; }
+  .rail-item { width: auto; grid-template-columns: auto minmax(0, 1fr); border-left: 0;
+    border: 1px solid var(--line-2); border-radius: 999px; padding: 4px 12px; margin-bottom: 0; }
+  .rail-item .sub { display: none; }
+  .rail-item.on { border-color: var(--gold); }
+  .alg-grid { grid-template-columns: 1fr; }
+  .ad-work { flex-direction: column; }
+  .ad-side { min-width: 0; max-width: none; border-left: 0; border-top: 1px solid var(--line); padding: 8px 0 0; }
 }
 
 /* ===== 主题切换圆形揭示（学习 blog-starter：旧快照静止在下，新快照圆形裁剪扩散） ===== */
@@ -710,7 +960,7 @@ html.ds-vt *, html.ds-vt *::before, html.ds-vt *::after { transition: none !impo
 /* 降级（无 View Transitions）：整体轻微沉降提示变化 */
 html.ds-anim body { animation: ds-settle 0.36s ease-out both; }
 /* 【入场】内容出现 */
-@keyframes ds-settle { from { opacity: 0.72; filter: saturate(0.82); } to { opacity: 1; filter: saturate(1); } }
+@keyframes ds-settle { from { opacity: 0.72; } to { opacity: 1; } }   /* 2026-10-05 审查：去掉整页 filter（重绘），只留 opacity（合成器） */
 
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
@@ -856,6 +1106,10 @@ html.ds-anim body { animation: ds-settle 0.36s ease-out both; }
   transition: background-color var(--dur-2) ease, border-color var(--dur-2) ease;
 }
 .nav-item .no { font: 600 10px/1.8 var(--num); color: var(--ink-3); letter-spacing: .02em; text-align: right; }
+/* .tx 的 grid-template-rows 过渡＝悬停时说明文字那行"缓动展开"的手感（2026-10-06 应用户要求恢复）。
+   10-05 审查曾以"布局动画、悬停时整列跟着挪"为由撤掉它，展开变成行高瞬跳＋文字淡入的两段式，
+   用户实测觉得机械、点名要回旧版：目录栏就这几行，每帧重排的代价可以接受，跟手的顺滑优先。
+   （减动效环境不受影响：全局 reduce 规则会把这个过渡压到 .01ms。） */
 .nav-item .tx { min-width: 0; display: grid; grid-template-rows: auto 0fr; transition: grid-template-rows var(--dur-3) var(--ex); }
 .nav-item .ttl {
   font-size: 13.5px; font-weight: 500; letter-spacing: .01em; color: var(--ink-2);
@@ -1037,7 +1291,19 @@ html.system-theme #theme-btn .ico.system { display: block; }
 
 /* ---------- 系统架构弹层（复用教程 overlay 的壳，卡片更宽、正文可滚） ---------- */
 .arch-card { width: min(760px, 100%); max-height: min(88vh, 780px); }
-.arch-body { font-size: 13.5px; line-height: 1.8; }
+/* ---- 全屏工作台覆写（2026-10-06）：必须放在上面 760px 规则之后才赢得了同权重 ---- */
+.arch-overlay { animation: none; }        /* 底幕立刻到位：整块淡入会让**卡片也半透明**，
+                                            背后的页面在这段时间里透出来（用户截到的"重影"就是那一帧）。
+                                            大浮层不做整体淡入，只让卡片"升"上来——只动位移、不动透明度。 */
+.arch-overlay .arch-card {
+  animation: arch-in .34s var(--eq5) both;
+  width: 96vw; height: 94vh; max-width: none; max-height: none;
+  overflow: hidden;                       /* 滚动交给 .arch-pane，卡片本体不滚 */
+  display: flex; flex-direction: column; padding: 16px 20px 12px;
+}
+.arch-overlay .tut-head { align-items: center; }
+.arch-overlay .tut-title { font-size: 17px; }
+.arch-main { flex: 1; min-height: 0; display: flex; }   /* 左栏目栏 + 右内容区（.arch-pane 在工作台区块里定义） */
 .arch-body h4 {
   font: 700 15px/1.5 var(--serif); color: var(--ink);
   margin: 20px 0 8px; padding-top: 14px; border-top: 1px dashed var(--line-2);
@@ -1051,9 +1317,11 @@ html.system-theme #theme-btn .ico.system { display: block; }
   background: var(--paper); border: 1px solid var(--line-2); border-radius: 12px;
   padding: 10px 14px; box-shadow: var(--shadow-1);
 }
-.arch-layer b { display: block; font: 700 14.5px/1.5 var(--serif); color: var(--ink); }
-.arch-layer b i { font: 600 12.5px var(--mono); font-style: normal; color: var(--accent-deep); margin-left: 6px; }
-.arch-layer span { display: block; margin-top: 3px; font-size: 12.5px; line-height: 1.75; color: var(--ink-2); }
+/* 只给"层卡标题"那一行（直接子级）上大字号：正文里内嵌的 <b>（如「两幕并行去重」）
+   以前被这条规则一起撑成块级，把句子拦腰断成三行——选择器收到直接子级即可。 */
+.arch-layer > b { display: block; font: 700 14.5px/1.5 var(--serif); color: var(--ink); }
+.arch-layer > b i { font: 600 12.5px var(--mono); font-style: normal; color: var(--accent-deep); margin-left: 6px; }
+.arch-layer > span { display: block; margin-top: 3px; font-size: 12.5px; line-height: 1.75; color: var(--ink-2); }
 .arch-arrow {
   align-self: center; padding: 5px 0; font-size: 12px; color: var(--gold);
   letter-spacing: .06em; text-align: center;

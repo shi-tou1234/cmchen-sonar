@@ -19,7 +19,7 @@
     </div>
   </div>
   <div class="topbar-tools">
-    <button id="arch-btn" class="ghost-btn" title="看懂这个程序：分层、数据流、线程与红线（Esc 关闭）">🏗️ 系统架构</button>
+    <button id="arch-btn" class="ghost-btn" title="看懂这个程序：分层、数据流、线程、红线，以及四个算法演示（Esc 关闭）">🏗️ 系统架构</button>
     <button id="theme-btn" class="ghost-btn" title="切换明暗（Shift+点击＝跟随系统）" aria-label="切换明暗主题">
       <svg class="ico sun" viewBox="0 -960 960 960" aria-hidden="true"><path d="M450-840v-50q0-13 8.5-21.5T480-920q13 0 21.5 8.5T510-890v50q0 13-8.5 21.5T480-810q-13 0-21.5-8.5T450-840Zm0 770v-50q0-13 8.5-21.5T480-150q13 0 21.5 8.5T510-120v50q0 13-8.5 21.5T480-40q-13 0-21.5-8.5T450-70Zm440-380h-50q-13 0-21.5-8.5T810-480q0-13 8.5-21.5T840-510h50q13 0 21.5 8.5T920-480q0 13-8.5 21.5T890-450Zm-770 0H70q-13 0-21.5-8.5T40-480q0-13 8.5-21.5T70-510h50q13 0 21.5 8.5T150-480q0 13-8.5 21.5T120-450Zm667-295-24 24q-9 9-21 8.5t-21-9.5q-9-9-9-21.5t9-21.5l23-23q9-9 21.5-9t21.5 9q9 9 9 21.5t-9 21.5ZM240-196l-24 24q-9 9-21 8.5t-21-9.5q-9-9-9-21.5t9-21.5l23-23q9-9 21.5-9t21.5 9q9 9 9 21.5t-9 21.5Zm504 23-24-23q-9-9-8.5-21.5T721-239q9-9 21.5-9t21.5 9l23 24q9 9 9 21t-9 21q-9 9-21.5 9t-21.5-9ZM197-722l-24-23q-9-9-8.5-21.5T174-788q9-9 21.5-9t21.5 9l23 24q9 9 9 21t-9 21q-9 9-21.5 9t-21.5-9Zm123.5 401.5Q255-386 255-480t65.5-159.5Q386-705 480-705t159.5 65.5Q705-574 705-480t-65.5 159.5Q574-255 480-255t-159.5-65.5ZM597-363q48-48 48-117t-48-117q-48-48-117-48t-117 48q-48 48-48 117t48 117q48 48 117 48t117-48ZM480-480Z"/></svg>
       <svg class="ico moon" viewBox="0 -960 960 960" aria-hidden="true"><path d="M480-120q-150 0-255-105T120-480q0-135 79.5-229T408-830q20-5 34-1t22 15q8 10 7.5 25t-8.5 35q-9 23-14 47t-5 49q0 90 63 153t153 63q25 0 48.5-4.5T754-461q22-8 38-7t26 9q10 8 13 23t-2 36q-27 121-121 200.5T480-120Zm0-60q109 0 190-67.5T771-406q-25 11-53.5 16.5T660-384q-115 0-195.5-80.5T384-660q0-24 5-51.5t18-62.5q-98 27-162.5 109.5T180-480q0 125 87.5 212.5T480-180Zm-4-297Z"/></svg>
@@ -80,9 +80,9 @@
     <div class="stage-glow" aria-hidden="true"></div>
     <div class="kicker"><span class="no">LIVE</span>扫描进行中</div>
     <div class="prog-hero">
-      <div class="prog-pct"><span id="prog-pct">0</span><em>%</em></div>
+      <div class="prog-pct" role="progressbar" aria-label="扫描进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="prog-aria"><span id="prog-pct">0</span><em>%</em></div>
       <div class="prog-side">
-        <p id="prog-text" class="prog-text">准备中…</p>
+        <p id="prog-text" class="prog-text" aria-live="polite">准备中…</p>
         <p class="prog-note">已看 <b id="prog-files">0</b> 个文件 <span id="prog-eta" class="prog-eta"></span></p>
       </div>
     </div>
@@ -197,17 +197,37 @@
 
 <!-- 系统架构：顶栏「🏗️ 系统架构」打开的一页说明（分层/数据流/线程/红线）。
      内容与 docs/课程设计报告.md 第三章同步维护；不是栏目（不进目录栏、不占 hash）。 -->
-<div id="arch-overlay" class="tut-overlay arch-overlay hidden" role="dialog" aria-modal="true" aria-label="系统架构">
+<!-- 算法与架构：全屏工作台 = **五个栏目**（2026-10-06 二次重排）。
+     上一版"一页到底 + 顶部锚点"的两条病根：锚点按钮没有样式（裸 button，被点名"太丑"）；
+     讲解和动画隔着一整屏滚动，看文字时看不到动画，还是"结合不到一起"。
+     现在：浮层里也用主界面那套「目录 + 栏目」——左侧栏目栏一次亮一栏（架构总览 +
+     四个算法），点哪栏右边就换成哪栏；每个算法一屏放完：左栏常驻讲解、右栏它自己的
+     演示与逐帧字幕，文字与动画同屏不分离。
+     内容与 docs/课程设计报告.md 第三 / 第四章同步维护。不是栏目（不进目录栏、不占 hash）。 -->
+<div id="arch-overlay" class="tut-overlay arch-overlay hidden" role="dialog" aria-modal="true" aria-label="算法与架构">
   <div class="tut-card arch-card">
     <div class="tut-head">
-      <span class="tut-emoji" aria-hidden="true">🏗️</span>
+      <span class="tut-emoji" aria-hidden="true">🧭</span>
       <div class="tut-headtx">
-        <div class="tut-kicker">系统架构 <span>出自课程设计报告第三章</span></div>
-        <h3 class="tut-title">这个程序是怎么搭起来的？</h3>
+        <div class="tut-kicker">算法与架构 <span>五个栏目：怎么搭的 + 四个算法怎么跑（都能单步重放）</span></div>
+        <h3 class="tut-title">这个程序怎么搭的，里面的算法怎么跑？</h3>
       </div>
-      <button id="arch-close" class="ghost-btn mini" aria-label="关闭系统架构" title="关闭（Esc 也行）">✕</button>
+      <button id="arch-close" class="ghost-btn mini" aria-label="关闭" title="关闭（Esc 也行）">✕</button>
     </div>
-    <div class="tut-body arch-body">
+    <div class="arch-main">
+      <!-- 栏目栏：与主界面「目录」同款条目（编号 + 标题 + 一句话说明）；
+           四个算法的条目由 algo_demo.js 按小节清单生成 -->
+      <nav class="arch-rail" id="algo-tabs" aria-label="算法与架构栏目">
+        <div class="arch-rail-title">栏目</div>
+        <button class="rail-item on" data-pane="arch-pane-ov" aria-current="page">
+          <span class="no">§</span>
+          <span class="tx"><span class="ttl">架构总览</span><span class="sub">分层 · 数据流 · 线程</span></span>
+        </button>
+        <div class="arch-rail-hint">空格 播放 · ←→ 单步</div>
+      </nav>
+      <div class="arch-pane" id="arch-pane">
+        <!-- 栏目一：架构总览（怎么搭的） -->
+        <section id="arch-pane-ov" class="arch-block arch-body active">
 
       <p>四层各管一段，谁也不越界：<b>界面只显示、服务只传话、内核只算数</b>——每个数字的出生地都在内核层。</p>
 
@@ -269,6 +289,11 @@
         <div class="arch-chip"><b>AES-256 加密内嵌</b><em>webcrypt.c</em>gzip → 掩码流 → AES，界面源码藏进 exe，每请求现解现擦</div>
       </div>
 
+      <h4>四个算法（左侧栏目 ①–④，每栏 = 常驻讲解 + 可单步重放的演示）</h4>
+      <p>架构回答"怎么搭起来的"，左边栏目 ①–④ 回答"里面那几个算法具体怎么跑"——<b>真的算法在跑</b>
+         （显式栈、小顶堆、squarified 贪心分行、三幕流水线），不是示意图；演示用玩具数据，真实扫描与布局仍在 C 内核。
+         每栏左边是一小段讲解，右边就是它自己的演示与逐帧字幕——讲解与动画同屏，不用切来切去。</p>
+
       <h4>安全红线（断言盯着，越线测试当场变红）</h4>
       <p>· 删除<b>只进回收站</b>；调系统物理删除 API 的代码只许出现在平台层 <b>xplat_*.c</b>，业务侧唯一调用点是 <b>src/purge.c</b>，且只对绿灯项开放。<br>
          · 19 个接口<b>个个要令牌</b>、只绑 127.0.0.1，再过 Host 白名单 + CSP。<br>
@@ -278,9 +303,13 @@
       <p><b>make</b>（Windows 是 forge.bat 转发）一份事实源出三平台产物；推 GitHub 由 Actions 在 Win / mac / Linux 各编各测一遍。
          <b>bash tools/run_tests.sh</b> 全量断言 + 反向验证（故意喂坏的数据必须变红）+ 应用窗口里真点一遍。</p>
 
+      </section>
+      <!-- 栏目 ②–⑤：四个算法，每栏 = 讲解 + 演示（由 algo_demo.js 按 algo_scenes.js 的小节清单生成） -->
+      <div id="algo-secs" class="alg-list"></div>
+      </div>            <!-- /#arch-pane -->
     </div>
     <div class="tut-foot">
-      <span class="muted arch-src">内容随代码维护：docs/课程设计报告.md 第三章</span>
+      <span class="muted arch-src">内容随代码维护：docs/课程设计报告.md 第三章 / 第四章 · 演示帧生成器可在 Node 下单测（smoke: algo_demo_frames）</span>
       <div class="tut-btns"><button id="arch-done" class="primary-btn">返回界面</button></div>
     </div>
   </div>
@@ -293,6 +322,9 @@
 <script src="/ui.js"></script>
 <script src="/scan.js"></script>
 <script src="/panels.js"></script>
+<script src="/panel_tm.js"></script>
+<script src="/algo_scenes.js"></script>
+<script src="/algo_demo.js"></script>
 <script src="/actions.js"></script>
 </body>
 </html>

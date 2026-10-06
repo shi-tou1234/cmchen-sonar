@@ -6,7 +6,7 @@
 
 | 要什么 | 打开 |
 |---|---|
-| 演示稿（可编辑 PPTX，含动画 + 逐页备注） | [`exports/sonar_defense_20261003_211406.pptx`](exports/sonar_defense_20261003_211406.pptx) |
+| 演示稿（可编辑 PPTX，含动画 + 逐页备注） | [`../cmchen-Sonar-答辩演示-19页.pptx`](../cmchen-Sonar-答辩演示-19页.pptx)（2026-10-05 起：成品在 `docs/` 根目录，本文件夹只放过程文件） |
 | 打印 / 预览 PDF | [`exports/sonar_defense_19_slides_20261003_211406_preview.pdf`](exports/sonar_defense_19_slides_20261003_211406_preview.pdf) |
 | **每页截图（19 张 PNG，1920×1080）** | [`exports/slides_png/`](exports/slides_png/) |
 | 逐页口播备注 | [`notes/`](notes/)（`total.md` 是 19 页全文拼接，供通读/配音） |

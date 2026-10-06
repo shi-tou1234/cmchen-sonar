@@ -9,7 +9,7 @@
 ### 扫描
 
 - **三种扫描方式**：**快速扫描**（按平台跳过系统目录，最快）、**全盘扫描**（所有盘一起，逐盘一览）、**自定义扫描**（只看某一个文件夹占多少）
-- **LIVE 实时进度**：百分比、速度、剩余时间、正在看到的文件名逐条滚动；界面全程不卡（扫描按每帧 ≤5ms 分帧推进）
+- **LIVE 实时进度**：百分比、速度、剩余时间、正在看到的文件名逐条滚动；界面全程不卡（扫描按每帧 40ms 分帧推进）
 - **随时可停**：「停止扫描」把半截结果干净清掉、状态回零，马上能换范围重扫
 - **三个平台同一份源码**：`make`（Windows 也可 `forge.bat`），平台差异收在 `src/xplat_*.c` 一层里
 
@@ -40,11 +40,11 @@
 
 - **Windows 单文件 exe**（约 0.6 MB），界面加密内嵌，拷给任何人都能直接跑；macOS / Linux 同样一个文件
 - **退出即全清（自管目录 0 残留）**：程序自己的目录（`%LOCALAPPDATA%\cmchen-sonar`）在退出时整棵清掉——不留浏览痕迹、不留调试残留。硬杀/崩溃时下次启动兜底扫干净；要保留现场复盘就设 `DS_KEEP_TRACES=1`
-- **重复查找结果缓存（v2.4.0，可选，默认关；v2 修订把校验幕也缓存了）**：勾选后把文件的匿名指纹（标识号、大小、修改时间、**变更时间**、**内容哈希**——无路径无文件名）存到旁路目录 `%LOCALAPPDATA%\cmchen-sonar-cache` 跨运行复用。第二次起只要指纹没变就沿用上次的哈希、**连文件内容都不再读**：C 盘 93 万节点实测，找重复段 165s → **0.6s**、整轮墙钟 199s → 37s、磁盘忙碌 66% → 36%，**那根 100% 的平顶直接消失**（它原本就是"校验幕把 15GB 幸存候选重读一遍"）。四卷全盘那一档同理：第二轮的时间退回"只剩扫描"，瓶颈回到枚举元数据。这是"信指纹"——等价 rsync/restic 拿 mtime+size 判"没变"那一档；要每轮都当场重读全部内容，设 `DS_DUP_CACHE_VERIFY=1`。取消勾选即停用，删文件夹即彻底丢弃；自管目录的全清口径不受影响
+- **重复查找结果缓存（v2.4.0，可选，默认关；v2 修订把校验幕也缓存了）**：勾选后把文件的匿名指纹（标识号、大小、修改时间、**变更时间**、**内容哈希**——无路径无文件名）存到旁路目录 `%LOCALAPPDATA%\cmchen-sonar-cache` 跨运行复用。第二次起只要指纹没变就沿用上次的哈希、**连文件内容都不再读**：C 盘 93 万节点实测，初筛 110s → **0.16s**、校验幕 16.5s → **16ms**、去重段 16.6s → **0.64s**、整轮墙钟 53s → 36.5s、磁盘忙碌从末段 76~99% 落到均值 **36%**，**那根 100% 的平顶直接消失**（它原本就是"校验幕把 15GB 幸存候选重读一遍"）。四卷全盘那一档同理：第二轮的时间退回"只剩扫描"，瓶颈回到枚举元数据。这是"信指纹"——等价 rsync/restic 拿 mtime+size 判"没变"那一档；要每轮都当场重读全部内容，设 `DS_DUP_CACHE_VERIFY=1`。取消勾选即停用，删文件夹即彻底丢弃；自管目录的全清口径不受影响
 - **找重复时的盘：让路 + 可选的刹车（v2.4.0 修订）**：去重幕每个读句柄都标成**最低 I/O 优先级**——任务管理器里磁盘照旧是"忙"，但你正在用的程序优先拿到盘；另外 `DS_DUP_IO_MBPS=400` 把校验幕读速钳到 400MB/s（忙碌率随之落到 ~50%，代价是这一段 17.9s → 41.7s，本机 NVMe 实测）。整轮磁盘账：旧版 132 磁盘秒 / 253s，现在 76 磁盘秒 / 177s——**不是更费盘，是末段更集中**
 - **只连本机**：服务只绑定 `127.0.0.1`，不监听局域网
 - **三道门**：一次性随机令牌（无令牌一律 403）、Host 白名单（防 DNS 重绑定）、CSP 安全响应头
-- **判据自证**：全工程 **240 条自动化断言**，每条都配"喂坏数据必须变红"的反向验证
+- **判据自证**：全工程 **276 条自动化断言**（加权条目数，对应 42 个判定单元；验收末行 `assertions=… units=…` 双口径同报，Windows 本机口径）；**能注入坏数据的判据都配了 "喂坏数据必须变红" 的反向验证**（纯视觉/时长类钉不住的，报告 7.15 已如实标注）
 
 ## 技术栈
 
@@ -107,18 +107,18 @@ make clean
 ## 构建与验收
 
 ```bash
-bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=240 skipped=0
+bash tools/run_tests.sh     :: 全量验收：ALL PASS assertions=276 units=42 skipped=0
 bash tools/accept_web.sh    :: 接口与页面 61 项断言（令牌/安全头/守卫链/删除作业/导出）
 bash tools/accept_ui.sh     :: 真实点击验收：headless 浏览器真点删除，磁盘复核文件真没了
 bash tools/accept_dup.sh    :: 重复文件「整组只留一份」真点一遍
 bash tools/accept_green.sh  :: 绿灯「一键清理」真点一遍
 bash tools/accept_app.sh    :: （Windows 专属）应用模式验收：必须开出程序自己的窗口
 bash tools/accept_residue.sh :: （Windows 专属）0 残留验收：退出后自管目录必须不留东西（11 项）
-node tools/smoke_js.js      :: 前端冒烟（纯 Node 零依赖）：六个脚本各自的语法 + 元素 id 对账 + 单文件体积闸门 + 纯函数用例
+node tools/smoke_js.js      :: 前端冒烟（纯 Node 零依赖）：八个脚本各自的语法 + 元素 id 对账 + 文件体积闸门（按字节）+ 纯函数与算法演示帧用例
 bash tools/bench.sh         :: 性能基准：生成 2 万文件 → 扫描/去重计时 + 峰值内存
 ```
 
-`make` 出程序，`bash tools/run_tests.sh` 出 `ALL PASS assertions=240 skipped=0`；这行绿了才算数。推送代码后 GitHub Actions 会在 Windows / macOS / Linux 各跑一遍同一套验收。
+`make` 出程序，`bash tools/run_tests.sh` 出 `ALL PASS assertions=276 units=42 skipped=0`；这行绿了才算数。推送代码后 GitHub Actions 会在 Windows / macOS / Linux 各跑一遍同一套验收。
 
 ## 项目结构
 
@@ -127,9 +127,10 @@ assets/       应用图标与版本资源（app.ico / app_256.png / resources.rc
 src/          C 源码：scan 扫描 · plan 计划 · topk 排行 · dedup 去重 · rules 三盏灯
               treemap 树图 · trash/purge 删除 · fsutil 文件工具 · webserver 服务
               webcrypt/webassets 资源加密内嵌 · appwin 窗口宿主 · xplat 平台层
-web/          界面：index.html + style.css + 五个脚本（app.js 壳 · ui.js 通用界面 · scan.js 扫描管线
-              · panels.js 栏目渲染 · actions.js 删除批处理）+ pure.js 纯函数层；构建时加密内嵌
-              style-notes.md＝24 个关键帧的分类表（开发文档，不进 exe）
+web/          界面：index.html + style.css + 八个脚本（app.js 壳 · ui.js 通用界面 · scan.js 扫描管线
+              · panels.js 栏目渲染 · panel_tm.js 空间地图 · algo_demo.js + algo_scenes.js 算法演示
+              · actions.js 删除批处理）+ pure.js 纯函数层；构建时加密内嵌
+              style-notes.md＝25 个关键帧的分类表（开发文档，不进 exe）
 tools/        资源内嵌与图标生成 · run_tests.sh 总验收 · accept_*.sh 真点击/0 残留验收 · smoke_js.js
 tests/        判卷脚本：treemap / dedup / tiers / plan / topk
 docs/         课程设计报告 · 答辩速查卡(答辩提纲.md) · 代码精读手册 + 精读/ 十卷（扩展阅读）· 术语对照表
@@ -154,4 +155,4 @@ frozen.sha256 冻结指纹：锁住判卷脚本与关键文件，交付时 sha25
 
 ---
 
-cmchen Sonar · 数据结构课程设计 · 删除只进回收站 · 当前版本 **v2.4.0**
+cmchen Sonar · 数据结构课程设计 · 删除只进回收站 · 当前版本 **v2.4.2**

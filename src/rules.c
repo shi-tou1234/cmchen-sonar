@@ -1,4 +1,5 @@
 #include "rules.h"
+#include "xplat.h"      /* xatomic_*：g_pat_ready 的发布/订阅必须带内存序（P1-7） */
 #include "strblob.h"
 #include "strmask.h"
 #include <string.h>
@@ -233,7 +234,10 @@ static const Rule RULES[] = {
  * 扫描线程并发首次进入最坏各解一遍，结果一致。plen 越界的条目解成空串（同旧 continue 口径）。 */
 #define NRULES ((int)(sizeof(RULES) / sizeof(RULES[0])))
 static char g_pat[NRULES][64];
-static volatile int g_pat_ready = 0;
+/* 发布/订阅必须带内存序：普通 volatile 在弱内存序平台（Apple Silicon）上可能读到
+ * g_pat 还没写完的半初始化状态 → 误判档位，而绿灯是永久删除白名单（P1-7）。
+ * xatomic_store32/load32 在两平台都是全屏障原语，先写表后置位 / 先读位后用表。 */
+static volatile int32_t g_pat_ready = 0;
 
 static void rules_decode_all(void)
 {
@@ -241,7 +245,7 @@ static void rules_decode_all(void)
         if (RULES[i].plen == 0 || RULES[i].plen >= sizeof g_pat[0]) { g_pat[i][0] = 0; continue; }
         ds_unmask(RULES[i].pat, RULES[i].plen, g_pat[i], sizeof g_pat[0]);
     }
-    g_pat_ready = 1;
+    xatomic_store32(&g_pat_ready, 1);   /* release：表写完了才放行 */
 }
 
 const char *rules_tier_name(Tier t)
@@ -349,6 +353,10 @@ Tier rules_match(const char *rel, int *match_end_out, int *rule_out)
     Tier best = TIER_NONE;
     int best_rule = -1;
     size_t best_end = 0;
+    int best_prio = -1;   /* 命中裁决键 = (档位优先级, 深度)：红>黄>绿，同档内才比深度。
+                           * 旧实现是"全局最深"不看档位——C:\Program Files\App\Temp\ 下的文件
+                           * 会被更深的 temp(绿) 盖过更浅的 program_files(红) 提成绿灯，
+                           * 而绿灯是唯一开放永久删除的档（N1，2026-10-05 审查）。 */
     /* 规则表里存的是段名（temp / node_modules / downloads…），所以按"整个路径段"匹配：
      * 匹配起点必须是段首（字符串开头或 '/' 之后），匹配终点必须是段尾（字符串结尾或 '/' 之前）。
      * 为什么必须卡边界：子串匹配会让 "temp" 命中 "template"、"mozilla" 命中 "my-mozilla-backup"——
@@ -356,7 +364,7 @@ Tier rules_match(const char *rel, int *match_end_out, int *rule_out)
      * 永久删除（不进回收站）的一档。以 '/' 结尾的模式（.cache/、var/cache/）自带尾边界。
      * 含单独 '*' 段的模式（例：chrome / user data / * / cache 这样逐段给）走"逐段走"的通配分支：
      * '*' 恰好吃一段，其余整段相等——用途是把浏览器缓存精确锁到缓存子目录。 */
-    if (!g_pat_ready) rules_decode_all();
+    if (!xatomic_load32(&g_pat_ready)) rules_decode_all();   /* acquire：见上面的内存序说明 */
     for (int i = 0; RULES[i].pat; i++) {
         /* 模式首次匹配前已整表解好（见文件上部 g_pat 注释）；掩码只防静态扫盘，明文只活内存。 */
         const char *pat = g_pat[i];
@@ -377,7 +385,14 @@ Tier rules_match(const char *rel, int *match_end_out, int *rule_out)
                 if (strncmp(low + j, pat, l) == 0) end_i = j + l;
             }
         }
-        if (end_i > best_end) { best_end = end_i; best = RULES[i].tier; best_rule = i; }
+        if (end_i == 0) continue;   /* 本规则没命中 */
+        {
+            int prio = RULES[i].tier == TIER_RED ? 3 : RULES[i].tier == TIER_YELLOW ? 2 : 1;
+            if (prio > best_prio || (prio == best_prio && end_i > best_end)) {
+                best_prio = prio;
+                best_end = end_i; best = RULES[i].tier; best_rule = i;
+            }
+        }
     }
     /* 命中位置要对齐到"整个路径段"的末尾再交出去：上面的匹配已保证段对齐，但以 '/' 结尾的
      * 模式（.cache/ 等）命中点落在斜杠之后，这里再顺延到下一个段尾，聚合锚点才会指向一个
@@ -406,6 +421,33 @@ void rules_copy(int rule, RuleCopy *out)
     out->can_delete = RULES[rule].can_delete;
     out->consequence = RULES[rule].consequence;
     out->how = RULES[rule].how;
+}
+
+/* 永久删除的绿灯第二道闸（见 rules.h）。出身特征清单刻意收窄到"用户不会拿它当
+ * 工作目录"的系统位置；对不出身就只许走回收站（可还原），永久删除这条路不开。 */
+int rules_purge_green_ok(int rule, const char *rel_utf8)
+{
+    if (rule < 0 || (size_t)rule >= sizeof(RULES) / sizeof(RULES[0]) - 1 || !RULES[rule].pat)
+        return 0;
+    if (RULES[rule].tier != TIER_GREEN) return 0;
+    if (!xatomic_load32(&g_pat_ready)) rules_decode_all();
+    const char *pat = g_pat[rule];
+    if (strchr(pat, '/') || strchr(pat, '\\') || strchr(pat, '*'))
+        return 1;   /* 结构性模式：多段锚点自带出处（chrome 缓存目录等星号段模式、.cache/ 等） */
+    /* 裸段名模式：必须对得出系统级缓存/临时位置的特征（小写子串，rel 用 '/' 风格） */
+    static const char *const MARKS[] = {
+        "appdata/local/temp",       /* 用户临时目录（%LocalAppData%\Temp） */
+        "windows/temp",             /* 系统临时目录 */
+        "appdata/local/npm-cache",  /* npm 在 Windows 的缓存根 */
+        "appdata/roaming/npm-cache",
+    };
+    size_t n = strlen(rel_utf8);
+    if (n >= 1024) return 0;
+    char low[1024];
+    for (size_t i = 0; i <= n; i++) low[i] = (char)tolower((unsigned char)rel_utf8[i]);
+    for (int i = 0; i < (int)(sizeof MARKS / sizeof MARKS[0]); i++)
+        if (strstr(low, MARKS[i])) return 1;
+    return 0;
 }
 
 TierTotals rules_scan_totals(const Scanner *s)

@@ -55,6 +55,12 @@ else
   else cat build/rt_build.log; bad build_cli; fi
 fi
 
+say "T0 frozen fingerprint"
+# 2026-10-05 审查补：frozen.sha256 此前只写在文档里、没有任何自动化执行它。
+# 现在它是验收第一关——关键文件（treemap/判卷脚本 + 高频改动的 dedup/scan/
+# webserver/rules/xplat）被改动后必须显式重算 frozen.sha256，行号漂移/私改有守卫。
+if sha256sum -c frozen.sha256 > build/rt_frozen.log 2>&1; then ok frozen_ok; else cat build/rt_frozen.log; bad frozen_ok; fi
+
 say "T1 fixture scan"
 $PY tools/make_fixture.py >/dev/null || bad fixture_gen
 "$EXE" --dump-json "tests/fixture_data/fixture" build/rt_dump.json >/dev/null || bad dump_run
@@ -99,6 +105,50 @@ say "T4 dedup"
 "$EXE" --dup-json "tests/fixture_data/fixture" build/rt_dup.json >/dev/null || bad dup_run
 if $PY tests/test_dedup_check.py build/rt_dup.json >/dev/null 2>&1; then ok dedup_check 4; else bad dedup_check; fi
 
+say "T4b dedup cache roundtrip + hardlink"
+# 2026-10-05 审查新增覆盖：① 跨运行指纹缓存开启后，第二轮结果必须与第一轮逐字节一致
+# （缓存只许省读、不许改判）；② 同一数据的两个硬链接目录项不得被当成重复文件。
+# 缓存目录是 xcache_dir 的"旁路邻居"：Windows=%LOCALAPPDATA%\cmchen-sonar-cache
+# （刻意避开自管目录 cmchen-sonar——那间房启动/退出会整体清空）；
+# POSIX=$XDG_CACHE_HOME/cmchen-sonar 或 ~/.cache/cmchen-sonar。
+if [ -n "$IS_WIN" ]; then
+  CBIN="$(cygpath -u "${LOCALAPPDATA:-$HOME/AppData/Local}")/cmchen-sonar-cache/dedup_cache_v2.bin"
+else
+  CBIN="${XDG_CACHE_HOME:-$HOME/.cache}/cmchen-sonar/dedup_cache_v2.bin"
+fi
+rm -f "$CBIN"
+DS_DUP_CACHE=1 "$EXE" --dup-json "tests/fixture_data/fixture" build/rt_dup_a.json >/dev/null 2>&1
+H1=no; [ -f "$CBIN" ] && H1=yes
+DS_DUP_CACHE=1 "$EXE" --dup-json "tests/fixture_data/fixture" build/rt_dup_b.json >/dev/null 2>&1
+if [ "$H1" = "yes" ] && $PY - <<'PYEOF'
+import json
+a = json.load(open("build/rt_dup_a.json", encoding="utf-8"))
+b = json.load(open("build/rt_dup_b.json", encoding="utf-8"))
+assert a == b, "缓存命中前后结果必须一致（缓存只许省读，不许改判）"
+assert a["groups"], "fixture 应含重复组"
+PYEOF
+then ok dedup_cache_roundtrip 2; else bad dedup_cache_roundtrip; fi
+rm -f "$CBIN"
+HL=build/rt_hl
+rm -rf "$HL"; mkdir -p "$HL"
+printf 'hl-orig-0123456789abcdef' > "$HL/orig.bin"
+if [ -n "$IS_WIN" ]; then
+  cmd //c mklink //H "$(cygpath -w "$HL/hard.bin")" "$(cygpath -w "$HL/orig.bin")" >/dev/null 2>&1
+else
+  ln "$HL/orig.bin" "$HL/hard.bin" 2>/dev/null
+fi
+printf 'twin-aaaaaaaaaaaaaaaaaaaa' > "$HL/twin1.bin"
+cp "$HL/twin1.bin" "$HL/twin2.bin"
+DS_DUP_CACHE=0 "$EXE" --dup-json "$HL" build/rt_hl.json >/dev/null 2>&1
+if $PY - <<'PYEOF'
+import json
+d = json.load(open("build/rt_hl.json", encoding="utf-8"))
+members = sorted(p for g in d["groups"] for p in g["members"])
+assert members == ["twin1.bin", "twin2.bin"], members
+PYEOF
+then ok hardlink_not_duplicated; else bad hardlink_not_duplicated; fi
+rm -rf "$HL"
+
 say "T5 tiers"
 "$EXE" --tiers-json "tests/fixture_data/fixture" build/rt_tiers.json >/dev/null || bad tiers_run
 if $PY tests/test_tiers_check.py build/rt_tiers.json >/dev/null 2>&1; then ok tiers_check 5; else bad tiers_check; fi
@@ -117,6 +167,23 @@ if $PY - <<'PYEOF'
 import pathlib, re
 PLATFORM = {"xplat_win.c", "xplat_posix.c"}      # 原始原语的唯一实现处（xunlink 定义也在这）
 BIZ_OK = {"purge.c", "trash_posix.c"}            # 业务侧唯一允许碰删除原语的文件
+# 2026-10-05 审查补：光查"谁不许调用"不够——把实现文件整个删掉也照样绿。
+# 关键链路必须真在，且关键符号必须真被引用（防止空壳文件骗过判据）。
+NEED = {
+    "purge.c": ["ds_purge_ex", "purge_walk"],
+    "trash.c": ["ds_trash_ex", "SHFileOperationW"],
+    "trash_posix.c": ["ds_trash_ex", "write_trashinfo"],
+    "webserver.c": ["delete_gate_ok", "purge_green_check"],
+    "rules.c": ["rules_purge_green_ok"],
+    "xplat_win.c": ["xrealpath_utf8"],
+    "xplat_posix.c": ["xrealpath_utf8"],
+}
+for fname, syms in NEED.items():
+    fp = pathlib.Path("src") / fname
+    assert fp.is_file(), ("关键实现文件缺失", fname)
+    ft = fp.read_text(encoding="utf-8", errors="replace")
+    for sym in syms:
+        assert sym in ft, ("关键符号缺失", fname, sym)
 bad = []
 for p in sorted(pathlib.Path("src").glob("*.c")):
     if p.name in PLATFORM:
@@ -140,7 +207,10 @@ for p in sorted(pathlib.Path("src").glob("*.c")):
 assert not bad, bad
 PYEOF
 then ok purge_confined; else bad purge_confined; fi
-if grep -qE "DeleteFileW|RemoveDirectoryW" src/trash.c; then bad trash_only_recycles; else ok trash_only_recycles; fi
+# 2026-10-05 审查补：删掉 trash.c 或掏空它的 shell 调用，旧判据照样绿——现在三查：
+# 文件在 + 真走 SHFileOperationW(FOF_ALLOWUNDO) 回收站路线 + 不许出现原始删除 API
+if [ -f src/trash.c ] && grep -q "FOF_ALLOWUNDO" src/trash.c && grep -q "SHFileOperationW" src/trash.c    && ! grep -qE "DeleteFileW|RemoveDirectoryW" src/trash.c; then
+  ok trash_only_recycles; else bad trash_only_recycles; fi
 
 say "T9 web accept"
 if bash tools/accept_web.sh > build/rt_web_accept.log 2>&1; then
@@ -292,7 +362,7 @@ assert "dup_run_all" in ws, "webserver 没走整盘两幕去重入口"
 assert "xthread_create" in dd, "dedup 没接并行工作线程（打开文件是延迟活，实测 4 线程约 3×）"
 assert "dup_progress_get" in ws and "dup_c1" in ws, "status 没输出整机去重进度（dup_c1/dup_c2）"
 js = "".join(open("web/" + f, encoding="utf-8").read()
-             for f in ("app.js", "ui.js", "scan.js", "panels.js", "actions.js"))
+             for f in ("app.js", "ui.js", "scan.js", "panels.js", "panel_tm.js", "actions.js"))
 assert "st.dup_c1_done" in js and "st.dup_c2_done" in js, "前端没消费整机去重进度字段"
 assert not re.search(r'Math\.round\(9 \* st\.roots_done', js), "前端仍在按“完成几块盘”算去重进度"
 PYEOF
@@ -406,6 +476,38 @@ PYEOF
 then ok exe_version_info; else bad exe_version_info; fi
 
 fi
+say "T13 promise guards (注释承诺 -> 可失败断言) + doc sync"
+# 2026-10-05 外部严苛评审 §7.11 的铁律落地：注释/文档里的每一个承诺，都应该是一条
+# 可失败的断言。这里钉住六处"曾经只有承诺、没有守卫"的地方，加上文档易变数字对账。
+if $PY - <<'PYEOF'
+import pathlib
+root = pathlib.Path(".")
+src = lambda n: (root / "src" / n).read_text(encoding="utf-8", errors="replace")
+# ① wcscat：注释里的守卫承诺必须是真的——裸 wcscat 调用一个都不许有
+appwin = src("appwin.c")
+assert appwin.count("wcscat(") == 0, "appwin.c 出现裸 wcscat 调用（拼接越界风险回来了）"
+# ② 去重缓存"随树自剪"：dup_run_all 入口必须清上一轮的账
+dd = src("dedup.c")
+assert "dcache_reset_run();" in dd and "g_dc_run_n = 0;" in dd, "去重缓存没有按承诺自剪"
+# ③ 引导码一次性：?t= 首次导航后必须作废
+assert "g_bootstrap_spent" in src("webserver.c"), "引导码一次性不见了"
+# ④ 删除授权必须解析真实路径（junction 闸门两平台都在）
+assert "xrealpath_utf8" in src("xplat_win.c") and "xrealpath_utf8" in src("xplat_posix.c")
+assert "delete_gate_ok" in src("webserver.c")
+# ⑤ 前端轮询"下一拍自然重试"：失联分支必须重排轮询
+scan = (root / "web" / "scan.js").read_text(encoding="utf-8")
+i = scan.find("if (!st)")
+j = scan.find("setTimeout(pollStatus", i) if i >= 0 else -1
+assert i >= 0 and 0 <= j - i < 900, "轮询失联分支不重排（一次抖动就永久停摆）"
+# ⑥ 答辩发言稿承诺：不许再出现旧假话的起头；永久删除的例外必须写明
+h = (root / "docs" / "答辩发言稿.md").read_text(encoding="utf-8")
+assert "整个代码里没有" not in h, "发言稿又出现旧假承诺"
+assert "永久删除" in h, "发言稿没写清永久删除的例外口径"
+PYEOF
+then ok promise_guards; else bad promise_guards; fi
+
+if $PY tools/doc_sync_check.py > build/rt_doc_sync.log 2>&1; then ok doc_sync 18; else cat build/rt_doc_sync.log; bad doc_sync; fi
+
 say "T12 trash diagnostics"
 "$EXE" --trash "build/definitely_missing_xyz.bin" > build/rt_trash_gone.txt 2>&1
 grep -q "code=gone" build/rt_trash_gone.txt && ok trash_gone_code || bad trash_gone_code
@@ -418,7 +520,9 @@ printf 'rt probe2' > build/ds_rt_probe2.txt
 
 echo
 if [ "$FAIL" = "0" ]; then
-  echo "ALL PASS assertions=$CHECKS skipped=0"
+  # 双口径（承外部审查裁决）：assertions=加权条目数（含子脚本自报的真实计数）、
+  # units=判定单元（ok 站点）数——只报一个数会让人分不清"240 是数出来的还是配出来的"。
+  echo "ALL PASS assertions=$CHECKS units=$PASS skipped=0"
 else
   echo "SOMETHING FAILED: $FAIL (pass=$PASS)"
   exit 1
