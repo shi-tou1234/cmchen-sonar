@@ -1,4 +1,4 @@
-/* squarified treemap 布局：纯函数，不依赖 raylib/Win32，可单测。 */
+/* squarified treemap 布局：纯函数，不依赖窗口库与平台 API（早期 raylib 版已退役），可单测。 */
 #ifndef TREEMAP_H
 #define TREEMAP_H
 

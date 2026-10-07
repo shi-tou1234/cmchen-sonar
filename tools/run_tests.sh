@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DiskSight 总验收（网页版重构后定稿）：一条命令跑全套，末行 ALL PASS / SOMETHING FAILED。
+# cmchen Sonar 总验收（网页版重构后定稿）：一条命令跑全套，末行 ALL PASS / SOMETHING FAILED。
 # 判定只依赖：forge.bat、tests/、tools/ 冻结脚本 + 文件系统。任何 SKIP 不允许出现。
 set -u
 cd "$(dirname "$0")/.."

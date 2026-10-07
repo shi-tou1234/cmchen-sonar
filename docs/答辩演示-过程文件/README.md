@@ -7,11 +7,11 @@
 | 要什么 | 打开 |
 |---|---|
 | 演示稿（可编辑 PPTX，含动画 + 逐页备注） | [`../cmchen-Sonar-答辩演示-19页.pptx`](../cmchen-Sonar-答辩演示-19页.pptx)（2026-10-05 起：成品在 `docs/` 根目录，本文件夹只放过程文件） |
-| 打印 / 预览 PDF | [`exports/sonar_defense_19_slides_20261003_211406_preview.pdf`](exports/sonar_defense_19_slides_20261003_211406_preview.pdf) |
+| 打印 / 预览 PDF | [`exports/sonar_defense_19_slides_20261007_103914_preview.pdf`](exports/sonar_defense_19_slides_20261007_103914_preview.pdf) |
 | **每页截图（19 张 PNG，1920×1080）** | [`exports/slides_png/`](exports/slides_png/) |
 | 逐页口播备注 | [`notes/`](notes/)（`total.md` 是 19 页全文拼接，供通读/配音） |
 
-改版过程中的中间稿已按收尾要求清理，`exports/` 只留最新一版（211406：第 11 页补"第二次起校验幕 0 次重读"、第 14 页补"磁盘 100%"那条实测行、第 17 页 v2.4.0 行与提交数对齐）；迭代过程与每版差异见 [`迭代时间轴.md`](迭代时间轴.md)。
+改版过程中的中间稿已按收尾要求清理，`exports/` 只留最新一版（**103914 · 2026-10-07**：数字对齐现行交付——断言 240→276、提交 98→101、版本 18→19、折线端点改"10-05 · 276"并抬升、发言稿 Top-10→20；quality final 门 0 错误、`svg_to_pptx` postflight/quality_gate 双通过、19 页全带备注；旧 211406 版按"只留最新"清理）；迭代过程与每版差异见 [`迭代时间轴.md`](迭代时间轴.md)。
 
 > 重制流程（三平台同一份事实源，改页只改 `svg_output/`）：`svg_quality_checker.py <deck> --stage final --format ppt169 --json` →（19/19 通过）→ `svg_to_pptx.py <deck> --animation-config animations.json --animation-stagger 0.25` → `tools/deck_export_verify.ps1`（PowerPoint COM 出 PDF + 逐页 PNG）。
 

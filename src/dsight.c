@@ -1,4 +1,4 @@
-/* DiskSight 主入口：CLI 验收旗标 + --serve 本机网页服务。 */
+/* cmchen Sonar 主入口：CLI 验收旗标 + --serve 本机网页服务。 */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

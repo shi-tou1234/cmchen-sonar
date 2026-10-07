@@ -8,9 +8,13 @@ $ErrorActionPreference = "Stop"
 # Path is derived from this script's own location: keep the file free of non-ASCII literals
 # (PowerShell 5.1 reads BOM-less UTF-8 as ANSI and would mangle a hard-coded CJK path).
 $repo    = Split-Path $PSScriptRoot -Parent
-$exports = Join-Path $repo "docs\sonar_defense_20261002\exports"
+# 2026-10-07: 目录已由 sonar_defense_20261002 改名为中文名，硬编码 CJK 会撞 ANSI 坑——
+# 改用通配发现（ASCII 字面量）：过程文件夹的 exports/ 与 docs 根的成品 pptx 都能兜到。
+$exports = Join-Path $repo "docs\*\exports"
 if (-not $Pptx) {
-  $Pptx = (Get-ChildItem (Join-Path $exports "*.pptx") | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
+  $cand = @(Get-ChildItem (Join-Path $exports "*.pptx") -ErrorAction SilentlyContinue) +
+          @(Get-ChildItem (Join-Path $repo "docs\*.pptx") -ErrorAction SilentlyContinue)
+  $Pptx = ($cand | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
 }
 $pptx  = (Resolve-Path $Pptx).Path
 $dir   = Split-Path $pptx

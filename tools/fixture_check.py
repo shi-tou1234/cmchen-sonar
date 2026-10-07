@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fixture_check.py — DiskSight T1 判卷（冻结）：比对 dsight --dump-json 与 manifest。
+"""fixture_check.py — cmchen Sonar T1 判卷（冻结）：比对 dsight --dump-json 与 manifest。
 用法: python tools/fixture_check.py <dump.json>
 每项检查输出 PASS/FAIL 行；任一 FAIL 退出码 1。"""
 import hashlib

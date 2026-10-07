@@ -48,7 +48,7 @@ gloss = read("docs/术语与名词对照表.md")
 commit_claims = []
 commit_claims += [("报告 导语", report, r"含 (\d+) 次提交的开发历程")]
 commit_claims += [("报告 7.1", report, r"这个仓库一共 \*\*(\d+) 次提交\*\*")]
-commit_claims += [("报告 9.2", report, r"十六天 (\d+) 次提交里")]
+commit_claims += [("报告 9.2", report, r"(?:十六天|15 个提交日) (\d+) 次提交里")]
 commit_claims += [("报告 素材", report, r"(\d+) 次提交记录")]
 commit_claims += [("提纲 关键数字", tigang, r"(\d+) 次提交（详见报告第七章）")]
 for name, text, pat in commit_claims:
@@ -76,10 +76,10 @@ check("keyframes:分类表完整", not missing and not drift,
       "缺失=%s 行号漂移=%s" % (missing, drift))
 check("keyframes:分类表条数", len(rows) == kf, "表=%d css=%d" % (len(rows), kf))
 
-# ③ 帧预算口径：交付文档不许再有 ≤5ms；README 必须写对 40ms
+# ③ 帧预算口径：交付文档不许再有 ≤5ms / 每帧 5ms / "跑 5 毫秒"等旧口径变体；README 必须写对 40ms
 bad5 = [f for f, t in (("README.md", readme), ("docs/答辩提纲.md", tigang),
                        ("docs/课程设计报告.md", report), ("docs/术语与名词对照表.md", gloss))
-        if "≤5ms" in t or "每帧 5ms" in t]
+        if "≤5ms" in t or "每帧 5ms" in t or "跑 5 毫秒" in t or "5 毫秒就停" in t]
 check("frame_budget:无残留5ms", not bad5, "仍含 ≤5ms 的文档：%s" % bad5)
 check("frame_budget:README=40ms", "每帧 40ms" in readme)
 

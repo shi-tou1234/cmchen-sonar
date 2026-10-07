@@ -14,7 +14,7 @@ char *fs_path_join(const char *a, const char *b);
 #ifdef _WIN32
 
 #ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN 1 /* 必须：winuser 的 CloseWindow/ShowCursor 宏与 raylib 同名函数冲突 */
+#define WIN32_LEAN_AND_MEAN 1 /* 瘦身 windows.h（少拉 winuser 等）；早期因与 raylib 同名函数冲突而必开，raylib 退役后保留为惯例 */
 #endif
 #include <windows.h>
 

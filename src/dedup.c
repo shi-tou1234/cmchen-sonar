@@ -804,7 +804,7 @@ static int *dup_sample_groups(const Scanner *s, const DupSc *sc, int *out_n)
 /* 第一幕前的硬链接预剔（免开文件版）：扫描期枚举已经把每个文件的识别键挂在节点上
  * （Node.fid），这里沿候选原序（同尺寸组内节点升序，与旧"读完才剔"的 keep-first
  * 口径一致）过一遍哈希集合，同键只留首个——它的硬链接副本连第一幕的打开+读样都
- * 省掉（系统盘 WinSxS 一类重灾区，C 盘实测 6.5 万候选里免掉 5.9 万次打开）。
+ * 省掉（系统盘 WinSxS 一类重灾区，C 盘 64.6 万候选里免掉 5.9 万次打开）。
  * fid 未知（=0，异种 FS/枚举兜底）的不剔，交回第一幕现场 ident + 第二幕前的老预剔
  * 兜底。识别键是扫描时刻的快照：扫描后文件被整体替换的极端竞态下，代价是"漏报一个
  * 重复"（少读一个，不会多并一组）——宁缺勿错。返回剔除个数。 */
@@ -1046,7 +1046,8 @@ int dup_run_all(const Scanner *const *ss, int n, DupGroup ***out_groups, int **o
         job.fhash = NULL; job.hasfull = NULL; job.dcrec = sc[i].cand_dcrec;
         /* ④ 免读条目此刻结果落位，worker 遇到即零 I/O 跳过、进度照加（cand_idx 缺表则整体不跳）：
          *   a) ≤8KB 已定案：第一幕那次读就是全文，fh 取第一幕的 plain 全量 XXH64
-         *      ——与 full_hash 对同文件算出的逐字节相同；
+         *      （seed 0x5ED6，与 full_hash 的 seed 0 不是同一个值——判等安全由
+         *      "同组口径一致"保证：同组要么全定案、要么全走 full_hash，不交叉比较）；
          *   b) >8KB 但缓存里存着上次算过的全量哈希，且四个指纹都没变：直接用，
          *      连打开都省了（磁盘上最贵的那 15GB 就是这么省掉的）。 */
         unsigned char *skip = NULL;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""把 web/ 四件套生成为 src/webassets.c：gzip → 逐字节掩码（按资源名派生密钥流）→ AES-256-CBC → C 字节数组。
+"""把 web/ 内嵌清单（FILES，现 13 项）生成为 src/webassets.c：gzip → 逐字节掩码（按资源名派生密钥流）→ AES-256-CBC → C 字节数组。
 
 为什么是两层：gzip 有固定魔数，一眼能认出来；AES 密文里连"这是一段界面代码"都看不出来。
 再叠一层按资源名派生的掩码流，是为了让"侥幸挖到 AES 密钥"也不够——还得知道每个资源各自的
@@ -143,7 +143,7 @@ for i in range(32):
 pool = bytes(pool)
 
 parts = [
-    "/* 自动生成：python tools/embed_assets.py —— 请勿手改；源头在 web/ 四件套。",
+    "/* 自动生成：python tools/embed_assets.py —— 请勿手改；源头在 web/ 内嵌清单（FILES，现 13 项）。",
     " * 每份资源 = 前 16 字节 IV + AES-256-CBC( 按资源名派生的掩码流异或(gzip(源文件)) )：",
     " * 两层，解开一层还有一层；密钥本身拆成 4 段分开放，段号与掩码见 src/webcrypt.c。 */",
     '#include "webassets.h"',

@@ -41,13 +41,13 @@
     <text x="100" y="496" font-size="19" fill="#3D3323">五</text>
     <text x="180" y="496" font-size="19" font-weight="bold" fill="#2A2114">验收</text>
     <text x="430" y="496" font-size="19" fill="#A97E24" style="font-family:'Consolas'">P15</text>
-    <text x="540" y="496" font-size="19" fill="#3D3323">240 条断言、反向验证、真删真复核</text>
+    <text x="540" y="496" font-size="19" fill="#3D3323">276 条断言、反向验证、真删真复核</text>
 
     <rect x="80" y="518" width="1120" height="58" fill="#F4EBD4"/>
     <text x="100" y="554" font-size="19" fill="#3D3323">六</text>
     <text x="180" y="554" font-size="19" font-weight="bold" fill="#2A2114">历程</text>
     <text x="430" y="554" font-size="19" fill="#A97E24" style="font-family:'Consolas'">P16–P17</text>
-    <text x="540" y="554" font-size="19" fill="#3D3323">88 次提交的版本时间线，以及用了哪些 AI 模型</text>
+    <text x="540" y="554" font-size="19" fill="#3D3323">101 次提交的版本时间线，以及用了哪些 AI 模型</text>
 
     <line x1="80" y1="576" x2="1200" y2="576" stroke="#D6C8A4" stroke-width="1"/>
     <line x1="80" y1="186" x2="80" y2="576" stroke="#D6C8A4" stroke-width="1"/>

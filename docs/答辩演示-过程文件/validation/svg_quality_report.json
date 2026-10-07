@@ -1,10 +1,10 @@
 {
   "schema": "ppt-master.svg-quality-report.v1",
   "stage": "final",
-  "target": "D:\\项目\\作业\\数据结构设计\\docs\\sonar_defense_20261002",
+  "target": "D:\\项目\\作业\\数据结构设计\\docs\\答辩演示-过程文件\\svg_output",
   "source_fingerprint": {
     "algorithm": "sha256",
-    "digest": "c7ec1ea4a50c79bc87ea6fd29a087e63570ab5449eea3528a262a6277a6e9dbc",
+    "digest": "8929a4e0bbc98de33c9d2ca513c55af9f72a12bc39914f355a11962192acd08b",
     "file_count": 19,
     "files": [
       {
@@ -13,7 +13,7 @@
       },
       {
         "file": "02_agenda.svg",
-        "sha256": "91c088a6a02e33823239616051a4af670ef9ec1619af89db7bd33616373f7b00"
+        "sha256": "04babb23a4ca7298f5dcdc07be7e23c6e35c4ab295ffc66bb361d10fe22a87f8"
       },
       {
         "file": "03_problem.svg",
@@ -69,15 +69,15 @@
       },
       {
         "file": "16_verification.svg",
-        "sha256": "1f6172187be51d4befba70b2609a952ca9e4474389470b82df97c41eb6d7c94b"
+        "sha256": "959a94cc82199a98e95c822bdfcb6e9d81d48aa673313e530872a0aebf20dea2"
       },
       {
         "file": "17_timeline.svg",
-        "sha256": "abe5975ec64c5aa9cc721307d98841667ac9e94690b760fec9f6c239c59c9c4d"
+        "sha256": "3206d33229f451a8e5343bf0794cd997dbc6ef04d1b450a7f7cbda9d06453191"
       },
       {
         "file": "18_models.svg",
-        "sha256": "ae78654db5a88962aac84c9b7d6e67a970517cc7d003216ed3536020027d232b"
+        "sha256": "842ce43a4bbb79e0bf7a37e07ce983f6ad7ec13a76d9aed687cab029196465bc"
       },
       {
         "file": "19_closing.svg",
@@ -174,7 +174,7 @@
   "files": [
     {
       "file": "01_cover.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\01_cover.svg",
+      "path": "svg_output\\01_cover.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -228,7 +228,7 @@
     },
     {
       "file": "02_agenda.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\02_agenda.svg",
+      "path": "svg_output\\02_agenda.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -277,11 +277,11 @@
         "tspan_elements": 0
       },
       "passed": true,
-      "source_sha256": "91c088a6a02e33823239616051a4af670ef9ec1619af89db7bd33616373f7b00"
+      "source_sha256": "04babb23a4ca7298f5dcdc07be7e23c6e35c4ab295ffc66bb361d10fe22a87f8"
     },
     {
       "file": "03_problem.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\03_problem.svg",
+      "path": "svg_output\\03_problem.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -333,7 +333,7 @@
     },
     {
       "file": "04_research.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\04_research.svg",
+      "path": "svg_output\\04_research.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -386,7 +386,7 @@
     },
     {
       "file": "05_stance.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\05_stance.svg",
+      "path": "svg_output\\05_stance.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -438,7 +438,7 @@
     },
     {
       "file": "06_product.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\06_product.svg",
+      "path": "svg_output\\06_product.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -492,7 +492,7 @@
     },
     {
       "file": "07_lights.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\07_lights.svg",
+      "path": "svg_output\\07_lights.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -546,7 +546,7 @@
     },
     {
       "file": "08_structures.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\08_structures.svg",
+      "path": "svg_output\\08_structures.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -600,7 +600,7 @@
     },
     {
       "file": "09_ds.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\09_ds.svg",
+      "path": "svg_output\\09_ds.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -654,7 +654,7 @@
     },
     {
       "file": "10_stack.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\10_stack.svg",
+      "path": "svg_output\\10_stack.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -706,7 +706,7 @@
     },
     {
       "file": "11_funnel.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\11_funnel.svg",
+      "path": "svg_output\\11_funnel.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -760,7 +760,7 @@
     },
     {
       "file": "12_treemap.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\12_treemap.svg",
+      "path": "svg_output\\12_treemap.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -814,7 +814,7 @@
     },
     {
       "file": "13_topk.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\13_topk.svg",
+      "path": "svg_output\\13_topk.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -867,7 +867,7 @@
     },
     {
       "file": "14_measure.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\14_measure.svg",
+      "path": "svg_output\\14_measure.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -923,7 +923,7 @@
     },
     {
       "file": "15_criteria.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\15_criteria.svg",
+      "path": "svg_output\\15_criteria.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -975,7 +975,7 @@
     },
     {
       "file": "16_verification.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\16_verification.svg",
+      "path": "svg_output\\16_verification.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -1024,11 +1024,11 @@
         "tspan_elements": 0
       },
       "passed": true,
-      "source_sha256": "1f6172187be51d4befba70b2609a952ca9e4474389470b82df97c41eb6d7c94b"
+      "source_sha256": "959a94cc82199a98e95c822bdfcb6e9d81d48aa673313e530872a0aebf20dea2"
     },
     {
       "file": "17_timeline.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\17_timeline.svg",
+      "path": "svg_output\\17_timeline.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -1077,11 +1077,11 @@
         "tspan_elements": 0
       },
       "passed": true,
-      "source_sha256": "abe5975ec64c5aa9cc721307d98841667ac9e94690b760fec9f6c239c59c9c4d"
+      "source_sha256": "3206d33229f451a8e5343bf0794cd997dbc6ef04d1b450a7f7cbda9d06453191"
     },
     {
       "file": "18_models.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\18_models.svg",
+      "path": "svg_output\\18_models.svg",
       "exists": true,
       "errors": [],
       "warnings": [],
@@ -1129,11 +1129,11 @@
         "tspan_elements": 0
       },
       "passed": true,
-      "source_sha256": "ae78654db5a88962aac84c9b7d6e67a970517cc7d003216ed3536020027d232b"
+      "source_sha256": "842ce43a4bbb79e0bf7a37e07ce983f6ad7ec13a76d9aed687cab029196465bc"
     },
     {
       "file": "19_closing.svg",
-      "path": "docs\\sonar_defense_20261002\\svg_output\\19_closing.svg",
+      "path": "svg_output\\19_closing.svg",
       "exists": true,
       "errors": [],
       "warnings": [],

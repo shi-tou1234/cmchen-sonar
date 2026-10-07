@@ -35,11 +35,11 @@
   </g>
 
   <g id="p15-chart" data-pptx-bounds="80 400 1120 246">
-    <text x="80" y="432" font-size="22" font-weight="bold" fill="#2A2114">断言数演变：52 → 240</text>
+    <text x="80" y="432" font-size="22" font-weight="bold" fill="#2A2114">断言数演变：52 → 276</text>
     <text x="480" y="432" font-size="19" fill="#3D3323">每一次跳涨都对应一批新防线，不是注水</text>
 
     <line x1="100" y1="600" x2="1150" y2="600" stroke="#D6C8A4" stroke-width="2"/>
-    <polyline points="100,600 216,585 333,567 450,554 566,546 683,496 800,493 916,471 1033,464 1150,450"
+    <polyline points="100,600 216,585 333,567 450,554 566,546 683,496 800,493 916,471 1033,464 1150,421"
               fill="none" stroke="#A97E24" stroke-width="3" stroke-linejoin="round"/>
     <circle cx="100" cy="600" r="5" fill="#A97E24"/>
     <circle cx="216" cy="585" r="5" fill="#A97E24"/>
@@ -50,12 +50,12 @@
     <circle cx="800" cy="493" r="5" fill="#A97E24"/>
     <circle cx="916" cy="471" r="5" fill="#A97E24"/>
     <circle cx="1033" cy="464" r="5" fill="#A97E24"/>
-    <circle cx="1150" cy="450" r="6" fill="#2A2114"/>
+    <circle cx="1150" cy="421" r="6" fill="#2A2114"/>
 
     <text x="104" y="634" font-size="18" fill="#3D3323">09-18 · 52</text>
     <text x="600" y="480" font-size="18" fill="#3D3323">09-21 · 182（v1.5.0 交付）</text>
     <text x="810" y="474" font-size="18" fill="#3D3323">09-24 · 186</text>
-    <text x="1020" y="430" font-size="18" font-weight="bold" fill="#A97E24">09-29 · 240</text>
+    <text x="1020" y="401" font-size="18" font-weight="bold" fill="#A97E24">10-05 · 276</text>
   </g>
 
   <g id="p15-foot" data-pptx-bounds="80 648 1120 56">

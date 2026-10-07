@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""make_fixture.py — 生成 DiskSight 验收 fixture 与 manifest（判卷基准，T1 定稿后冻结）。
+"""make_fixture.py — 生成 cmchen Sonar 验收 fixture 与 manifest（判卷基准，T1 定稿后冻结）。
 
 结构（全部 ASCII 路径）：
   tests/fixture_data/fixture/
