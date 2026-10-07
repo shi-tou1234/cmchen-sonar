@@ -126,6 +126,31 @@ for line in report.splitlines():
         real = _lines(fname)
         if real != int(num):
             mismatch.append("%s 表=%s 实际=%d" % (fname, num, real))
+# ⑤b 精读卷"文件（N 行）"声明对账（2026-10-07 复核轮新增）
+import glob as _g2
+_mismatch2 = []
+for _f in _g2.glob(str(ROOT / "docs" / "精读" / "*.md")):
+    for _m in re.finditer(r"`([\w\-./]+\.[A-Za-z]{1,5})`（现?(\d+) 行[，)）]", io.open(_f, encoding="utf-8").read()):
+        _p = ROOT / _m.group(1)
+        if _p.is_file():
+            _real = _lines(str(_p.relative_to(ROOT)).replace("\\", "/"))
+            if _real != int(_m.group(2)):
+                _mismatch2.append("%s %s 表=%s 实=%d" % (_f.name, _m.group(1), _m.group(2), _real))
+check("jreading:行数声明", not _mismatch2, "; ".join(_mismatch2[:6]))
+
+# ⑦ 正文文本卫生：** 奇偶（排除反引号跨点）、空引用、伪小节号
+_bad_hygiene = []
+for _f in sorted(_g2.glob(str(ROOT / "docs" / "精读" / "*.md"))) + [str(ROOT / "README.md"), str(ROOT / "docs" / "课程设计报告.md")]:
+    _inf = False
+    for _i, _l in enumerate(io.open(_f, encoding="utf-8").read().split("\n"), 1):
+        if _l.startswith("```"): _inf = not _inf; continue
+        if _inf: continue
+        _vis = re.sub(r"`[^`]*`", "", _l)
+        if _vis.count("**") % 2 == 1: _bad_hygiene.append("%s:%d **奇偶" % (_f.name, _i))
+        if "（见 ）" in _l or "理由写在 ：" in _l or "落在 ）" in _l: _bad_hygiene.append("%s:%d 空引用" % (_f.name, _i))
+        if re.search(r"见 §\d{3,}", _l): _bad_hygiene.append("%s:%d 伪小节" % (_f.name, _i))
+check("hygiene:破句与空引用", not _bad_hygiene, "; ".join(_bad_hygiene[:8]))
+
 check("module_table:行数逐行", rows >= 20 and not mismatch,
       "对账行数=%d 不一致=%s" % (rows, mismatch))
 
