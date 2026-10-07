@@ -103,7 +103,7 @@ static void sb_add(SB *s, const char *str) { sb_addn(s, str, strlen(str)); }
 - `+1` 是给结尾那个 `'\0'` 留的位置—— 行要写 `s->buf[s->len + l] = 0`，这行是所有 C 字符串函数的隐含约定。
 - 用 `while` 而不是 `if`：一次调用可能点着名要几 MB，倍增一次不够就再翻一倍。首次分配 4096 而不是 1，省掉 `/api/ping`（11 字节）这种小响应的一串 `realloc`。
 - **这是一个踩过的坑的修法**：老版本 `realloc` 失败直接 `return`，可 `s->buf` 还指着那块小缓冲、`s->len` 也没归零，调用方接着往里写就是**堆缓冲区溢出**。现在失败即"整块作废、清零"， 行一看到 `!s->buf` 就直接返回。整个模式是：**分配失败不试图抢救，诚实地变成"没有输出"**。
-- 顺序不能反：先扩、再判空，反过来就是"空指针解引用"。用 `memcpy` 而不是 `strcat`，因为 UTF-8 中文路径里会出现 `0x80-0xFF` 的字节，`str*` 系列按 C locale 处理时会当成字符串结束符。
+- 顺序不能反：先扩、再判空，反过来就是"空指针解引用"。用 `memcpy` 而不是 `strcat`：`sb_addn` 吃"指针 + 长度"，源串未必以 ` ` 结尾，`str*` 系列用不了。
 
 字符串转义是 JSON 生成里唯一"不能省"的一步：
 
@@ -220,7 +220,7 @@ break;
 - 16KB 栈上数组。`+1` 给的 `hdr[hgot] = 0` 留位——收多少写多少之后立刻补终止符，下面所有 `strstr`/`sscanf` 才安全。
 - 头部没读够 16KB 就放弃。防的是"客户端连上来不发 `\r\n\r\n` 却一直发"——没有这道闸，一个客户端能把内存写爆。
 - 一次 `recv` 不保证拿全。TCP 是字节流，边界由应用层自己找。所以 `hgot` 是累加的， 的 `for(;;)` 会一直读到凑齐； 找 `\r\n\r\n`（头部块和 body 的分界）而不是"读一行"，因为一次 `recv` 可能把多行甚至 body 的一部分都带回来了。
-- **/ 2287 这三行是一组**：`hdr` 是连续数组，`end` 指向中间那个 `\r`，`hdr[hlen]` 是 body 的第一个字节。`strstr` 需要一个 `'\0'` 结尾的字符串，所以**临时把那个字节存下来、写成 0、搜完再原样还回去**。少一步还回去，body 第一个字节就被吞了。
+- 这三行是一组：`hdr` 是连续数组，`end` 指向中间那个 `\r`，`hdr[hlen]` 是 body 的第一个字节。`strstr` 需要一个 `'\0'` 结尾的字符串，所以**临时把那个字节存下来、写成 0、搜完再原样还回去**。少一步还回去，body 第一个字节就被吞了。
 - **的注释是这个地方踩过的坑**：不这么截，`Content-Length: 123` 这串字样如果出现在 body 里（比如用户要删的路径名就叫 `Content-Length: 999`），服务端会当成声明，`clen` 变成 999，然后去 malloc 999 字节并等 999 字节——**一个路径名就能让请求挂住**。
 - 只查首字母大写和小写两种。HTTP 规定头字段名不区分大小写，但浏览器和 curl 只会发这两种；真要严谨就得用后面 `header_line` 那套逐行折叠。**这是已知的一处不彻底**：一个手写的 `CONTENT-LENGTH:` 大写客户端会被当成"没有长度"，body 读 0 字节，然后走 400。**失败是安全的**，只是错误信息会误导。
 - `clen > MAX_BODY` 直接 break。注意是 `>` 不是 `>=`，`MAX_BODY` 本身是允许的。
@@ -403,7 +403,7 @@ while (p < end && *p == ' ') p++;
 ```
 
 - `ds_token=` 是 9 个字符，数组给 16 是留余量。
-- **的第一个条件 `(p == cookie || p[-1] == ';')` 就是"精确挑出键名"**：只有出现在 Cookie 串开头、或者紧跟分号之后的位置，才算一个 cookie 的键。否则 `other_ds_token=xxx` 或者值里恰好含这九个字符，都会误命中。这跟 `header_line` 修的是同一类 bug。
+- **第一个条件 `(p == cookie || p[-1] == ';' || p[-1] == ' ')` 就是"精确挑出键名"**：只有出现在 Cookie 串开头、或者紧跟分号之后的位置，才算一个 cookie 的键。否则 `other_ds_token=xxx` 或者值里恰好含这九个字符，都会误命中。这跟 `header_line` 修的是同一类 bug。
 - 量出到下一个 `;` 的长度。**注意这里没有跳过 `\r\n`**——因为 `header_line` 的 `clen`已经把行的边界算准了，`end` 是这一行的末尾。
 - Cookie 通道比的是 **`g_token_hash_hex`（64 位十六进制）**，不是明文令牌。的注释解释了：Cookie 里种的就是哈希，别处读走 Cookie 也换不回原文。跳到下一个 cookie，跳过 `;` 后的空格。
 
@@ -446,7 +446,7 @@ continue;
 }
 /* 闸门二：全部请求（含静态资源）必须带 token —— 没有令牌连 app.js/style.css 都拿不到，
 * 别人无法通过网页链接白拿界面代码 */
-if (!token_ok(hdr, query)) {
+if (!token_ok(hdr, query, path)) {
 if (!strcmp(path, "/")) {
 static const char *DENY =
 "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
@@ -468,7 +468,7 @@ continue;
 - **闸门一在令牌之前**。顺序有讲究：`Host` 校验只做一次头部解析，比哈希 32 字节便宜得多。让最便宜的拒绝先跑，攻击者刷请求的成本更高。
 - **闸门二覆盖静态资源**，注释把理由写全了：不这样的话，任何人只要在本机浏览器里访问 `http://127.0.0.1:端口/app.js` 就能把整个界面源码（即使它是加密内嵌的，服务端会解密发出来）白拿走。这就是 `accept_web.sh` 里的 `static_token_enforced` 那条判据盯的东西。
 - 唯一的特例：`/`（首页）令牌不对时，返回一段**人话 HTML** 而不是 JSON 错误。因为首页是用户唯一会手动敲进地址栏的 URL，返回 `{"error":...}` 会让浏览器显示一团原始 JSON，而用户真正需要知道的是"你得从我程序给的那条地址进来"。这是"给主人看的页面"和"给程序看的接口"的分界。
-- **/ 2342** 两处 `free(body)` + `xsock_close`：每条拒绝路径都得自己收尾，因为这里的控制流是 `continue` 直接跳到下一轮 accept。漏一处就是一个连接一个 `malloc` 的泄漏。
+- 两处 `free(body)` + `xsock_close`：每条拒绝路径都得自己收尾，因为这里的控制流是 `continue` 直接跳到下一轮 accept。漏一处就是一个连接一个 `malloc` 的泄漏。
 
 ---
 
@@ -570,7 +570,7 @@ else if (!strcmp(ext, ".woff2")) mime = "font/woff2";
 ```
 
 - `..` 一票否决。严格说这里应该是逐段判 `..`，但因为**后面根本不按 urlpath 去磁盘上拼路径**（ 内嵌分支先走， 的磁盘分支只在 `web_dev=1` 时才可能命中，且拼的是 `webroot + urlpath`），所以这条 `..` 主要是防"万一 webroot 配错 + dev 模式"这一种组合。属于便宜的保险。
-- **的顺序是一个真 bug 的修法**，注释直接写着"**先落位，再判 MIME**"。老版本先判 MIME 再把 `/` 换成 `/index.html`，于是首页拿到的 MIME 是 `application/octet-stream`，**浏览器直接把它当下载文件弹下来**（`docs/课程设计报告.md` 记着"静态页 MIME 顺序（首页被当下载）"）。修法就是让"补路径"这一步排在"看扩展名"之前，两行换个位置的事。
+- 先落位、再判 MIME 的顺序是一个真 bug 的修法，注释直接写着"**先落位，再判 MIME**"。老版本先判 MIME 再把 `/` 换成 `/index.html`，于是首页拿到的 MIME 是 `application/octet-stream`，**浏览器直接把它当下载文件弹下来**（`docs/课程设计报告.md` 记着"静态页 MIME 顺序（首页被当下载）"）。修法就是让"补路径"这一步排在"看扩展名"之前，两行换个位置的事。
 - 逐个扩展名判。**没有查表也没有默认 `text/plain`**——认不出的扩展名一律 `application/octet-stream`，浏览器只会下载它。**这是一个安全取向的默认**：猜错 MIME 的后果（浏览器把数据当脚本执行）比猜错"显示/下载"的后果严重得多。
 
 内嵌优先的主分支：
@@ -800,7 +800,7 @@ send_json_sb(cs, 202, &out);
 
 ### 9.6 守卫链：绝对化 → 在扫描根内 → 在树里找得到 → 扫描就绪
 
-这一节是整个文件的安全核心。**任何"用户给一个路径、程序拿它去动手"的接口都必须过这四关**，而这四关在 `/api/list`、`/api/treemap`、`/api/trash`、`/api/trash-idle`、`/api/purge`、`/api/open` 里是**同一套顺序**。
+这一节是整个文件的安全核心。**任何"用户给一个路径、程序拿它去动手"的接口都必须过这四关**，而这套闸门里"在扫描根内/在树里找得到"两关只出现在 `handle_list`、`handle_treemap` 与 `purge_green_check`；`/api/trash`、`/api/trash-idle` 走 `delete_gate_ok`，`/api/open` 只有一条合并判断——并非每个接口都是同一套四关。
 
 #### 第 0 关：`abs_path` 绝对化（`src/webserver.c`）
 
@@ -853,7 +853,7 @@ return ok;
 
 - **是这一关最要紧的 5 行，也是安全扫描（7.17 第 5 条"尾空白规整对齐"）改出来的**。原理叫**"校验与执行必须看到同一条路径"**：Windows 的路径解析会**自动剥掉结尾的空格和 Tab**，所以 `D:\扫描根\子目录\.. `（末尾一个空格）在校验这头看到的是"一个结尾带空格的怪路径"（不等于根 → 放行），在执行那头（`trash.c` 的 `normalize`）剥掉空格后就变成 `D:\扫描根`——**整棵扫描根被删掉了**。这正是 `accept_web.sh` 里 `trash_drive_root_refused`（ 行）那条判据要防的场景。
 - `lower_slash`把 `\` 换成 `/` 并转小写。Windows 路径大小写不敏感，`d:\Foo` 和 `D:\foo` 是同一个目录，不归一化就比不中。
-- **/ 2076** 剥尾斜杠。`C:/` 剥成 `C:`——**这一行是 `trash_drive_root_refused` 能过的直接原因**：`allow_root=0` 时 `low[l] == 0`（正好等于根）不被放行。
+- 剥尾斜杠。`C:/` 剥成 `C:`——**这一行是 `trash_drive_root_refused` 能过的直接原因**：`allow_root=0` 时 `low[l] == 0`（正好等于根）不被放行。
 - `strncmp(low, rootlow, l) == 0` 是前缀比较，**紧接着的 `(low[l] == '/' || low[l] == 0)` 才是段边界检查**。少了它，`D:\扫描根2` 会因为以 `D:\扫描根` 开头而被放行——**这是"前缀匹配冒充子路径"的漏洞，形状和 `host_ok` 那个一模一样**。这个 `... || low[l] == 0 && (allow_root || low[l] == '/')` 的双条件写得有点绕，拆成"前缀对上"+"边界对得上"+"策略允许"三件事读会更顺，但它确实是把三件事压进了一个 `if`。
 - **`allow_root` 参数是"浏览"和"删除"的分水岭**：`handle_list`/`handle_treemap` 传 1（可以停在根上，因为浏览根目录是正常操作），`trash`/`trash-idle`/`purge`/`open` 传 0（不许等于根，因为"删掉整个 D:" 是清理工具不该有的权限）。
 
@@ -932,7 +932,7 @@ while (b >= 0 && kids[b].size < key.size) { kids[b + 1] = kids[b]; b--; }
 kids[b + 1] = key; } */
 ```
 
-- **1698（v2.4.2 更正）** 子项排序已从插入排序改 **`qsortord` 稳定键**（比较器 `cmp_kid`，`webserver.c`；`handle_list` 与 `handle_treemap` 同款）。改的理由写在 `cmp_kid` 注释里：单目录 5 万文件（下载夹一类）插入排序是约 12.5 亿次比较的 O(n²)、下钻卡到秒级，`qsort` 同规模约 85 万次；**稳定性改由 `ord` 保证**——它取自兄弟链遍历下标，唯一且递增，等值项保持扫描顺序，与原插入排序的输出**逐字节一致**，列表刷新不乱序。当年"成员路径排字典序、那处用 `qsort`"的说法也已过时：报告构建里的成员路径 v2.3.3 起同样是 `qsort`（`cmp_ps`）——两处现在是同一套"qsort + 确定性键"的思路。
+- （v2.4.2 更正）子项排序已从插入排序改 **`qsortord` 稳定键**（比较器 `cmp_kid`，`webserver.c`；`handle_list` 与 `handle_treemap` 同款）。改的理由写在 `cmp_kid` 注释里：单目录 5 万文件（下载夹一类）插入排序是约 12.5 亿次比较的 O(n²)、下钻卡到秒级，`qsort` 同规模约 85 万次；**稳定性改由 `ord` 保证**——它取自兄弟链遍历下标，唯一且递增，等值项保持扫描顺序，与原插入排序的输出**逐字节一致**，列表刷新不乱序。当年"成员路径排字典序、那处用 `qsort`"的说法也已过时：报告构建里的成员路径 v2.3.3 起同样是 `qsort`（`cmp_ps`）——两处现在是同一套"qsort + 确定性键"的思路。
 - `int emit = nk < 100 ? nk : 100;`——子项最多回 100 个。这是接口层的分页替代方案：一个放了几千个文件的目录，JSON 不会膨胀到几 MB。同时把真实的 `total_children` 带出去，前端就知道"还有更多"。
 
 #### `handle_treemap`：同一套守卫链（`src/webserver.c`）
@@ -1070,7 +1070,7 @@ send_json_sb(cs, 202, &out);
 - **`emit_tiers_locked` 的 top 子项只出前 10 个**（`TIER_TOP_SUBS`，），其余合并成 `more_places`/`more_size`。`TIER_MAX_ITEMS`（ 行）定义了但**代码里没用到**（grep 只在定义处命中），是一处遗留。
 - **去重组最多输出 50 组**（`DUP_MAX_ITEMS=50`），但 `dup_waste` 总量是**全量算的**（ 在 `if` 外面）——所以"可省合计"是准的，只是明细被截断了。
 
-**依赖平台差异的地方**：头部解析、 的函数名别名、 的 `getsockname` 第三参类型。这三处是 `webserver.c` 里全部的 `#ifdef _WIN32`。
+**依赖平台差异的地方**：头部解析、`_WIN32` 别名块（`Sleep`/`GetCurrentThreadId` 等的 POSIX 等价）的函数名、`getsockname` 第三参类型。这三处是 `webserver.c` 里仅有的 `#ifdef _WIN32`（实测两处）。
 
 **一处备着但没用的**： 的 reason phrase 表里有 `410 Gone`，但代码里**没有任何地方返回 410**。的注释说"gone 走'这条已经不用删了'的温和提示"，实现方式是把 gone 放在**异步作业结果**里（ 的 `trash_gone_code` 判的是作业 code 而不是 HTTP 码），HTTP 层一律回 202。
 
@@ -1089,7 +1089,7 @@ send_json_sb(cs, 202, &out);
 | `security_headers` | | grep `nosniff` / `X-Frame-Options: DENY` / `CSP: default-src 'none'`（`SEC_HEADERS`） |
 | `iso_cookie_set` / `iso_cookie_only_auth` | | 单 exe 分发（无磁盘 `web/`）时首页必须发 `Set-Cookie`，且**只带 Cookie 不带头**打 `/api/status` 必须 200——专盯那个漏点 |
 | `iso_index/style/app/pure/brand/favicon_roundtrip` | | 解出来的内嵌资源必须与 `web/` 源文件**字节相同** |
-| `html_three_lights` / `html_three_fields` / `html_three_modes` / `html_dark_mode` / `html_app_js` | | 首页与静态资源能正常取到（`serve_static` 的 MIME 与 gzip 声明） |
+| `html_three_lights` / `html_three_fields` / `html_three_modes` / `html_dark_mode` / `html_scripts` | | 首页与静态资源能正常取到（`serve_static` 的 MIME 与 gzip 声明） |
 | `nav_panels` | | 目录栏与栏目一一对应、无孤儿栏目 |
 | `disks_ok` | | `/api/disks` ≥1 块盘且字段齐全（`emit_disks`） |
 | `plan_api_quick` / `plan_api_full` / `plan_skips_recycle` | | `/api/plan` 的根、排除前缀、跳过回收站 |
