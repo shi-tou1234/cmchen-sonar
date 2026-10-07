@@ -48,7 +48,7 @@ gloss = read("docs/术语与名词对照表.md")
 commit_claims = []
 commit_claims += [("报告 导语", report, r"含 (\d+) 次提交的开发历程")]
 commit_claims += [("报告 7.1", report, r"这个仓库一共 \*\*(\d+) 次提交\*\*")]
-commit_claims += [("报告 9.2", report, r"(?:十六天|15 个提交日) (\d+) 次提交里")]
+commit_claims += [("报告 9.2", report, r"(?:十六天|\d+ 个提交日) (\d+) 次提交里")]
 commit_claims += [("报告 素材", report, r"(\d+) 次提交记录")]
 commit_claims += [("提纲 关键数字", tigang, r"(\d+) 次提交（详见报告第七章）")]
 for name, text, pat in commit_claims:
