@@ -6,9 +6,9 @@
  *   ② 盘根 / 扫描范围之外 / 回收站内部 一律拒绝；
  *   ③ 界面上它是次级红色按钮，写着"不可恢复"，并且还要再点一次确认。
  *
- * 跨平台：递归删的算法不变（先清只读 → 递归清空 → 目录最后 rmdir），
+ * 递归清空后才移除目录，Windows 由系统判断访问权限、共享模式和只读属性。
  * 链接（junction / 符号链接）只摘链接本身、绝不顺着它进目标——理由见 purge_walk。
- * 碰系统的三件事全走 xplat：xstat / xset_writable / xunlink / xrmdir。
+ * 查询属性和删除全走 xplat。
  * 红线断言盯着调用点：原始物理删除 API 只许出现在平台层 xplat_*.c，
  * 业务侧删除原语只许出现在本文件（和 trash_posix.c 的"挪进回收站"里）。 */
 #include "purge.h"
@@ -30,8 +30,11 @@ static int purge_walk(const char *full, uint64_t *files, uint64_t *bytes, int de
     if (depth > 96) return 0;
     uint64_t sz = 0;
     int is_dir = 0, is_link = 0;
-    if (!xstat(full, &sz, &is_dir, &is_link)) return 1;   /* 已经不在了，也算干净 */
-    xset_writable(full);                                  /* 只读先清掉（失败时删除基本必挂，清了才有一线生机） */
+    int status = xstat_status(full, &sz, &is_dir, &is_link);
+    if (status <= 0) return status == 0;
+#ifndef _WIN32
+    if (!is_link) xset_writable(full);
+#endif
     if (!is_dir || is_link) {
         /* 链接当叶子删：只摘链接本身，一步都不进目标。
          * 为什么必须拦住：junction / 目录符号链接在 xstat 眼里同样是"目录"，顺着它递归就会把
@@ -45,10 +48,15 @@ static int purge_walk(const char *full, uint64_t *files, uint64_t *bytes, int de
         return ok;
     }
     int ok = 1;
+#ifdef _WIN32
+    XDir *d = xdir_open_guarded(full);
+#else
     XDir *d = xdir_open(full);
+#endif
     if (d) {
         XDirEnt e;
-        while (xdir_next(d, &e) > 0) {
+        int rc;
+        while ((rc = xdir_next(d, &e)) > 0) {
             const char *nm = e.name;
             if (!nm || !nm[0]) continue;
             if (nm[0] == '.' && (nm[1] == 0 || (nm[1] == '.' && nm[2] == 0))) continue;
@@ -67,6 +75,7 @@ static int purge_walk(const char *full, uint64_t *files, uint64_t *bytes, int de
             ok &= purge_walk(child, files, bytes, depth + 1);
             free(child);
         }
+        if (rc < 0) ok = 0;
         xdir_close(d);
     } else {
         ok = 0;   /* 目录打不开：别当它空了 */
@@ -90,9 +99,9 @@ int ds_purge_ex(const char *path_utf8, uint64_t *files, uint64_t *bytes, char *m
         full[--fl] = 0;
     }
 #ifdef _WIN32
-    if (fl < 4 || (fl == 3 && full[1] == ':')) {   /* 盘根：永久删除更不许碰 */
+    if (fl < 4 || full[1] != ':' || (full[2] != '\\' && full[2] != '/')) {   /* 盘根：永久删除更不许碰 */
         free(full);
-        set_msg(msg, msgsz, "不能永久删除整个盘符。");
+        set_msg(msg, msgsz, "永久删除需要指定本地盘符下的文件或目录。");
         return DS_TRASH_BADPATH;
     }
 #else
@@ -110,11 +119,11 @@ int ds_purge_ex(const char *path_utf8, uint64_t *files, uint64_t *bytes, char *m
     if (bytes) *bytes = b;
     if (ok) return DS_TRASH_OK;
     if (f == 0) {
-        set_msg(msg, msgsz, "一个都没删掉：里面的东西正被程序占用着。关掉相关程序后再试。");
+        set_msg(msg, msgsz, "没有完成删除。请检查文件占用、只读属性和当前账户的删除权限。");
         return DS_TRASH_BUSY;
     }
     char t[220];
-    snprintf(t, sizeof t, "删掉了 %llu 个文件（约 %llu MB），但有一部分正被程序占用、没能删掉。",
+    snprintf(t, sizeof t, "删掉了 %llu 个文件（约 %llu MB），其余项目因占用、只读或权限限制未能删除。",
              (unsigned long long)f, (unsigned long long)(b / 1048576));
     set_msg(msg, msgsz, t);
     return DS_TRASH_PARTIAL;

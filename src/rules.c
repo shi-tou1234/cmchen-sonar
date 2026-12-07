@@ -233,19 +233,40 @@ static const Rule RULES[] = {
  * 首次匹配前一次性解到这张静态表，之后纯读。解码幂等（逐字节写相同值），HTTP 线程与
  * 扫描线程并发首次进入最坏各解一遍，结果一致。plen 越界的条目解成空串（同旧 continue 口径）。 */
 #define NRULES ((int)(sizeof(RULES) / sizeof(RULES[0])))
-static char g_pat[NRULES][64];
-/* 发布/订阅必须带内存序：普通 volatile 在弱内存序平台（Apple Silicon）上可能读到
- * g_pat 还没写完的半初始化状态 → 误判档位，而绿灯是永久删除白名单（P1-7）。
- * xatomic_store32/load32 在两平台都是全屏障原语，先写表后置位 / 先读位后用表。 */
-static volatile int32_t g_pat_ready = 0;
+enum { RULE_BUCKETS = 256 };
+typedef struct {
+    char text[64];
+    int next;
+    unsigned len, head_len;
+    unsigned wildcard : 1, trailing_slash : 1;
+} IndexedRule;
 
-static void rules_decode_all(void)
+static IndexedRule g_rules[NRULES];
+/* 链的 0 表示结束，其余值为规则下标 + 1。另留一桶给首段通配符。 */
+static int g_rule_heads[RULE_BUCKETS + 1];
+static volatile int32_t g_rule_state;  /* 0 未初始化，1 初始化中，2 已发布 */
+
+static void rules_init(void)
 {
-    for (int i = 0; RULES[i].pat; i++) {
-        if (RULES[i].plen == 0 || RULES[i].plen >= sizeof g_pat[0]) { g_pat[i][0] = 0; continue; }
-        ds_unmask(RULES[i].pat, RULES[i].plen, g_pat[i], sizeof g_pat[0]);
+    if (xatomic_load32(&g_rule_state) == 2) return;
+    if (xatomic_cas32(&g_rule_state, 0, 1) != 0) {
+        while (xatomic_load32(&g_rule_state) != 2) xsleep_ms(1);
+        return;
     }
-    xatomic_store32(&g_pat_ready, 1);   /* release：表写完了才放行 */
+    for (int i = 0; RULES[i].pat; i++) {
+        IndexedRule *rule = &g_rules[i];
+        if (!RULES[i].plen || RULES[i].plen >= sizeof rule->text) continue;
+        ds_unmask(RULES[i].pat, RULES[i].plen, rule->text, sizeof rule->text);
+        rule->len = RULES[i].plen;
+        rule->head_len = (unsigned)strcspn(rule->text, "/");
+        rule->wildcard = strchr(rule->text, '*') != NULL;
+        rule->trailing_slash = rule->text[rule->len - 1] == '/';
+        unsigned bucket = rule->head_len == 1 && rule->text[0] == '*'
+                        ? RULE_BUCKETS : (unsigned char)rule->text[0];
+        rule->next = g_rule_heads[bucket];
+        g_rule_heads[bucket] = i + 1;
+    }
+    xatomic_store32(&g_rule_state, 2);
 }
 
 const char *rules_tier_name(Tier t)
@@ -279,7 +300,8 @@ static int ci_find(const char *hay, const char *needle_lower)
 static int rules_in_trash(const char *rel)
 {
 #ifdef _WIN32
-    return ci_find(rel, "$recycle.bin");
+    const char *p = strchr(rel, '$');
+    return p && ci_find(p, "$recycle.bin");
 #else
     /* XDG 与 macOS 的家目录回收站（plan 会整体排除它们，这里是第二道保险） */
     return ci_find(rel, ".local/share/trash/") || ci_find(rel, ".trash/");
@@ -319,29 +341,49 @@ static size_t wild_match_end(const char *low, size_t from, const char *pat)
     }
 }
 
-/* 深度优先匹配：返回 tier；match_end_out = 命中模式在 rel 中结束的字节位置；
- * rule_out = 命中的 RULES 下标。无匹配 tier=TIER_NONE。 */
+typedef struct {
+    Tier tier;
+    size_t end;
+    int rule;
+} RuleMatch;
+
+static void match_bucket(int link, const char *low, size_t n, size_t start,
+                         size_t head_len, int literal_head, RuleMatch *best)
+{
+    for (; link; link = g_rules[link - 1].next) {
+        int i = link - 1;
+        const IndexedRule *rule = &g_rules[i];
+        Tier tier = RULES[i].tier;
+        if (tier < best->tier) continue;
+        if (literal_head && (rule->head_len != head_len ||
+                             memcmp(low + start, rule->text, head_len) != 0)) continue;
+        size_t end = start + rule->len;
+        if (rule->wildcard) {
+            end = wild_match_end(low, start, rule->text);
+            if (!end) continue;
+        } else {
+            if (end > n || (!rule->trailing_slash && low[end] && low[end] != '/')) continue;
+            if (memcmp(low + start + head_len, rule->text + head_len, rule->len - head_len) != 0)
+                continue;
+        }
+        if (tier > best->tier || end > best->end ||
+            (end == best->end && i < best->rule)) {
+            *best = (RuleMatch){ tier, end, i };
+        }
+    }
+}
+
+/* 每个路径段只检查首段可能命中的规则。裁决保持红 > 黄 > 绿，
+ * 同档比较命中右沿，同右沿按规则表里的原有顺序。 */
 Tier rules_match(const char *rel, int *match_end_out, int *rule_out)
 {
-    if (rules_in_trash(rel)) {   /* 回收站里的内容一律不归类（理由见上；实现在 #ifdef 两侧） */
-        if (match_end_out) *match_end_out = 0;
-        if (rule_out) *rule_out = -1;
-        return TIER_NONE;
-    }
-    size_t plen = strlen(rel);
-    if (plen >= 1024) {
-        /* 超长相对路径（≥1023 字节）：截断后的段尾判定可能把"切断处"当成段边界，
-         * 让被截断的段名骗到绿灯——绿灯是永久删除白名单，宁可"不归类"也不冒这个险。 */
-        if (match_end_out) *match_end_out = 0;
-        if (rule_out) *rule_out = -1;
-        return TIER_NONE;
-    }
-    const size_t n = plen;
-    /* 小写化按需：匹配器全程只读 low（原串可安全替代）；只有真含 A-Z 才填 1KB 栈缓冲。
-     * rules_scan_totals 对全量文件跑这套，"每路径一次 1KB 填充 × 百万路径"是实打实的
-     * 内存带宽，而全小写路径（POSIX 居多）从此零拷贝。 */
+    if (match_end_out) *match_end_out = 0;
+    if (rule_out) *rule_out = -1;
+    size_t n = strlen(rel);
+    if (n >= RULE_PATH_LIMIT || !n || rules_in_trash(rel)) return TIER_NONE;
+
     const char *low = rel;
-    char lowbuf[1024];
+    char lowbuf[RULE_PATH_LIMIT];
     for (size_t i = 0; i < n; i++) {
         if (rel[i] >= 'A' && rel[i] <= 'Z') {
             for (size_t k = 0; k < n; k++) lowbuf[k] = (char)tolower((unsigned char)rel[k]);
@@ -350,59 +392,23 @@ Tier rules_match(const char *rel, int *match_end_out, int *rule_out)
             break;
         }
     }
-    Tier best = TIER_NONE;
-    int best_rule = -1;
-    size_t best_end = 0;
-    int best_prio = -1;   /* 命中裁决键 = (档位优先级, 深度)：红>黄>绿，同档内才比深度。
-                           * 旧实现是"全局最深"不看档位——C:\Program Files\App\Temp\ 下的文件
-                           * 会被更深的 temp(绿) 盖过更浅的 program_files(红) 提成绿灯，
-                           * 而绿灯是唯一开放永久删除的档（N1，2026-10-05 审查）。 */
-    /* 规则表里存的是段名（temp / node_modules / downloads…），所以按"整个路径段"匹配：
-     * 匹配起点必须是段首（字符串开头或 '/' 之后），匹配终点必须是段尾（字符串结尾或 '/' 之前）。
-     * 为什么必须卡边界：子串匹配会让 "temp" 命中 "template"、"mozilla" 命中 "my-mozilla-backup"——
-     * 用户自己起名带这些词的普通目录会被误判成"可再生的缓存/临时文件"绿灯，而绿灯是唯一开放
-     * 永久删除（不进回收站）的一档。以 '/' 结尾的模式（.cache/、var/cache/）自带尾边界。
-     * 含单独 '*' 段的模式（例：chrome / user data / * / cache 这样逐段给）走"逐段走"的通配分支：
-     * '*' 恰好吃一段，其余整段相等——用途是把浏览器缓存精确锁到缓存子目录。 */
-    if (!xatomic_load32(&g_pat_ready)) rules_decode_all();   /* acquire：见上面的内存序说明 */
-    for (int i = 0; RULES[i].pat; i++) {
-        /* 模式首次匹配前已整表解好（见文件上部 g_pat 注释）；掩码只防静态扫盘，明文只活内存。 */
-        const char *pat = g_pat[i];
-        size_t l = strlen(pat);
-        if (!l) continue;
-        size_t end_i = 0;
-        if (strchr(pat, '*')) {
-            for (size_t j = 0; j <= n; j++) {
-                if (j > 0 && low[j - 1] != '/') continue;   /* 段首对齐 */
-                size_t e = wild_match_end(low, j, pat);
-                if (e > end_i) end_i = e;
-            }
-        } else {
-            int tail_slash = pat[l - 1] == '/';
-            for (size_t j = 0; j + l <= n; j++) {
-                if (j > 0 && low[j - 1] != '/') continue;                    /* 段首对齐 */
-                if (!tail_slash && low[j + l] && low[j + l] != '/') continue; /* 段尾对齐 */
-                if (strncmp(low + j, pat, l) == 0) end_i = j + l;
-            }
-        }
-        if (end_i == 0) continue;   /* 本规则没命中 */
-        {
-            int prio = RULES[i].tier == TIER_RED ? 3 : RULES[i].tier == TIER_YELLOW ? 2 : 1;
-            if (prio > best_prio || (prio == best_prio && end_i > best_end)) {
-                best_prio = prio;
-                best_end = end_i; best = RULES[i].tier; best_rule = i;
-            }
-        }
+
+    rules_init();
+    RuleMatch best = { TIER_NONE, 0, -1 };
+    for (size_t start = 0; start < n;) {
+        const char *slash = strchr(low + start, '/');
+        size_t next = slash ? (size_t)(slash - low) : n;
+        match_bucket(g_rule_heads[(unsigned char)low[start]], low, n, start, next - start, 1, &best);
+        if (g_rule_heads[RULE_BUCKETS])
+            match_bucket(g_rule_heads[RULE_BUCKETS], low, n, start, next - start, 0, &best);
+        start = next + 1;
     }
-    /* 命中位置要对齐到"整个路径段"的末尾再交出去：上面的匹配已保证段对齐，但以 '/' 结尾的
-     * 模式（.cache/ 等）命中点落在斜杠之后，这里再顺延到下一个段尾，聚合锚点才会指向一个
-     * 磁盘上真实存在的条目——锚点存在，用户点它才等得及"打开位置"、才敢开放永久删除。 */
-    if (best_end > 0 && best_end < n && low[best_end] != '/') {
-        while (best_end < n && low[best_end] != '/') best_end++;
-    }
-    if (match_end_out) *match_end_out = (int)best_end;
-    if (rule_out) *rule_out = best_rule;
-    return best;
+    /* 尾部含斜杠的规则把锚点延伸到下一段末尾，供报告定位。 */
+    if (best.end > 0)
+        while (best.end < n && low[best.end] != '/') best.end++;
+    if (match_end_out) *match_end_out = (int)best.end;
+    if (rule_out) *rule_out = best.rule;
+    return best.tier;
 }
 
 Tier rules_tier_for_path(const char *rel)
@@ -430,8 +436,8 @@ int rules_purge_green_ok(int rule, const char *rel_utf8)
     if (rule < 0 || (size_t)rule >= sizeof(RULES) / sizeof(RULES[0]) - 1 || !RULES[rule].pat)
         return 0;
     if (RULES[rule].tier != TIER_GREEN) return 0;
-    if (!xatomic_load32(&g_pat_ready)) rules_decode_all();
-    const char *pat = g_pat[rule];
+    rules_init();
+    const char *pat = g_rules[rule].text;
     if (strchr(pat, '/') || strchr(pat, '\\') || strchr(pat, '*'))
         return 1;   /* 结构性模式：多段锚点自带出处（chrome 缓存目录等星号段模式、.cache/ 等） */
     /* 裸段名模式：必须对得出系统级缓存/临时位置的特征（小写子串，rel 用 '/' 风格） */
@@ -442,64 +448,28 @@ int rules_purge_green_ok(int rule, const char *rel_utf8)
         "appdata/roaming/npm-cache",
     };
     size_t n = strlen(rel_utf8);
-    if (n >= 1024) return 0;
-    char low[1024];
+    if (n >= RULE_PATH_LIMIT) return 0;
+    char low[RULE_PATH_LIMIT];
     for (size_t i = 0; i <= n; i++) low[i] = (char)tolower((unsigned char)rel_utf8[i]);
     for (int i = 0; i < (int)(sizeof MARKS / sizeof MARKS[0]); i++)
         if (strstr(low, MARKS[i])) return 1;
     return 0;
 }
 
+static void add_tier_total(const char *rel, uint64_t size, void *ctx)
+{
+    TierTotals *t = (TierTotals *)ctx;
+    switch (rules_tier_for_path(rel)) {
+        case TIER_GREEN: t->green += size; break;
+        case TIER_YELLOW: t->yellow += size; break;
+        case TIER_RED: t->red += size; break;
+        default: t->other += size; break;
+    }
+}
+
 TierTotals rules_scan_totals(const Scanner *s)
 {
     TierTotals t = { 0, 0, 0, 0 };
-    int root = scan_root(s);
-    if (root < 0) return t;
-    /* 显式栈 DFS + 增量前缀：旧版每个文件节点 scan_rel_path 一次（malloc + 沿父链爬到根，
-     * 深树还是 O(深度²) 字符搬运），百万文件就是百万次分配外加整树重爬；这里前缀串沿栈帧
-     * 逐段继承（与 scan.c dig_node 同一模式），每节点摊还 O(自己的段长)。汇总口径不变：
-     * 只统计非目录、非 truncated 节点（root 本身是目录，天然排除）。 */
-    typedef struct { int node; int next; char *prefix; } TF;
-    int cap = 64, sp = 0;
-    TF *st = (TF *)malloc((size_t)cap * sizeof(TF));
-    if (!st) return t;
-    char *rp = (char *)calloc(1, 1);   /* 根前缀 = 空串（scan_rel_path 口径） */
-    if (!rp) { free(st); return t; }
-    st[sp].node = root; st[sp].next = scan_node(s, root)->first_child; st[sp].prefix = rp; sp++;
-    while (sp > 0) {
-        TF *fr = &st[sp - 1];
-        int c = fr->next;
-        if (c < 0) { free(fr->prefix); sp--; continue; }
-        fr->next = scan_node(s, c)->next_sib;
-        const Node *nd = scan_node(s, c);
-        if (!nd) continue;
-        const char *nm = scan_name(s, c);
-        size_t pl = strlen(fr->prefix), nl = strlen(nm);
-        char *cp = (char *)malloc(pl + 1 + nl + 1);
-        if (!cp) continue;   /* 内存不够：跳这一个孩子（同旧版 rel=NULL 就 continue 的口径） */
-        memcpy(cp, fr->prefix, pl);
-        if (pl) cp[pl] = '/';   /* 根的直接孩子继承空前缀，不带分隔符（同 scan_rel_path） */
-        memcpy(cp + pl + (pl ? 1 : 0), nm, nl + 1);
-        if (!nd->is_dir && !nd->is_trunc) {
-            switch (rules_tier_for_path(cp)) {
-                case TIER_GREEN: t.green += nd->self; break;
-                case TIER_YELLOW: t.yellow += nd->self; break;
-                case TIER_RED: t.red += nd->self; break;
-                default: t.other += nd->self; break;
-            }
-        }
-        if (nd->first_child >= 0) {
-            if (sp >= cap) {
-                int nc = cap * 2;
-                TF *np = (TF *)realloc(st, (size_t)nc * sizeof(TF));
-                if (!np) { free(cp); continue; }   /* 扩不动：这孩子的子树不下（宁缺毋滥） */
-                st = np; cap = nc;                 /* np 之后本圈不再碰 fr，栈帧指针循环顶重取 */
-            }
-            st[sp].node = c; st[sp].next = nd->first_child; st[sp].prefix = cp; sp++;
-        } else {
-            free(cp);
-        }
-    }
-    free(st);
+    scan_visit_files(s, add_tier_total, &t);
     return t;
 }

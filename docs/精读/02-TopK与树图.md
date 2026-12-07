@@ -6,7 +6,7 @@
 
 ## 3 · 定长小顶堆：Top-K 排行（`src/topk.c`）
 
-**这个文件负责什么**：`src/topk.c`（66 行）实现一个**容量固定的二叉小顶堆**，在一次全量遍历里挑出"最大的 K 个"文件或目录，并且只占 K 条记录的内存。它不碰文件系统、不分配内存（数组由调用方给），纯粹是一个可以单独编译、单独单测的容器。
+**这个文件负责什么**：`src/topk.c`（80 行）实现一个**容量固定的二叉小顶堆**，在一次全量遍历里挑出"最大的 K 个"文件或目录，并且只占 K 条记录的内存。它不碰文件系统、不分配内存（数组由调用方给），纯粹是一个可以单独编译、单独单测的容器。
 
 **谁在用它**：
 
@@ -120,7 +120,7 @@ return 0;
 - 还没满：直接摊在数组末尾。**这是"小顶堆当门槛"这个思路成立的地方**——满之前根本不比较、也不需要比较，因为还没有门槛可言。
 - 写入并立刻 `n++`。**先写后加 n**，顺序反了的话 `i = t->n - 1` 会指到上一个位置。
 - 手写的上浮。`i` 从新元素的位置出发，父节点是 `(i-1)/2`（下标从 0 起的除法，和孩子 `2i+1` 是同一套算术的反向）。循环条件 `i > 0` 而不是 `i >= 0`，因为 `i == 0` 时 `(0-1)/2` 在 C 里是 0，会拿自己当自己的父亲然后死循环——**这是 C 的整数除法向零截断带来的真实坑**，不是笔误。同理 `else break` 是唯一出口。
-- 满了之后的唯一准入条件：`size > t->buf[0].size`，**严格大于**。`buf[0]` 是小顶堆的堆顶，也就是这 K 个里最小的那个，新来的必须严格比它大才值得换。写成 `>=` 会在同大小文件之间反复换手：同大小换进去、再被别人换出来，榜单顺序全靠后面的排序兜底，而指针的所有权交接会多出一堆来回收。`tests/test_topk.c` 的 `equal_size_rejected` 就是专门盯这一条。
+- 满了之后的唯一准入条件：`tk_worse(&t->buf[0], &item)`——新项必须比**堆顶（这 K 个里最差的那个）更好**才换。这里的"更好"是二元组比较：`size` 更大者优；`size` 相同则 `path` 字典序更小者优。**只比 size 的旧口径（"严格大于才换"）会让同大小文件里只有先来的能留下**——谁上榜取决于目录枚举顺序，同一份数据换个文件系统就可能给出另一张榜。判据 `tests/test_topk.c` 的 `equal_size_larger_path_rejected` 与 `equal_size_smaller_path_accepted` 分别钉住两侧。
 - 交还所有权。**这是本文件最容易被写错的一行**：新元素马上要占据 `buf[0]`，那么原来 `buf[0]` 那个指针就悬空了，必须在覆盖之前把它交给调用方去 `free`。顺序写成"先覆盖再赋值 evicted"就是一个必现的 use-after-free。判据 `tests/test_topk.c` 的 `evicted_pointer_identity` 断言到**指针同一性**（`ev.path == p1`），而不只是"内容相等"。
 - 就地覆盖堆顶，然后 `sift_down` 把它捋下去。这一步不重新入堆、不做上浮，因为新值比整个堆里除自己以外的所有值都大，它只可能往下走。
 - 拒收。**拒收时 `evicted` 一个字节都不写**——这是契约的一部分（`src/topk.h`：*"返回 0=被拒(evicted 不写)"*）。调用方据此判断 `path` 的所有权没转移，于是自己 `free`（`src/dsight.c`、`src/webserver.c`）。如果这里图省事先把 `*evicted` 清零，语义上没错但会给调用方一个"路径是空指针"的假象，反而容易写错。
@@ -138,9 +138,9 @@ else if (acc == 2) free((void *)ev.path);
 `src/webserver.c` 多做了一件事：**先比后建**。
 
 ```c
-/* 先比后建：确定能入堆（堆未满或大于堆顶）才构建完整路径，
-免得百万文件每个都 malloc+拼路径再 free */
-if (t.n < t.cap || nd->size > t.buf[0].size) {
+/* 先比后建：确定能入堆（堆未满或不小于堆顶）才构建完整路径，
+免得百万文件每个都 malloc+拼路径再 free；同 size 交给 path 判 */
+if (t.n < t.cap || nd->size >= t.buf[0].size) {
 char *path = abs_of_node(s, i);
 if (!path) continue;
 TKItem ev;
@@ -150,8 +150,8 @@ else if (acc == 2) free((void *)ev.path);
 }
 ```
 
-- 准入判据**在调用点被复制了一份**。这不是重复劳动而是性能决策：全盘百万文件时，绝大多数文件（绝大多数都比第 20 大的小）根本进不了榜，如果先 `abs_of_node` 拼路径再让堆拒收，就要为 99.9% 的文件付一次 malloc + 字符串拼接 + free 的钱。
-- 代价是**判据有两份**。`t.n < t.cap || nd->size > t.buf[0].size` 必须和 `tk_push_ex` 里的规则一模一样，否则会漏掉本该入堆的项。`tests/test_topk.c` 的 `stream_matches_reference`（与 O(n·K) 慢速参照逐条对账）只能保证 `topk.c` 自己是对的，**保证不了这个调用点的复制版没走样**——目前它靠 `tools/fixture_check.py` 的 `top_files` 冻结清单（`tests/fixture_data/manifest.json`）间接兜住。
+- 准入判据**在调用点被复制了一份**。这不是重复劳动而是性能决策：全盘百万文件时，绝大多数文件（绝大多数都比第 20 大的小）根本进不了榜，如果先 `abs_of_node` 拼路径再让堆拒收，就要为 99.9% 的文件付一次 malloc + 字符串拼接 + free 的钱。门槛用 `>=` 而不是 `>`：同 size 的项必须放进来让 `path` 参与裁决，否则"同大小谁上榜"又退回到达顺序。
+- 代价是**判据有两份**。`t.n < t.cap || nd->size >= t.buf[0].size` 必须和 `tk_push_ex` 里的规则对得上，否则会漏掉本该入堆的项。`tests/test_topk.c` 的 `stream_matches_reference`（与 O(n·K) 慢速参照逐条对账）只能保证 `topk.c` 自己是对的，**保证不了这个调用点的复制版没走样**——目前它靠 `tools/fixture_check.py` 的 `top_files` 冻结清单（`tests/fixture_data/manifest.json`）间接兜住。
 
 #### `int tk_sorted(TopK *t, TKItem *out, int outcap)`（`src/topk.c`）
 
@@ -162,12 +162,13 @@ int cnt = t->n < outcap ? t->n : outcap;
 for (int i = 0; i < cnt; i++) out[i] = t->buf[i];
 TopK cp; cp.buf = out; cp.cap = cnt; cp.n = cnt;
 for (int i = cnt / 2 - 1; i >= 0; i--) sift_down(&cp, i);
-for (int i = cnt - 1; i > 0; i--) { /* 小顶堆逐次弹出最小放尾部 → 数组即降序 */
+for (int i = cnt - 1; i > 0; i--) { /* 小顶堆逐次弹出最差项放尾部 → 数组即 优→差 */
 swap(&cp.buf[0], &cp.buf[i]);
 cp.n = i;
 sift_down(&cp, 0);
 }
-/* 同 size 按 path 升序：稳定插入排序（≤K 个；选择主体是堆） */
+/* 同 size 按 path 升序：堆已经用同一把尺子排过，这一趟是廉价的最终守卫
+ * （≤K 个；若以后有人改动堆的比较器而忘了这里，它仍能把顺序扳回来）。 */
 for (int i = 1; i < cnt; i++) {
 TKItem key = out[i];
 int j = i - 1;
@@ -183,15 +184,15 @@ return cnt;
 - 在栈上造一个"影子堆" `cp`：`buf` 指向 `out`、`n` 设为 `cnt`。**它是 `TopK` 类型的，不是新类型**——直接复用 `sift_down`，一行重复代码都没有。栈上这个 `TopK` 只有三个标量字段，几十字节，用完就消失。
 - 建堆。**从 `cnt/2 - 1` 倒着往下走**，这是 Floyd 建堆法：完全二叉树里下标 ≥ n/2 的都是叶子、单个元素天然满足堆性质、从那里开始 sift_down 是空转；从 `n/2 - 1`（最后一个非叶）开始往上扫一遍就得到一个合法堆。`i >= 0` 且 `i` 是有符号 `int`，所以能数到 0。
 - 标准堆排：每次把堆顶（当前最小）换到**未排序区的尾部**，然后把堆的有效长度减一、下沉新堆顶。循环下来最小值依次落到 `cnt-1, cnt-2, …, 1` 的位置，于是整个数组变成**降序**。`cp.n = i` 是关键——**"堆顶所在的那一段"其实不是堆，是已经排好的尾巴**，通过缩小 `n` 让 `sift_down` 不会去动它。
-- 最后这趟稳定插入排序只做一件事：**同 size 的项按 path 字典序升序**。为什么需要——堆只比较 `size`，大小相同的项在堆里的相对位置完全取决于它们进来的顺序和比较时的平局处理，是不确定的；而榜单要"同一份数据每次输出完全一致"（才能判卷、能写进冻结的 manifest），所以必须再定一个**与到达顺序无关**的次级键。判据是 `tests/test_topk.c` 的 `tie_path_ascending`（5/5/5/7 四个项，期望 7:p_c、5:p_a、5:p_b、5:p_d）和 `tools/fixture_check.py`（整份 `top_files` 清单与 `manifest.json` 逐项相等）。
- - 59-64 是教科书插入排序：拿 `key` 存住手里要插的元素（搬移过程中 `out[i]` 会被覆盖），一路往左挪，**条件里必须带 `out[j].size == key.size`**——只比 path 的话会把不同 size 的项也重排，破坏降序主序。那个超长的 `while` 条件是刻意压行的：它同时表达"还没到头"+"size 相同"+"path 该往前挪"三件事。
+- 最后这趟稳定插入排序是**最后一道守卫**：同 size 的项按 path 字典序升序。次级键定义在 `tk_worse` 里，堆和输出排序共用同一把尺子，所以正常路径下这一趟基本空转；留着它是为了防止以后有人改了堆的比较器却忘了改输出——那时它仍能把顺序扳回来。**为什么必须有与到达顺序无关的次级键**——榜单要"同一份数据每次输出完全一致"（才能判卷、能写进冻结的 manifest）。判据是 `tests/test_topk.c` 的 `tie_path_ascending`（5/5/5/7 四个项，期望 7:p_c、5:p_a、5:p_b、5:p_d）和 `tools/fixture_check.py`（整份 `top_files` 清单与 `manifest.json` 逐项相等）。
+ - 这段是教科书插入排序：拿 `key` 存住手里要插的元素（搬移过程中 `out[i]` 会被覆盖），一路往左挪，**条件里必须带 `out[j].size == key.size`**——只比 path 的话会把不同 size 的项也重排，破坏降序主序。那个超长的 `while` 条件是刻意压行的：它同时表达"还没到头"+"size 相同"+"path 该往前挪"三件事。
   - 为什么用插入排序而不是再排一次：K ≤ 20，K²/4 次比较 vs K log K 次，K=20 时前者 100、后者 86，**差别在噪声里**；而插入排序不挑额外空间、代码四行。稳不稳其实无所谓（用得上的只有相邻同 size 项），但它至少不会把已经对的顺序弄乱。
 
 ### 边界与坑
 
 - **`cap <= 0`（K=0）与 `buf=NULL`**：合法输入，全部拒收，`tk_sorted` 返回 0。`tests/test_topk.c` 把这当成正式用例而不是"非法输入"。
 - **溢出与精度**：函数全程用 `int` 存下标，`cap` 也是 `int`，K 上限实际上是 `INT_MAX`；两个真实调用点传的都是写死的 20，离天花板差着八个数量级，**不需要额外防御**。
-- **`size` 相同的处理是"严格大于才换"**：同大小的文件里只有"先来的"能留下，后来的同大小副本被拒收。对 Top 榜来说这是对的（同大小挑谁都是对的，挑最先遇到的最稳定）；但对"列出所有同大小文件"这种需求，这个堆给不了。
+- **`size` 相同的处理是按 path 定优劣**：同大小的文件里，路径字典序最小的 K 个留下；路径更大的后到者被拒收。这样结果与目录枚举顺序无关（可复现、可判卷）。对"列出所有同大小文件"这种需求，这个堆仍然给不了——它只维护 K 个。
 - **`tk_sorted` 的 `outcap` 契约**是全文件最容易被误用的地方，头文件里已经用三行把真实行为写死。**这个函数不检查 `outcap`**，它给什么你就收什么。
 - **线程安全**：完全没有。`TopK` 是不加锁的可变结构。v2.3.0 之后 `webserver.c` 里的 Top-K 汇总仍然跑在扫描完成的发布路径上（`src/webserver.c`），每根盘各建一个局部 `TopK`，跨根的合并是**先各根出榜、再 `qsort` 全部候选**（`src/webserver.c`）——所以不存在多个线程同时写同一个堆的情况。
 - **平台差异**：无。`topk.c` 是纯 C99，不含任何 `#ifdef`，`Makefile` 把它和其它内核源文件一起编，三平台行为完全一致。
@@ -203,7 +204,7 @@ return cnt;
 | T2.5 `topk_unit` | `tools/run_tests.sh` | 单独编 `tests/test_topk.c` + `src/topk.c`，要求 `TK_PASS ≥ 24` 且 `TK_FAIL == 0`。**它和被测文件一起编**，是这个模块唯一的单元级入口 |
 | T2.5 `topk_bad_mode` | `tools/run_tests.sh` | 反向验证：`test_topk --bad` 往正确结果里注入错项（打乱相邻两项、给首项 size +1），判据必须抓红。反过来，`--bad` 模式下要求**全部 PASS**——它测的是"判据会不会失灵"，不是"实现对不对" |
 | K=0 全拒 | `tests/test_topk.c` | `cap<=0` 那条早退不是装饰，是被要求的 |
-| 满堆三条契约 | `tests/test_topk.c` | 装满→拒小→换大；`evicted_pointer_identity` 断言**指针同一性**；`equal_size_rejected` 钉死"严格大于才换" |
+| 满堆三条契约 | `tests/test_topk.c` | 装满→拒小→换大；`evicted_pointer_identity` 断言**指针同一性**；`equal_size_larger_path_rejected` / `equal_size_smaller_path_accepted` 钉死"同 size 按 path 定优劣" |
 | K > n 与 outcap 陷阱 | `tests/test_topk.c` | `sorted_outcap_is_heap_prefix` 明确断言 `outcap<n` 时返回的是**堆数组前缀**（2,1）而不是 top-2（4,3） |
 | 同 size 次级键 | `tests/test_topk.c` | `tie_path_ascending` 钉死"降序 + 同 size 路径升序"的完整顺序 |
 | 排序不改堆 | `tests/test_topk.c` | `memcmp` 字节级比对排序前后的堆数组；外加 `sorted_nondestructive` 两次排序结果一致 |

@@ -171,7 +171,7 @@ BIZ_OK = {"purge.c", "trash_posix.c"}            # 业务侧唯一允许碰删�
 # 关键链路必须真在，且关键符号必须真被引用（防止空壳文件骗过判据）。
 NEED = {
     "purge.c": ["ds_purge_ex", "purge_walk"],
-    "trash.c": ["ds_trash_ex", "SHFileOperationW"],
+    "trash.c": ["ds_trash_ex", "IFileOperation_PerformOperations"],
     "trash_posix.c": ["ds_trash_ex", "write_trashinfo"],
     "webserver.c": ["delete_gate_ok", "purge_green_check"],
     "rules.c": ["rules_purge_green_ok"],

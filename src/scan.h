@@ -1,5 +1,5 @@
 /* 目录扫描器：显式栈迭代（防深栈溢出）+ 分批推进（预算由调用点给：服务端每帧 40ms、CLI 5000ms），
- * 树结构 = Node 数组 arena + 子节点索引（不是裸指针森林，快照/序列化友好）。
+ * 树结构 = 分页 Node arena + 子节点索引（不是裸指针森林，快照/序列化友好）。
  * reparse(junction/符号链接)：计 truncated，不进入——防无限递归的硬闸。
  * 打不开的目录：denied=1，计入 denied。size 全程 uint64。 */
 #ifndef SCAN_H
@@ -10,15 +10,7 @@
 
 typedef struct Node Node;
 struct Node {
-    uint64_t size;      /* 子树总大小（文件节点=self） */
-    uint64_t self;      /* 文件自身大小；目录为 0 */
-    uint64_t fid;       /* 文件识别键（xfile_id_make(卷序列号, 卷内索引)）；0=未知。
-                         * 枚举时顺手拿到，去重第一幕靠它免开文件剔硬链接。 */
-    uint64_t mtime;     /* 最后写入时间（枚举时顺手拿到）；与 (fid, self, ctime) 构成去重缓存的
-                         * "文件没变"指纹。目录恒 0。 */
-    uint64_t ctime;     /* 元数据最后变更时间（Win=ChangeTime / POSIX=st_ctime；枚举白拿）。
-                         * SetFileTime 改得回 mtime、改不动它——"内容真变过"更硬的那一半。
-                         * 兜底枚举路线（FindFirstFileExW / 无 stat 的 POSIX）留 0。目录恒 0。 */
+    uint64_t size;      /* 文件大小或目录子树总大小 */
     int parent;         /* 父节点索引，根= -1 */
     int first_child;    /* 首个子节点索引，无= -1 */
     int next_sib;       /* 兄弟链表，无= -1 */
@@ -29,12 +21,18 @@ struct Node {
 
 typedef struct Scanner Scanner; /* 不透明；实现见 scan.c */
 
-Scanner *scan_begin(const char *root_path_utf8);
+typedef struct {
+    uint64_t fid, mtime, ctime;  /* 去重专用的枚举指纹，未知字段为 0 */
+} ScanFingerprint;
+
+Scanner *scan_begin(const char *root_path_utf8, int collect_fingerprints);
+ScanFingerprint scan_fingerprint(const Scanner *s, int node);
+void scan_release_fingerprints(Scanner *s);
 /* 设置排除前缀（UTF-8 绝对路径，'/'或'\'风格均可）：目录全路径等于前缀或前缀+"\"
  * （大小写不敏感）时，该目录整棵不入栈，节点标记 trunc。须在 scan_begin 后、扫描推进前调用。 */
 int scan_set_excludes(Scanner *s, const char *const *prefixes_utf8, int n);
 int scan_excluded_count(const Scanner *s);
-/* scan_begin 内部失败原因（可返回 NULL）；仅在返回的 Scanner 已 done 且无节点时有意义 */
+/* 已结束扫描的失败原因。NULL 表示完成；调用方应丢弃失败的扫描树。 */
 const char *scan_err(const Scanner *s);
 /* 进度只读：只能由正在推进扫描的线程调用（Scanner 非线程安全）。
  * cur_dir 可为 NULL；否则填当前栈顶目录全路径（'/' 风格，可能为空串）。 */
@@ -51,6 +49,12 @@ const char *scan_name(const Scanner *s, int node);
 char *scan_full_path(const Scanner *s, int node);
 /* 相对根的路径（不含根名，根自身返回 ""；malloc） */
 char *scan_rel_path(const Scanner *s, int node);
+/* 根绝对路径 + 相对路径，一次分配。rel 为输出时指向返回缓冲区内。 */
+char *scan_abs_path(const Scanner *s, int node, const char **rel);
+/* 依照孩子-兄弟链的 DFS 次序访问已完成扫描中的普通文件。
+ * rel 仅在回调期间有效，截断节点会跳过。分配失败返回 0。 */
+typedef void (*ScanFileVisitor)(const char *rel, uint64_t size, void *ctx);
+int scan_visit_files(const Scanner *s, ScanFileVisitor visit, void *ctx);
 /* 节点数组只读访问（Top-K/快照/diff 用） */
 int scan_node_count(const Scanner *s);
 const Node *scan_node(const Scanner *s, int i);

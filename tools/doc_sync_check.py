@@ -36,9 +36,9 @@ def check(name, ok, detail=""):
         fails.append(name)
 
 
-# ① 提交数
+# ① 已记录的开发快照提交数
 n_commit = subprocess.run(
-    ["git", "rev-list", "--count", "HEAD"], cwd=ROOT,
+    ["git", "rev-list", "--count", "3b0ed6f"], cwd=ROOT,
     capture_output=True, text=True).stdout.strip()
 readme = read("README.md")
 tigang = read("docs/答辩提纲.md")
@@ -46,11 +46,11 @@ report = read("docs/课程设计报告.md")
 gloss = read("docs/术语与名词对照表.md")
 
 commit_claims = []
-commit_claims += [("报告 导语", report, r"含 (\d+) 次提交的开发历程")]
-commit_claims += [("报告 7.1", report, r"这个仓库一共 \*\*(\d+) 次提交\*\*")]
-commit_claims += [("报告 9.2", report, r"(?:十六天|\d+ 个提交日) (\d+) 次提交里")]
+commit_claims += [("报告 导语", report, r"截至 2026-10-07 的 (\d+) 次提交")]
+commit_claims += [("报告 7.1", report, r"项目共有 \*\*(\d+) 次提交\*\*")]
+commit_claims += [("报告 9.2", report, r"\d+ 个提交日、(\d+) 次历史提交")]
 commit_claims += [("报告 素材", report, r"(\d+) 次提交记录")]
-commit_claims += [("提纲 关键数字", tigang, r"(\d+) 次提交（详见报告第七章）")]
+commit_claims += [("提纲 关键数字", tigang, r"截至 2026-10-07 的历史快照包含 \d+ 个提交日、(\d+) 次提交")]
 for name, text, pat in commit_claims:
     m = re.search(pat, text)
     check("commit_count:" + name, bool(m) and m.group(1) == n_commit,
@@ -92,7 +92,7 @@ claims = {
     "README": grab(readme, r"全工程 \*\*(\d+) 条自动化断言\*\*"),
     "提纲": grab(tigang, r"\*\*(\d+) 条自动化断言\*\*"),
     "术语表": grab(gloss, r"本项目共 (\d+) 条（Windows 本机口径"),
-    "报告": grab(report, r"\*\*当前版本是 (\d+) 条\*\*"),
+    "报告": grab(report, r"\*\*v2\.4\.2 发布验收为 (\d+) 条\*\*"),
 }
 vals = set(claims.values())
 check("assertions:四处一致", len(vals) == 1 and None not in vals, str(claims))
@@ -135,7 +135,9 @@ for _f in _g2.glob(str(ROOT / "docs" / "精读" / "*.md")):
         if _p.is_file():
             _real = _lines(str(_p.relative_to(ROOT)).replace("\\", "/"))
             if _real != int(_m.group(2)):
-                _mismatch2.append("%s %s 表=%s 实=%d" % (_f.name, _m.group(1), _m.group(2), _real))
+                # 注意 _f 是 glob 给的字符串：这里以前写 _f.name，一旦真的对不上就先崩在
+                # 报错语句上（检查器最该能说话的时候反而失语）。Path 化再取名即可。
+                _mismatch2.append("%s %s 表=%s 实=%d" % (Path(_f).name, _m.group(1), _m.group(2), _real))
 check("jreading:行数声明", not _mismatch2, "; ".join(_mismatch2[:6]))
 
 # ⑦ 正文文本卫生：** 奇偶（排除反引号跨点）、空引用、伪小节号

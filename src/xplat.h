@@ -44,6 +44,10 @@ typedef struct XDir XDir;
 XDir *xdir_open(const char *u8path);      /* NULL=打不开（调用方计 denied） */
 int   xdir_next(XDir *d, XDirEnt *out);   /* 1=取到 0=正常结束 -1=中途出错(结束并计 denied) */
 void  xdir_close(XDir *d);
+#ifdef _WIN32
+/* 永久删除枚举：拒绝重解析点，并在枚举句柄关闭前禁止重命名或替换该目录。 */
+XDir *xdir_open_guarded(const char *u8path);
+#endif
 
 /* 卷序列号（Windows=卷序列号；POSIX=根目录 st_dev）。拿不到返回 0。 */
 int xvol_serial(const char *root_u8, uint64_t *serial);
@@ -60,6 +64,8 @@ uint64_t xfile_id_make(uint64_t vol, uint64_t idx);
 /* 单路径属性查询（GetFileAttributesW 的替身）。返回 1=存在；0=不存在/查不到。
  * size 可 NULL；is_dir/is_link 可 NULL。 */
 int xstat(const char *u8, uint64_t *size, int *is_dir, int *is_link);
+/* 删除前使用：1=存在，0=确定不存在，-1=系统查询失败。 */
+int xstat_status(const char *u8, uint64_t *size, int *is_dir, int *is_link);
 /* 真实路径解析：把路径里的 junction / 符号链接全部解析到最终落点，返回规范绝对
  * 路径（UTF-8，malloc，调用方 free）；打不开/不存在返回 NULL。
  * 删除授权用它——词法前缀判定看不见链接背后的真实位置（P0-7）。
@@ -89,8 +95,8 @@ int xrename_replace(const char *from_u8, const char *to_u8);
 
 /* ---------- 只读文件句柄（去重流水线用） ---------- */
 
-typedef struct XFile XFile;
-XFile *xfile_open_ro(const char *u8);     /* 打不开（占用/不存在）返回 NULL */
+typedef union { void *handle; int fd; } XFile;
+int    xfile_open_ro(XFile *f, const char *u8); /* 调用者持有存储；成功后须关闭 */
 int    xfile_pread(XFile *f, uint64_t off, void *buf, size_t n, size_t *got); /* 1=成功，got 可为 0=EOF */
 int    xfile_ident(XFile *f, uint64_t *id); /* 卷+文件索引 / dev+ino —— 硬链接识别 */
 /* 把这个句柄上的读请求标成"最低优先级"（Windows=FILE_IO_PRIORITY_HINT_INFO 的

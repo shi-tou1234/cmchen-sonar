@@ -66,7 +66,7 @@ async function doTrash(path, onTick) {
     const who = (d.holders && d.holders.length) ? d.holders.slice(0, 2).join("、") : "";
     const whoTxt = esc(who);
     const title = code === "partial" ? "只删掉了一部分"
-      : code === "busy" ? (who ? `没能删除：${whoTxt} 正占着它` : "没能删除：它正被占用")
+      : code === "busy" ? (who ? `没能删除：${whoTxt} 正占着它` : (d.error || "系统拒绝了删除操作"))
       : code === "norecycle" ? "这块盘上的回收站用不了"
       : code === "toolong" ? "路径太长，系统接口删不动"
       : code === "noready" ? "先扫一次再删"

@@ -205,14 +205,19 @@ void xdir_close(XDir *x)
 
 /* ---------- 单路径属性 ---------- */
 
-int xstat(const char *u8, uint64_t *size, int *is_dir, int *is_link)
+int xstat_status(const char *u8, uint64_t *size, int *is_dir, int *is_link)
 {
     struct stat st;
-    if (lstat(u8, &st) != 0) return 0;
+    if (lstat(u8, &st) != 0) return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
     if (is_dir) *is_dir = S_ISDIR(st.st_mode) ? 1 : 0;
     if (is_link) *is_link = S_ISLNK(st.st_mode) ? 1 : 0;
     if (size) *size = (uint64_t)st.st_size;
     return 1;
+}
+
+int xstat(const char *u8, uint64_t *size, int *is_dir, int *is_link)
+{
+    return xstat_status(u8, size, is_dir, is_link) > 0;
 }
 
 /* 真实路径解析（见 xplat.h）：POSIX=realpath()，把符号链接全链解析成最终落点。
@@ -308,16 +313,10 @@ int xrename_replace(const char *from_u8, const char *to_u8)
 
 /* ---------- 只读文件句柄（去重） ---------- */
 
-struct XFile { int fd; };
-
-XFile *xfile_open_ro(const char *u8)
+int xfile_open_ro(XFile *f, const char *u8)
 {
-    int fd = open(u8, O_RDONLY);
-    if (fd < 0) return NULL;
-    XFile *f = (XFile *)malloc(sizeof(XFile));
-    if (!f) { close(fd); return NULL; }
-    f->fd = fd;
-    return f;
+    f->fd = open(u8, O_RDONLY);
+    return f->fd >= 0;
 }
 
 int xfile_pread(XFile *f, uint64_t off, void *buf, size_t n, size_t *got)
@@ -400,7 +399,6 @@ void xfile_close(XFile *f)
 {
     if (!f) return;
     close(f->fd);
-    free(f);
 }
 
 /* ---------- 卷 ---------- */

@@ -32,18 +32,40 @@ const TOKEN = (() => {
   } catch (e) { return ""; }
 })();
 
-/* 所有 API 调用都带上令牌头（Cookie 通道仍在，两条路任一条通就行） */
+/* 所有 API 调用都带上令牌头（Cookie 通道仍在，两条路任一条通就行）。
+ * 每个请求都带硬超时（默认 20s；调用点可用 opt.timeout 覆盖）：fetch 不会因为
+ * 服务端卡住而自己失败，而服务是单线程的——一个永远不回的请求会把轮询永久钉在原地，
+ * 页面从此停在"准备中…"。超时走 AbortController，落到下面的 catch 统一收口。 */
+const API_TIMEOUT_MS = 20000;
 const api = (p, opt) => {
   const o = opt ? Object.assign({}, opt) : {};
+  const ms = o.timeout || API_TIMEOUT_MS;
+  delete o.timeout;
   o.headers = Object.assign({}, o.headers || {}, TOKEN ? { "X-Ds-Token": TOKEN } : {});
+  let timer = 0, ctl = null;
+  if (typeof AbortController === "function" && !o.signal) {
+    ctl = new AbortController();
+    o.signal = ctl.signal;
+    timer = setTimeout(() => { try { ctl.abort(); } catch (e) { /* 已结束 */ } }, ms);
+  }
   /* 网络错误就地兜底：fetch 的 TypeError 没人接住会顶到 window.onunhandledrejection，
    * 把窗口标题改成 ERR:（CI 真点验收实测撞过：高负载 runner 上一个轮询被重置，
-   * 删除全部成功却因为标题带 ERR 被判失败）。转成 ok:0 + "{}"，各调用点走自己
-   * 的"服务没响应"分支；轮询类调用下一拍自然重试。 */
+   * 删除全部成功却因为标题带 ERR 被判失败）。超时（AbortError）走同一条路。
+   * 转成 ok:0 + "{}"，各调用点走自己的"服务没响应"分支；轮询类调用下一拍自然重试。 */
   return fetch(p, o)
     .then(async (r) => [r, await r.text()])
-    .catch(() => [{ ok: false, status: 0 }, "{}"]);
+    .catch(() => [{ ok: false, status: 0 }, "{}"])
+    .then((res) => { if (timer) clearTimeout(timer); return res; });
 };
+
+/* JSON 的安全出口：api() 失败时给的是 "{}"，半截响应也可能根本不是 JSON。
+ * 调用方拿 null 走"数据不可用"分支，别让 JSON.parse 的异常冒到标题上。 */
+function jget(s) {
+  try {
+    const v = JSON.parse(s);
+    return v && typeof v === "object" ? v : null;
+  } catch (e) { return null; }
+}
 
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));

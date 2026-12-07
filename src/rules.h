@@ -1,4 +1,4 @@
-/* 三级清理规则表：路径模式(小写子串) → 绿/黄/红 + 说明 + 归属统计。
+/* 三级清理规则表：路径段模式 → 绿/黄/红 + 说明 + 归属统计。
  * 口径（学 storage-analyzer）：只有"存在删除决策"的目录进灯；文件按最近的匹配祖先归灯。 */
 #ifndef RULES_H
 #define RULES_H
@@ -6,6 +6,7 @@
 #include "scan.h"
 #include <stdint.h>
 
+enum { RULE_PATH_LIMIT = 1024 };
 typedef enum { TIER_NONE = 0, TIER_GREEN, TIER_YELLOW, TIER_RED } Tier;
 
 /* 文件 relpath（UTF-8，'/' 风格）→ 级别；命中裁决 = (档位优先级, 深度) 字典序：

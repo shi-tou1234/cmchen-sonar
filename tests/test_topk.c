@@ -1,7 +1,9 @@
 /* T2.5 单测：定长 K 二叉小顶堆（Top-K）的边界与契约。退出码 0=全过。
- * 判据：tk_push_ex 三种返回（0 拒 / 1 入 / 2 替换）按契约出现；满堆时"严格大于才换"，
- *       同 size 一律拒；evicted 交还被挤出的旧项（path 指针原样交还，由调用方释放）；
- *       tk_sorted 按 size 降序、同 size 按 path 升序，且不改动堆本身（可反复取）。
+ * 判据：tk_push_ex 三种返回（0 拒 / 1 入 / 2 替换）按契约出现；满堆时只有"更好"才换
+ *       （size 更大，或 size 相同且 path 更小）；evicted 交还被挤出的旧项（path 指针原样
+ *       交还，由调用方释放）；tk_sorted 按 size 降序、同 size 按 path 升序，且不改动堆
+ *       本身（可反复取）。同 size 超过 K 个时结果必须与到达顺序无关——这是 path 次级键
+ *       存在的理由（旧口径"同 size 一律拒"会让榜单随目录枚举顺序漂移）。
  * --bad：往正确结果里注入错项，比对判据必须抓红（反向验证用）。 */
 #include <stdio.h>
 #include <stdlib.h>
@@ -59,14 +61,14 @@ static int heap_ok(const TopK *t)
 {
     for (int i = 1; i < t->n; i++) {
         int p = (i - 1) / 2;
-        if (t->buf[p].size > t->buf[i].size) return 0;
+        /* 父节点不许比孩子"更优"：tie_cmp 返回负值就是父比孩子该排前面（违规） */
+        if (tie_cmp(t->buf[p].size, t->buf[p].path, t->buf[i].size, t->buf[i].path) < 0) return 0;
     }
     return 1;
 }
 
 /* 确定性流：N 个伪随机 size 全部灌进 K=8 的堆，同时用 O(n·K) 插入维护一份参照答案。
- * 替换语义照堆的契约镜像：只有"严格大于当前最小"才换（同 size 拒收）。
- * buf 必须由调用方持有（堆只存指针，函数返回后还要继续排序取数）。 */
+ * 替换语义照堆的契约镜像：只有"比当前最差项更好"才换（size 更大，或同 size 路径更小）。 */
 static void stream_case(TopK *t, TKItem *buf, TKItem *out, int *out_n)
 {
     enum { K = 8, N = 512 };
@@ -81,28 +83,48 @@ static void stream_case(TopK *t, TKItem *buf, TKItem *out, int *out_n)
         TKItem ev;
         memset(&ev, 0, sizeof(ev));
         int r = tk_push_ex(t, sz, path, &ev);
-        if (r == 2) free((char *)ev.path);  /* 被挤出的旧项交还调用方：测试负责释放 */
-        else if (r == 0) free(path);    /* 被拒：所有权没转移 */
-        /* 参照组（语义与堆逐条镜像） */
+        /* 参照组（语义与堆逐条镜像）——先判再放：被拒的 path 下面就要 free，
+         * 这里若先 free 再 strcmp 就是 use-after-free。 */
         if (rn < K) {
             int j = rn++;
             while (j > 0 && tie_cmp(sz, path, ref[j - 1].size, ref[j - 1].path) < 0) {
                 ref[j] = ref[j - 1]; j--;
             }
             ref[j].size = sz; ref[j].path = path;
-        } else if (sz > ref[rn - 1].size) {
+        } else if (tie_cmp(sz, path, ref[rn - 1].size, ref[rn - 1].path) < 0) {
             ref[rn - 1].size = sz; ref[rn - 1].path = path;
             for (int j = rn - 1; j > 0 && tie_cmp(ref[j].size, ref[j].path,
                                                   ref[j - 1].size, ref[j - 1].path) < 0; j--) {
                 TKItem tmp = ref[j]; ref[j] = ref[j - 1]; ref[j - 1] = tmp;
             }
         }
+        if (r == 2) free((char *)ev.path);  /* 被挤出的旧项交还调用方：测试负责释放 */
+        else if (r == 0) free(path);    /* 被拒：所有权没转移 */
     }
     *out_n = tk_sorted(t, out, K);
     expect("stream_count", *out_n == K, "流式灌完后堆里应是 K 个");
     expect("stream_matches_reference", same_set(out, *out_n, ref, rn), "堆结果与 O(n·K) 参照不一致");
     expect("stream_sorted_order", sorted_ok(out, *out_n), "流结果不满足降序+同 size 路径升序");
     expect("stream_heap_shape", heap_ok(t), "堆形状被破坏（父节点大于孩子）");
+}
+
+/* 同一份数据、两种到达顺序：同 size 超过 K 时榜单必须完全一样。
+ * 这是 path 次级键存在的唯一理由——若只比 size，先到的 4 个会占据整张榜，
+ * 换个枚举顺序（甚至换个文件系统）结果就变，榜单不再可复现。 */
+static void perm_case(TopK *t, TKItem *buf, TKItem *out, int *n, int rev)
+{
+    enum { K = 4, N = 10 };
+    tk_init(t, buf, K);
+    for (int i = 0; i < N; i++) {
+        int k = rev ? (N - 1 - i) : i;
+        char *p = dup_num("same_%02u.bin", (unsigned)k);
+        TKItem ev;
+        memset(&ev, 0, sizeof(ev));
+        int r = tk_push_ex(t, 100, p, &ev);
+        if (r == 0) free(p);
+        else if (r == 2) free((char *)ev.path);
+    }
+    *n = tk_sorted(t, out, K);
 }
 
 int main(int argc, char **argv)
@@ -153,8 +175,21 @@ int main(int argc, char **argv)
     expect("evicted_pointer_identity", r == 2 && ev.path == p1, "evicted 应原样交还被挤出的 path 指针");
     free(p1);   /* 所有权交还调用方：这里兑现 */
     char *p_tie = dup_lit("d_150.bin");
-    expect("equal_size_rejected", tk_push_ex(&t3, 150, p_tie, &ev) == 0, "满堆遇同 size 应拒收（严格大于才换）");
+    expect("equal_size_larger_path_rejected", tk_push_ex(&t3, 150, p_tie, &ev) == 0,
+           "满堆遇同 size、路径更大 应拒收（同 size 按 path 定优劣）");
     free(p_tie);
+    /* 同 size、路径更小 → 应该换掉堆里同 size 的"最差项"（c_150.bin），而不是一律拒收。
+     * 这条正是"结果与枚举顺序无关"的支点：谁上榜由路径定，不由谁先到定。 */
+    char *p_tie2 = dup_lit("a_150.bin");
+    int r_tie = tk_push_ex(&t3, 150, p_tie2, &ev);
+    expect("equal_size_smaller_path_accepted", r_tie == 2 && ev.path == p3,
+           "同 size、路径更小 应替换(2)并交出路径更大的旧项");
+    if (r_tie == 2) free(p3);
+    TKItem so3b[3];
+    int n3b = tk_sorted(&t3, so3b, 3);
+    expect("equal_size_kept_smallest_path",
+           n3b == 3 && so3b[2].size == 150 && strcmp(so3b[2].path, "a_150.bin") == 0,
+           "同 size 应留下 path 最小的那个");
 
     /* K > n：cap=8 只来 4 个，全收；outcap 钳到 n */
     TopK t8;
@@ -200,6 +235,18 @@ int main(int argc, char **argv)
     tk_sorted(&tT, soT2, 4);
     expect("sort_leaves_heap", memcmp(snap, tT.buf, sizeof(TKItem) * 4) == 0, "tk_sorted 改动了堆本身");
     expect("sorted_nondestructive", same_set(soT2, 4, soT, 4), "两次排序结果应一致");
+
+    /* 同一份数据、正序/逆序两种到达顺序：同 size 超过 K，榜单必须一模一样 */
+    TopK pa, pb;
+    TKItem pabuf[4], pbbuf[4], pao[4], pbo[4];
+    int pna = 0, pnb = 0;
+    perm_case(&pa, pabuf, pao, &pna, 0);
+    perm_case(&pb, pbbuf, pbo, &pnb, 1);
+    expect("perm_same_result", same_set(pao, pna, pbo, pnb), "同 size 换到达顺序后榜单不一致");
+    expect("perm_keeps_smallest_paths",
+           pna == 4 && pnb == 4
+           && strcmp(pao[0].path, "same_00.bin") == 0 && strcmp(pao[3].path, "same_03.bin") == 0,
+           "同 size 超过 K 时应留下路径最小的 K 个");
 
     /* 确定性流 512 个 → K=8，与参照答案对账 */
     TopK ts;

@@ -362,7 +362,7 @@ int ds_trash_idle(const char *dir_utf8, uint64_t *moved, uint64_t *bytes,
     uint64_t mv = 0, by = 0, sk = 0;
     for (int i = 0; i < take; i++) {
         if (xtick_ms() > deadline) { sk += (uint64_t)(take - i); break; }
-        xset_writable(l.v[i].path);   /* 只读先清（与 Windows 版一致；失败则 move_one 再报） */
+        xset_writable(l.v[i].path);   /* 只读先清（失败则 move_one 再报） */
         char m[300];
         int rc = move_one(l.v[i].path, m, sizeof m);
         if (rc == DS_TRASH_OK) { mv++; by += l.v[i].size; }

@@ -1,6 +1,7 @@
 #include "fsutil.h"
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 
 char *fs_path_join(const char *a, const char *b)
 {
@@ -43,20 +44,27 @@ char *fs_utf16_to_utf8(const wchar_t *w)
     return out;
 }
 
+/* 扫描热路径先用调用方缓冲。超长路径仍走 fs_to_extended 的精确分配。 */
+int fs_extended_into(const char *utf8_abs, wchar_t *out, int cap)
+{
+    if (!utf8_abs[0] || cap <= 4) return 0;
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8_abs, -1, out + 4, cap - 4);
+    if (n <= 0) return 0;
+    memcpy(out, L"\\\\?\\", 4 * sizeof(*out));
+    for (int i = 4; i < 4 + n - 1; i++) if (out[i] == L'/') out[i] = L'\\';
+    return 1;
+}
+
 wchar_t *fs_to_extended(const char *utf8_abs)
 {
-    /* "\\?\" + 绝对路径：一次分配、一次 MultiByteToWideChar。旧实现 3 次 malloc、
-     * 2 次 free、2 次转换，而枚举热路径上每个目录都要调它一次。 */
-    int n = (int)strlen(utf8_abs);
-    if (n <= 0) return NULL;
-    int wn = MultiByteToWideChar(CP_UTF8, 0, utf8_abs, n, NULL, 0);
-    if (wn <= 0) return NULL;
-    wchar_t *out = (wchar_t *)malloc((size_t)(wn + 5) * sizeof(wchar_t));
-    if (!out) return NULL;
-    out[0] = L'\\'; out[1] = L'\\'; out[2] = L'?'; out[3] = L'\\';
-    if (MultiByteToWideChar(CP_UTF8, 0, utf8_abs, n, out + 4, wn) <= 0) { free(out); return NULL; }
-    for (int i = 0; i < wn; i++) if (out[4 + i] == L'/') out[4 + i] = L'\\';
-    out[4 + wn] = 0;
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8_abs, -1, NULL, 0);
+    if (n <= 1 || n > INT_MAX - 4) return NULL;
+    int cap = n + 4;
+    wchar_t *out = (wchar_t *)malloc((size_t)cap * sizeof(*out));
+    if (out && !fs_extended_into(utf8_abs, out, cap)) {
+        free(out);
+        return NULL;
+    }
     return out;
 }
 

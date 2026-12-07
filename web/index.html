@@ -58,7 +58,7 @@
   <section id="scan-entry" class="entry panel active">
     <div class="kicker"><span class="no">00</span>开始体检</div>
     <h2 class="entry-title">选一种方式，看穿你的磁盘</h2>
-    <p class="entry-sub">扫描只读不删；删除永远只进回收站，随时可还原。</p>
+    <p class="entry-sub">扫描只读不删；删除默认进回收站、随时可还原（只有绿灯项可显式永久删除）。</p>
     <p class="tut-hint-row"><button id="tut-replay" class="ghost-btn mini" title="随时可以再看一遍">📖 新手教程</button><span class="muted">第一次用？先花 30 秒把整个流程看明白。</span></p>
     <div class="modes">
       <button class="mode-btn" data-mode="full" title="所有固定硬盘都看一遍，最全面">全盘扫描<span class="go-arrow">→</span><span class="hint">所有固定硬盘都看一遍，最全面</span></button>
@@ -166,7 +166,7 @@
 
   <footer class="foot">
     <span class="rule"></span>
-    cmchen Sonar — 数据结构课程设计 · 单进程纯 C 计算内核 + 本机网页界面 · 删除只进回收站
+    cmchen Sonar — 数据结构课程设计 · 单进程纯 C 计算内核 + 本机网页界面 · 删除默认进回收站（仅绿灯项可显式永久删除）
     <span class="build-id" id="build-id"></span>
   </footer>
   </main>
@@ -295,7 +295,7 @@
          每栏左边是一小段讲解，右边就是它自己的演示与逐帧字幕——讲解与动画同屏，不用切来切去。</p>
 
       <h4>安全红线（断言盯着，越线测试当场变红）</h4>
-      <p>· 删除<b>只进回收站</b>；调系统物理删除 API 的代码只许出现在平台层 <b>xplat_*.c</b>；业务侧调用点只有 <b>src/purge.c</b>（永久删除）与 <b>src/trash_posix.c</b>（POSIX 挪动拆原件）两处，永久删除这条路只从 purge.c 出，且只对绿灯项开放。<br>
+      <p>· 删除<b>默认只进回收站</b>；调系统物理删除 API 的代码只许出现在平台层 <b>xplat_*.c</b>；业务侧调用点只有 <b>src/purge.c</b>（永久删除）与 <b>src/trash_posix.c</b>（POSIX 挪动拆原件）两处，永久删除这条路只从 purge.c 出，且只对绿灯项开放。<br>
          · 19 个接口<b>个个要令牌</b>、只绑 127.0.0.1，再过 Host 白名单 + CSP。<br>
          · 界面源码加密内嵌：没令牌，连 app.js 都拿不到。</p>
 

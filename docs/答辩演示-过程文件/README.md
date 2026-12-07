@@ -45,7 +45,7 @@
 - `analysis/`: machine-extracted intermediate analysis (PPTX intake, image_analysis.csv) — the pipeline's canonical must-read source/asset facts
 - `validation/`: cold workflow audit log, SVG quality reports, and PPTX postflight audit reports
 - `exports/`: final native DrawingML pptx deliverables only (timestamped); `slides_png/` 是逐页 PNG，`*_preview.pdf` 是 PowerPoint COM 导出的 PDF
-- `backup/<timestamp>/`: svg_output/ archive (always written in default-flow mode; safe to delete old timestamps)
+- `backup/<timestamp>/`: 本地工作流备份。早期快照可从 Git 历史查阅。
 
 ## Canvas
 

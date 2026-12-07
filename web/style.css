@@ -251,18 +251,16 @@ button:focus-visible, .crumb:focus-visible { outline: 2px solid var(--gold); out
   margin-top: 18px;
 }
 .prog-fill {
-  height: 100%; width: 0%; border-radius: inherit; position: relative;
+  height: 100%; width: 0%; border-radius: inherit; position: relative; overflow: hidden;
   background: linear-gradient(90deg, #8a3f14, #b96e24 42%, #d8b866);
   transition: width .5s var(--ex), opacity var(--dur-3);
 }
-.prog-fill::after { /* 丝绸流光：宽而软的斜光慢慢掠过 */
-  content: ""; position: absolute; inset: 0;
+.prog-fill::after { /* 静态渐变随合成层平移，保留原来的流光范围。 */
+  content: ""; position: absolute; inset: 0 auto 0 0; width: 250%;
   background: linear-gradient(100deg, transparent 30%, rgba(255,248,220,.5) 48%, transparent 64%);
-  background-size: 250% 100%; background-position: 120% 0;
   animation: silk 2.6s linear infinite;
 }
-/* 【循环】一直跑的提示 */
-@keyframes silk { from { background-position: 120% 0; } to { background-position: -140% 0; } }
+@keyframes silk { from { transform: translateX(-72%); } to { transform: translateX(84%); } }
 /* 不定进度（无分母 / 收尾段）：一小段暖金在轨上游走——宽度由这里接管（覆盖 JS 钉的宽度），
    "它在动"所见即所得；百分比位同期显示"–"。 */
 .prog-fill.indeterminate {
@@ -915,6 +913,7 @@ html[data-theme="dark"] body .ad-tok.in, html[data-theme="dark"] body .ad-chip.s
 /* ---------- 减动效：全部静止，内容直出 ---------- */
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  .prog-fill::after { animation: none; transform: translateX(84%); }
   .reveal { opacity: 1 !important; transform: none !important; }
   html { scroll-behavior: auto; }
 }

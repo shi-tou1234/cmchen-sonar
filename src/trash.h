@@ -1,5 +1,5 @@
 /* 回收站删除的唯一入口：全工程只有这里碰"移进回收站"的删除语义。
- * Windows=FOF_ALLOWUNDO（trash.c）；macOS=~/.Trash；Linux=XDG Trash（trash_posix.c）。
+ * Windows=IFileOperation（trash.c）；macOS=~/.Trash；Linux=XDG Trash（trash_posix.c）。
  * 三平台都遵守同一条红线：绝不退化成永久删除。 */
 #ifndef TRASH_H
 #define TRASH_H
@@ -13,7 +13,7 @@ typedef enum {
     DS_TRASH_GONE = 1,      /* 路径已经不在了 */
     DS_TRASH_BADPATH = 2,   /* 空路径 / 盘根(根) / 非法写法 */
     DS_TRASH_TOOLONG = 3,   /* 超过 shell 接口能处理的长路径 */
-    DS_TRASH_BUSY = 4,      /* 被占用 / 无权限 */
+    DS_TRASH_BUSY = 4,      /* 被占用 / 只读 / 无权限 */
     DS_TRASH_NORECYCLE = 5, /* 该卷没有可用的回收站（U盘/网络盘/被策略关掉） */
     DS_TRASH_FAIL = 6,      /* 其它 shell 失败 */
     DS_TRASH_PARTIAL = 7    /* shell 报成功但东西还在（里面有文件被占用，只删掉一部分） */

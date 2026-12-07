@@ -78,28 +78,46 @@ SRCS := $(CORE_SRC) $(PLATFORM_SRC) $(SERVER_SRC)
 .PHONY: all cli assets test clean
 all: cli
 
+# 资源生成不能只写成 cli 的并列前置：`make -j` 会让编译器在 tools/embed_assets.py
+# 正重写 src/webassets.c 的时候去读它（首次构建还会跟 mkdir 抢跑）。下面把 assets
+# 挂成所有对象的顺序前置，先后由依赖图决定；cli 上仍留一份，保证只改 web/ 也会重跑。
 cli: assets $(EXE)
 
 # 内嵌资源每次构建前重生成（gzip mtime=0 + 文件名派生种子，字节级可复现）
-assets:
-	$(PY) -c "import os; os.makedirs('build', exist_ok=True)"
+assets: | build
 	$(PY) tools/embed_assets.py
+
+# build/ 目录本身也是一个目标：缺了就建，存在就什么都不做（不参与"是否过期"判断）
+build:
+	$(PY) -c "import os; os.makedirs('build', exist_ok=True)"
 
 # LTO（-flto）说明：跨模块内联对这种小函数密集的代码是零风险免费收益（编译/链接两头都要带）；
 # 刻意不加 -march=native——产物要分发给别人的，按本机指令集编译会在别人的机器上非法指令。
 # 增量编译：每源文件一个 .o（-MMD 依赖文件让头文件改动也正确触发重编），改一个文件只重编
 # 那一个——全量重编 1.7 万行的时代改一行 webserver.c 也要整编一遍。基名各不相同
-#（xplat_win/xplat_posix、appwin/appwin_gtk/appwin_mac…），build/ 下平铺不会撞名。
-OBJS := $(addprefix build/,$(notdir $(SRCS)))
+#（xplat_win/xplat_posix、appwin/appwin_gtk/appwin_mac…），同一目录下平铺不会撞名。
+#
+# 对象放 build/obj-<配置>/：SAN/WERROR 是编译期开关，切换后旧对象必须作废——
+# 同一个目录里混着 ASan 对象与非 ASan 对象，-flto 下往往到链接期才炸，报错还指不到
+# 配置切换这件事上。配置进目录名，换开关就是换一组干净对象；exe 路径不变。
+BUILDCFG := $(if $(SAN),san,plain)$(if $(WERROR),-werror,)
+OBJDIR   := build/obj-$(BUILDCFG)
+OBJS := $(addprefix $(OBJDIR)/,$(notdir $(SRCS)))
 OBJS := $(OBJS:.c=.o)
 OBJS := $(OBJS:.m=.o)
 
+$(OBJDIR):
+	$(PY) -c "import os; os.makedirs('$(OBJDIR)', exist_ok=True)"
+
+# 每个对象都等资源生成：webassets.c 是生成物，绝不能在它写到一半时开始编译。
+$(OBJS): | assets
+
 # -isystem third_party：第三方头按系统头待遇——它们自身的告警（WebView2.h 的
 # extern 初始化警告等）不该拦下自家的 -Werror 门禁。
-build/%.o: src/%.c
+$(OBJDIR)/%.o: src/%.c | $(OBJDIR)
 	$(CC) $(CFLAGS) $(CPPFLAGS) $(HARDEN) -isystem third_party -MMD -MP -c $< -o $@
 
-build/%.o: src/%.m
+$(OBJDIR)/%.o: src/%.m | $(OBJDIR)
 	$(CC) $(CFLAGS) $(CPPFLAGS) $(HARDEN) -isystem third_party -MMD -MP -c $< -o $@
 
 $(EXE): $(OBJS) $(RES)
@@ -121,4 +139,4 @@ test: all
 	bash tools/run_tests.sh
 
 clean:
-	$(PY) -c "import glob, os; [os.remove(f) for f in glob.glob('build/*') if os.path.isfile(f)]"
+	$(PY) -c "import glob, os, shutil; [os.remove(f) for f in glob.glob('build/*') if os.path.isfile(f)]; [shutil.rmtree(d, ignore_errors=True) for d in glob.glob('build/obj-*')]"

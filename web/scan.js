@@ -27,7 +27,14 @@ async function startScan(mode, root) {
     toast("bad", "扫描启动失败", msg || "换个范围再试。");
     return;
   }
+  /* 绑定本轮代号：后面的轮询只认这个代号，上一轮迟到的响应会被直接丢弃。
+   * 服务端没给（旧版/异常响应）就留 0，由轮询首拍自认。 */
+  {
+    const j = jget(t);
+    pollGen = (j && j.scan) || 0;
+  }
   lastScan = { mode, root };
+  lastRecent = "";
   progPrev = null; progSpeed = 0;      /* 新扫描的速度重新起算，别继承上一轮的 */
   $("prog-eta").textContent = "";
   /* 失联残留复位（上一轮可能停在失联的变淡态）：不复位的话，重扫成功进度条仍是灰的 */
@@ -57,17 +64,24 @@ on("prog-stop", "onclick", async () => {
 });
 
 let lastReport = null;   /* 最近一次报告 JSON（导出与自检用；数字来源仍是内核） */
+let lastRecent = "";
 let progPrev = null, progSpeed = 0;   /* 上一次采样点与平滑后的速率（每轮扫描开始时清空） */
 
 let pollFailCount = 0;   /* 连续失联次数：退避重排的依据（600ms 起、2s 封顶） */
+let pollGen = 0;         /* 当前轮询绑定的扫描代号（/api/status 的 scan；0=尚未绑定） */
 
 function pollStatus() {
   if (pollTimer) clearTimeout(pollTimer);
   pollTimer = setTimeout(async () => {
+    const myGen = pollGen;   /* 这一拍属于哪一轮：迟到响应拿它和最新代号对账 */
     let st = null;
     try {
-      const [r, t] = await api("/api/status");
-      st = JSON.parse(t);
+      /* 状态查询是轻量的（锁内快照）。给它 8s 硬超时：服务真卡住时宁可走"失联"
+       * 退避分支，也不要让一个 pending 的 fetch 把整条轮询链挂死。
+       * 响应必须是"有 phase 的对象"才算有效——403 的 error JSON、半截响应、"{}" 都不算。 */
+      const [r, t] = await api("/api/status", { timeout: 8000 });
+      const j = r.ok ? jget(t) : null;
+      st = j && j.phase ? j : null;
     } catch (e) { st = null; }
     if (!st) {
       /* 失联不再断链（P0-3，2026-10-05 审查）：一次网络抖动不该把轮询永久打死、
@@ -80,6 +94,11 @@ function pollStatus() {
       pollTimer = setTimeout(pollStatus, Math.min(2000, 600 * pollFailCount));
       return;
     }
+    /* 旧轮次的迟到响应：代号对不上就整条丢弃——不碰 UI、不推进度，下一拍再问。
+     * 少了这一步，新扫描刚起步时可能被上一轮的 idle/ready 打回旧状态（关掉进度条、
+     * 甚至去加载已经作废的报告）。 */
+    if (myGen && st.scan && st.scan !== myGen) { pollTimer = setTimeout(pollStatus, 600); return; }
+    if (!pollGen && st.scan) pollGen = st.scan;   /* 页面恢复：首拍自认这一轮 */
     pollFailCount = 0;
     /* 从失联里活过来了（含同一次扫描中途失联又恢复）：复位失联分支压下的透明度。
      * startScan 的复位只管"新一轮"，这里管"同一轮"，两处都要有。 */
@@ -154,11 +173,17 @@ function pollStatus() {
     }
     /* 实时文件流：最近发现的条目名，旧的淡出新的一进来 */
     const stream = $("file-stream");
-    if (st.recent && st.recent.length) {
-      stream.innerHTML = st.recent.slice(-9).map((n, i, arr) => {
-        const ic = /\.(dll|exe|sys|lnk|url|msi|bat|cmd)$/i.test(n) ? "📄" : "🗂";
-        return `<div class="fs-line" style="opacity:${(0.25 + 0.75 * (i + 1) / arr.length).toFixed(2)}">${ic} ${esc(n)}</div>`;
-      }).join("");
+    const recent = (st.recent || []).slice(-9);
+    const recentKey = JSON.stringify(recent);
+    if (recent.length) {
+      if (recentKey !== lastRecent) {
+        lastRecent = recentKey;
+        stream.innerHTML = recent.map((n, i) => {
+          const ic = /\.(dll|exe|sys|lnk|url|msi|bat|cmd)$/i.test(n) ? "📄" : "🗂";
+          const opacity = (0.25 + 0.75 * (i + 1) / recent.length).toFixed(2);
+          return `<div class="fs-line" style="opacity:${opacity}">${ic} ${esc(n)}</div>`;
+        }).join("");
+      }
       stream.classList.add("on");
     } else if (st.phase !== "scanning") {
       stream.classList.remove("on");
@@ -187,9 +212,12 @@ function pollStatus() {
 /* ---------- 报告渲染 ---------- */
 let reportMiss = 0;   /* /api/report 409 的连续次数：短暂空窗重试两次，真死循环就收手 */
 async function loadReport() {
-  const [, dt] = await api("/api/disks");
-  const disks = JSON.parse(dt).disks;
-  const [r, t] = await api("/api/report");
+  /* 两个接口各自兜底：盘列表拿不到不该连累报告本身。disks 缺失时传空数组——
+   * overviewScope 会按"查不到盘"退化，而不是对 undefined 调 filter。 */
+  const [, dt] = await api("/api/disks", { timeout: 15000 });
+  const dj = jget(dt);
+  const disks = dj && Array.isArray(dj.disks) ? dj.disks : [];
+  const [r, t] = await api("/api/report", { timeout: 30000 });
   if (!r.ok) {
     /* 409 = 报告缓存还不可用：可能是"刚提交重扫、缓存被释放"的毫秒级空窗（重试即可），
      * 也可能是 ready 但缓存构建失败的真死路。不加闸时这里会和 /api/status 以 600ms
@@ -200,8 +228,23 @@ async function loadReport() {
     showPanel(panelReady("overview") ? "overview" : "scan-entry");
     return;
   }
+  const rep = jget(t);
+  /* 结构闸门：字段不齐（半截响应 / 新旧版本不匹配）就按"取不到"处理并重试。
+   * 直接往下走只会在 renderXxx 里抛 TypeError——页面标题变 ERR:，比"报告取不到"更难懂。 */
+  if (!rep || !rep.stats || !rep.tiers || !rep.tiers.green || !rep.tiers.yellow ||
+      !rep.tiers.red || !Array.isArray(rep.roots) || !rep.dup) {
+    if (reportMiss < 2) {
+      reportMiss++;
+      toast("warn", "报告数据还不完整，正在重试…", "刚扫完时缓存可能还在收尾。", 2600);
+      pollStatus();
+      return;
+    }
+    reportMiss = 0;
+    toast("bad", "报告数据不完整", "点「↻ 重新扫描」再试一次；如果一直这样，重启程序。", 6000);
+    showPanel(panelReady("overview") ? "overview" : "scan-entry");
+    return;
+  }
   reportMiss = 0;
-  const rep = JSON.parse(t);
   lastReport = rep;
   renderOverview(rep, disks);
   renderRecycle(rep);

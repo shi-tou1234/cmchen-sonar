@@ -48,8 +48,9 @@ static int collect_top(const Scanner *s, int want_dir, int K, DSPair **out)
         if (!nd || i == root || nd->is_trunc) continue;
         if (nd->is_dir != (unsigned)want_dir) continue;
         /* 先比后建（与 webserver 报告路同款闸门，N5）：确定能入堆才爬树拼路径——
-         * 旧版百万节点每个都 malloc+拼路径再 free，堆只收 20 个。 */
-        if (!(t.n < t.cap || nd->size > t.buf[0].size)) continue;
+         * 旧版百万节点每个都 malloc+拼路径再 free，堆只收 20 个。
+         * 门槛用 >=：同 size 的项要进来比 path（否则"同大小谁上榜"又变回到达顺序）。 */
+        if (!(t.n < t.cap || nd->size >= t.buf[0].size)) continue;
         char *path = scan_rel_path(s, i);
         if (!path) continue;
         TKItem ev;
@@ -93,10 +94,13 @@ int main(int argc, char **argv)
         }
         if (rc) printf("SERVE_EXIT %d\n", rc);
     } else if (a.argc >= 4 && strcmp(a.argv[1], "--dump-json") == 0) {
-        Scanner *s = scan_begin(a.argv[2]);
-        if (!s) { printf("SCAN_FAIL oom\n"); rc = 1; }
-        else {
-            while (!scan_done(s)) scan_step_ms(s, 5000);
+        Scanner *s = scan_begin(a.argv[2], 0);
+        while (s && !scan_done(s)) scan_step_ms(s, 5000);
+        if (!s || scan_err(s)) {
+            printf("SCAN_FAIL %s\n", s ? scan_err(s) : "OOM");
+            scan_free(s);
+            rc = 1;
+        } else {
             DSPair *tf = NULL, *td = NULL;
             int ntf = collect_top(s, 0, 20, &tf);
             int ntd = collect_top(s, 1, 20, &td);
@@ -113,10 +117,13 @@ int main(int argc, char **argv)
             scan_free(s);
         }
     } else if (a.argc >= 4 && strcmp(a.argv[1], "--tiers-json") == 0) {
-        Scanner *s = scan_begin(a.argv[2]);
-        if (!s) { printf("SCAN_FAIL oom\n"); rc = 1; }
-        else {
-            while (!scan_done(s)) scan_step_ms(s, 5000);
+        Scanner *s = scan_begin(a.argv[2], 0);
+        while (s && !scan_done(s)) scan_step_ms(s, 5000);
+        if (!s || scan_err(s)) {
+            printf("SCAN_FAIL %s\n", s ? scan_err(s) : "OOM");
+            scan_free(s);
+            rc = 1;
+        } else {
             TierTotals t = rules_scan_totals(s);
             int refuse = out_path_refuse(a.argv[3]);
             FILE *f = refuse ? NULL : xfile_fopen(a.argv[3], "wb");
@@ -174,10 +181,13 @@ int main(int argc, char **argv)
         rc = web_serve(port, rootarg);
         if (rc) printf("SERVE_EXIT %d\n", rc);
     } else if (a.argc >= 4 && strcmp(a.argv[1], "--dup-json") == 0) {
-        Scanner *s = scan_begin(a.argv[2]);
-        if (!s) { printf("SCAN_FAIL oom\n"); rc = 1; }
-        else {
-            while (!scan_done(s)) scan_step_ms(s, 5000);
+        Scanner *s = scan_begin(a.argv[2], 1);
+        while (s && !scan_done(s)) scan_step_ms(s, 5000);
+        if (!s || scan_err(s)) {
+            printf("SCAN_FAIL %s\n", s ? scan_err(s) : "OOM");
+            scan_free(s);
+            rc = 1;
+        } else {
             DupGroup *gs = NULL;
             int ng = dup_run(s, &gs);
             rc = (out_path_refuse(a.argv[3]) || dup_report_json(s, gs, ng, a.argv[3]) != 0) ? 1 : 0;

@@ -25,6 +25,7 @@ char *fs_utf16_to_utf8(const wchar_t *w);
 
 /* 生成 \\?\ 长路径前缀的 UTF-16 形式：
  * 输入必须是绝对 UTF-8 盘路径(如 "D:/x/y" 或 "D:\\x\\y")。返回 malloc 宽串。 */
+int fs_extended_into(const char *utf8_abs, wchar_t *out, int cap);  /* 容量按 UTF-16 单元计，含 NUL */
 wchar_t *fs_to_extended(const char *utf8_abs);
 
 /* WIN32_FIND_DATAW 拼 64 位文件大小 */
