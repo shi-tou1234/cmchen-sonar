@@ -36,6 +36,7 @@
 #endif
 #include <sys/statvfs.h>
 #include <spawn.h>
+#include <poll.h>
 extern char **environ;
 
 /* 定长互斥量的容量断言：pthread_mutex_t 撑爆 128 字节时编译红 */
@@ -225,6 +226,89 @@ int xstat(const char *u8, uint64_t *size, int *is_dir, int *is_link)
 char *xrealpath_utf8(const char *utf8)
 {
     return realpath(utf8, NULL);
+}
+
+int xposix_open_parent(char *path, const char **leaf)
+{
+    if (path[0] != '/' || !path[1]) { errno = EINVAL; return -1; }
+    int fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    char *name = path + 1, *sep;
+    while ((sep = strchr(name, '/')) != NULL) {
+        *sep = 0;
+        int child = openat(fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        int err = errno;
+        *sep = '/';
+        close(fd);
+        if (child < 0) { errno = err; return -1; }
+        fd = child;
+        name = sep + 1;
+    }
+    *leaf = name;
+    return fd;
+}
+
+static int same_inode(const struct stat *a, const struct stat *b)
+{
+    return a->st_dev == b->st_dev && a->st_ino == b->st_ino;
+}
+
+int xposix_same_entry(int parent, const char *name, const struct stat *expected)
+{
+    struct stat now;
+    return fstatat(parent, name, &now, AT_SYMLINK_NOFOLLOW) == 0 && same_inode(expected, &now);
+}
+
+int xposix_remove_entry(int parent, const char *name, int directory)
+{
+    return unlinkat(parent, name, directory ? AT_REMOVEDIR : 0) == 0;
+}
+
+static int remove_tree_at(int parent, const char *name, dev_t device,
+                          uint64_t *files, uint64_t *bytes, unsigned depth)
+{
+    struct stat before, opened;
+    if (depth > 96) return 0;
+    if (fstatat(parent, name, &before, AT_SYMLINK_NOFOLLOW) < 0) return errno == ENOENT;
+    if (before.st_dev != device) return 0;
+    if (!S_ISDIR(before.st_mode)) {
+        if (!xposix_same_entry(parent, name, &before) || !xposix_remove_entry(parent, name, 0)) return 0;
+        if (files) ++*files;
+        if (bytes) *bytes += (uint64_t)before.st_size;
+        return 1;
+    }
+    int child = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (child < 0) return 0;
+    if (fstat(child, &opened) < 0 || !same_inode(&before, &opened)) {
+        close(child);
+        return 0;
+    }
+    DIR *dir = fdopendir(child);
+    if (!dir) { close(child); return 0; }
+    if (!(opened.st_mode & S_IWUSR)) (void)fchmod(child, opened.st_mode | S_IWUSR);
+    int ok = 1;
+    for (;;) {
+        errno = 0;
+        struct dirent *ent = readdir(dir);
+        if (!ent) {
+            if (errno) ok = 0;
+            break;
+        }
+        if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..")) continue;
+        if (!xposix_same_entry(parent, name, &before)) { ok = 0; break; }
+        if (!remove_tree_at(child, ent->d_name, device, files, bytes, depth + 1)) ok = 0;
+    }
+    if (ok) ok = xposix_same_entry(parent, name, &before) &&
+                 xposix_remove_entry(parent, name, 1);
+    closedir(dir);
+    return ok;
+}
+
+int xposix_remove_tree(int parent, const char *name, uint64_t *files, uint64_t *bytes)
+{
+    struct stat st;
+    if (fstat(parent, &st) < 0) return 0;
+    return remove_tree_at(parent, name, st.st_dev, files, bytes, 0);
 }
 
 int xset_writable(const char *u8)
@@ -743,6 +827,19 @@ int xnet_pending(xsock ls, int ms)
         }
         return 0;
     }
+}
+
+int xnet_read_ready(const xsock *socks, unsigned char *ready, size_t count, int ms)
+{
+    struct pollfd entries[32];
+    if (!count || count > sizeof entries / sizeof entries[0]) return 0;
+    for (size_t i = 0; i < count; ++i) {
+        entries[i].fd = socks[i];
+        entries[i].events = POLLIN;
+    }
+    if (poll(entries, (nfds_t)count, ms) <= 0) return 0;
+    for (size_t i = 0; i < count; ++i) ready[i] = entries[i].revents != 0;
+    return 1;
 }
 
 int xnet_set_io_timeout(xsock s, int ms)

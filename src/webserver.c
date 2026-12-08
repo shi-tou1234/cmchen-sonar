@@ -36,23 +36,9 @@
 
 #define MAX_HEADER (16 * 1024)
 #define MAX_BODY (1024 * 1024)
-/* 单个请求的绝对处理期限（连接建立到读完头+体）：每字节重置的 IO 超时挡不住
- * 滴灌（每 29s 发 1 字节可无限拖住单线程主循环，再诱发"心跳丢失→进程自杀"，
- * P0-6），期限一到立刻放弃本次请求。 */
+/* 连接建立后，头部和正文共用一个绝对读取期限。 */
 #define REQUEST_DEADLINE_MS (10u * 1000u)
-
-/* 读请求时把本次 recv 的等待收紧到"剩余期限"：SO_RCVTIMEO 是每字节重置的，
- * 固定的 30s 挡不住滴灌（每 29s 喂 1 字节，单线程主循环就被无限拖住）。
- * 头与正文共用同一条绝对期限——每次读前把超时改成到期限为止的剩余毫秒，
- * 单次阻塞最多把剩余时间用满，不会越界。返回 <=0 = 已到期或对端关闭。 */
-static int req_recv_within(xsock cs, void *buf, size_t len, uint64_t t0)
-{
-    uint64_t el = xtick_ms() - t0;
-    if (el >= REQUEST_DEADLINE_MS) return -1;
-    int rem = (int)(REQUEST_DEADLINE_MS - el);
-    xnet_set_io_timeout(cs, rem < 1 ? 1 : rem);
-    return xnet_recv(cs, buf, len);
-}
+#define REQUEST_SLOTS 16
 
 #define TOPK 20
 #define TIER_MAX_ITEMS 50
@@ -251,8 +237,12 @@ static char *lower_slash(const char *path)
     char *d = (char *)malloc(n + 1);
     if (!d) return NULL;
     for (size_t i = 0; i < n; i++) {
+#ifdef _WIN32
         char c = path[i] == '\\' ? '/' : path[i];
         d[i] = (char)tolower((unsigned char)c);
+#else
+        d[i] = path[i];
+#endif
     }
     d[n] = 0;
     return d;
@@ -632,6 +622,7 @@ static int g_bootstrap_spent;  /* 引导码一次性（P1-4）：/?t= 的首次�
 
 static int token_generate(void)
 {
+    g_bootstrap_spent = 0;
     unsigned char raw[16] = { 0 };
     if (!xrandom(raw, sizeof raw)) return 0;   /* 随机源失败：宁可不启动，也不发可预测令牌 */
     static const char *HEXD = "0123456789abcdef";
@@ -708,6 +699,13 @@ static const char *header_line(const char *hdr, const char *name, size_t *vlen)
     return NULL;
 }
 
+static int token_header_ok(const char *hdr)
+{
+    size_t len = 0;
+    const char *token = header_line(hdr, "X-Ds-Token", &len);
+    return token && token_ok_raw(token, len);
+}
+
 static int token_ok(const char *hdr, const char *query, const char *path)
 {
     /* Cookie: ds_token=…；从 Cookie 里精确挑出键名（不是全块子串搜索） */
@@ -730,9 +728,7 @@ static int token_ok(const char *hdr, const char *query, const char *path)
             while (p < end && *p == ' ') p++;
         }
     }
-    size_t hlen = 0;
-    const char *xt = header_line(hdr, "X-Ds-Token", &hlen);
-    if (xt && hlen && token_ok_raw(xt, hlen)) return 1;
+    if (token_header_ok(hdr)) return 1;
     if (query) {
         const char *t = NULL;
         if (strncmp(query, "t=", 2) == 0) t = query + 2;
@@ -768,6 +764,84 @@ static int host_ok(const char *hdr)
     if (hl >= 9 && !memcmp(h, "localhost", 9) && (hl == 9 || h[9] == ':')) return 1;
     if (hl >= 5 && !memcmp(h, "[::1]", 5) && (hl == 5 || h[5] == ':')) return 1;
     return 0;
+}
+
+static int local_action_ok(const char *hdr, unsigned port)
+{
+    size_t len = 0;
+    const char *origin = header_line(hdr, "Origin", &len);
+    if (origin) {
+        size_t host_len = 0;
+        const char *host = header_line(hdr, "Host", &host_len);
+        const char *name = host && host_len >= 9 && !memcmp(host, "localhost", 9)
+                         ? "localhost" : "127.0.0.1";
+        char authority[48], expected[64];
+        int n = port == 80 ? snprintf(authority, sizeof authority, "%s", name)
+                           : snprintf(authority, sizeof authority, "%s:%u", name, port);
+        if (n <= 0 || (size_t)n != host_len || memcmp(authority, host, host_len)) return 0;
+        n = snprintf(expected, sizeof expected, "http://%s", authority);
+        return n > 0 && len == (size_t)n && !memcmp(origin, expected, len);
+    }
+    /* No-Origin browser requests must prove access to the same-origin client
+     * script. The server does not allow CORS preflights for custom headers. */
+    const char *client = header_line(hdr, "X-Ds-Client", &len);
+    return (client && len == 1 && client[0] == '1') || token_header_ok(hdr);
+}
+
+typedef struct {
+    xsock sock;
+    uint64_t started;
+    size_t header_used, length, used;
+    char header[MAX_HEADER + 1];
+    char *body;
+    int status;                        /* 0 reading, 1 complete, -1 malformed */
+} HttpRead;
+
+static void request_close(HttpRead *r)
+{
+    if (r->sock != XSOCK_INVALID) xsock_close(r->sock);
+    r->sock = XSOCK_INVALID;
+    free(r->body);
+    r->body = NULL;
+}
+
+/* Perform at most one read on a socket that the multiplexed wait marked ready. */
+static int request_read(HttpRead *r)
+{
+    if (r->body) {
+        int n = xnet_recv(r->sock, r->body + r->used, r->length - r->used);
+        if (n <= 0) return -1;
+        r->used += (size_t)n;
+    } else {
+        char *hdr = r->header;
+        int n = xnet_recv(r->sock, hdr + r->header_used, MAX_HEADER - r->header_used);
+        if (n <= 0) return -1;
+        r->header_used += (size_t)n;
+        hdr[r->header_used] = 0;
+        char *end = strstr(hdr, "\r\n\r\n");
+        if (!end) return r->header_used == MAX_HEADER ? -1 : 0;
+        end += 4;
+        char saved = *end;
+        *end = 0;
+        size_t len = 0;
+        const char *length = header_line(hdr, "Content-Length", &len);
+        if (header_line(hdr, "Transfer-Encoding", NULL) || (length && !len)) return -1;
+        for (size_t i = 0; i < len; i++) {
+            if (length[i] < '0' || length[i] > '9') return -1;
+            r->length = r->length * 10 + (size_t)(length[i] - '0');
+            if (r->length > MAX_BODY) return -1;
+        }
+        *end = saved;
+        r->body = (char *)malloc(r->length + 1);
+        if (!r->body) return -1;
+        size_t available = r->header_used - (size_t)(end - hdr);
+        r->used = available < r->length ? available : r->length;
+        memcpy(r->body, end, r->used);
+        *end = 0;                      /* Never search the body for a header. */
+    }
+    if (r->used != r->length) return 0;
+    r->body[r->length] = 0;
+    return 1;
 }
 
 static void status_set(const char *phase, const char *err)
@@ -1465,19 +1539,32 @@ static void emit_tiers_locked(SB *out, uint64_t *recycle_bytes, uint64_t *recycl
 
 static void send_json_sb(xsock c, int code, SB *sb);   /* 定义在下方 */
 static int under_scanned_root(const char *path_utf8, int allow_root);   /* 定义在下方 */
-static int find_node_by_abs(const Scanner *s, const char *abs_utf8, int *out_node);   /* 定义在下方 */
+static int find_node_by_abs(const Scanner *s, const char *abs_utf8, int *out_node);
+static int find_node_by_path(const Scanner *s, const char *path, const char *root,
+                             int fold_names, int *out_node);
+
+static const char *path_below_root(const char *path, const char *root)
+{
+    if (!root) return NULL;
+    size_t len = strlen(root);
+    while (len > 1 && root[len - 1] == '/') --len;
+    if (!len || strncmp(path, root, len) != 0) return NULL;
+    if (len == 1 && root[0] == '/') return path + 1;
+    if (path[len] == '/') return path + len + 1;
+    return path[len] == '\0' ? path + len : NULL;
+}
 
 /* 永久删除的绿灯判定（P1-5 收敛版）：必须在扫描树里、判成绿灯，且通过规则层的
  * "出身特征"闸——裸段名绿灯（用户自己的 temp/npm-cache 目录）不再开放永久删除，
  * 只许走回收站。abs 应传真实路径解析后的结果（见 delete_gate_ok）。 */
 static int purge_green_check(const char *path_utf8)
 {
-    char *abs = abs_path(path_utf8);
-    if (!abs) return 0;
     int ok = 0;
     for (int r = 0; r < g_srv.nscanners && !ok; r++) {
         int node = -1;
-        if (!find_node_by_abs(g_srv.scanners[r], abs, &node)) continue;
+        if (!find_node_by_path(g_srv.scanners[r], path_utf8,
+                               scan_real_root(g_srv.scanners[r]), 0, &node)) continue;
+        if (scan_node(g_srv.scanners[r], node)->is_trunc) continue;
         char *rel = scan_rel_path(g_srv.scanners[r], node);
         if (rel) {
             int rule = -1;
@@ -1487,7 +1574,6 @@ static int purge_green_check(const char *path_utf8)
         }
         break;
     }
-    free(abs);
     return ok;
 }
 
@@ -1501,8 +1587,18 @@ static int delete_gate_ok(const char *path_utf8, char **out_real)
     int link = 0;
     int status = xstat_status(abs, NULL, NULL, &link);
     char *real = status > 0 && !link ? xrealpath_utf8(abs) : NULL;
-    int ok = real ? under_scanned_root(real, 0) && !ci_contains(real, "$recycle.bin")
-                  : status == 0 && under_scanned_root(abs, 0);
+#ifdef _WIN32
+    for (char *p = real ? real : abs; *p; p++) if (*p == '\\') *p = '/';
+#endif
+    int ok = 0;
+    if ((real || status == 0) && !ci_contains(real ? real : abs, "$recycle.bin")) {
+        for (int r = 0; r < g_srv.nscanners && !ok; r++) {
+            const Scanner *s = g_srv.scanners[r];
+            const char *rel = path_below_root(real ? real : abs,
+                                             real ? scan_real_root(s) : scan_abspath(s));
+            ok = rel && *rel;
+        }
+    }
     if (ok && out_real) *out_real = real;
     else free(real);
     free(abs);
@@ -1510,21 +1606,14 @@ static int delete_gate_ok(const char *path_utf8, char **out_real)
 }
 
 /* 在已扫描树中按绝对路径定位节点（逐段大小写不敏感下行） */
-static int find_node_by_abs(const Scanner *s, const char *abs_utf8, int *out_node)
+static int find_node_by_path(const Scanner *s, const char *path, const char *root,
+                             int fold_names, int *out_node)
 {
-    char *low = lower_slash(abs_utf8);
-    if (!low) return 0;
-    char *rootlow = lower_slash(scan_abspath(s)); /* 根同步归一化（盘符大小写） */
-    if (!rootlow) { free(low); return 0; }
-    const char *root = rootlow;
-    size_t rl = strlen(root);
-    while (rl > 1 && root[rl - 1] == '/') rl--;
+    const char *seg = path_below_root(path, root);
     int ok = 0;
-    if (strlen(low) >= rl && strncmp(low, root, rl) == 0 && (low[rl] == '/' || low[rl] == 0)) {
+    if (seg) {
         int cur = scan_root(s);
         ok = 1;
-        const char *seg = low + rl;
-        while (*seg == '/') seg++;
         while (ok && *seg) {
             const char *slash = strchr(seg, '/');
             size_t sl = slash ? (size_t)(slash - seg) : strlen(seg);
@@ -1536,8 +1625,8 @@ static int find_node_by_abs(const Scanner *s, const char *abs_utf8, int *out_nod
                     int eq = 1;
                     for (size_t i = 0; i < sl; i++) {
                         char a = seg[i], b = nm[i];
-                        if (a >= 'A' && a <= 'Z') a += 32;
-                        if (b >= 'A' && b <= 'Z') b += 32;
+                        if (fold_names && a >= 'A' && a <= 'Z') a += 32;
+                        if (fold_names && b >= 'A' && b <= 'Z') b += 32;
                         if (a != b) { eq = 0; break; }
                     }
                     if (eq) { child = c; break; }
@@ -1549,9 +1638,21 @@ static int find_node_by_abs(const Scanner *s, const char *abs_utf8, int *out_nod
         }
         if (ok && out_node) *out_node = cur;
     }
-    free(rootlow);
-    free(low);
     return ok;
+}
+
+static int find_node_by_abs(const Scanner *s, const char *abs_utf8, int *out_node)
+{
+#ifdef _WIN32
+    char *path = lower_slash(abs_utf8);
+    char *root = lower_slash(scan_abspath(s));
+    int ok = path && root && find_node_by_path(s, path, root, 1, out_node);
+    free(path);
+    free(root);
+    return ok;
+#else
+    return find_node_by_path(s, abs_utf8, scan_abspath(s), 0, out_node);
+#endif
 }
 
 /* ---------- 删除失败后的"是谁占着它" ----------
@@ -2261,12 +2362,8 @@ static int under_scanned_root(const char *path_utf8, int allow_root)
     for (int r = 0; r < g_srv.nscanners && !ok; r++) {
         char *rootlow = lower_slash(scan_abspath(g_srv.scanners[r])); /* 根也归一化，防盘符大小写差 */
         if (!rootlow) continue;
-        size_t l = strlen(rootlow);
-        while (l > 1 && rootlow[l - 1] == '/') l--;
-        /* 删除类（allow_root=0）不允许等于根整棵；浏览类（=1）允许停在根上。
-           low 已剥尾斜杠：low[l]==0 即等于根本身，仅子路径（low[l]=='/'）才对删除类放行 */
-        if (strncmp(low, rootlow, l) == 0 && (low[l] == '/' || low[l] == 0)
-            && (allow_root || low[l] == '/')) ok = 1;
+        const char *rel = path_below_root(low, rootlow);
+        if (rel && (allow_root || *rel)) ok = 1;
         free(rootlow);
     }
     free(low);
@@ -2426,14 +2523,18 @@ int web_serve(int port, const char *autostart_root_utf8)
     }
     if (autostart_root_utf8 && autostart_root_utf8[0]) start_scan("custom", autostart_root_utf8, 0, 0);   /* 启动即扫：不带缓存勾选 */
 
-    time_t last_seen_snapshot = 0;
+    HttpRead requests[REQUEST_SLOTS];
+    for (size_t i = 0; i < REQUEST_SLOTS; i++) {
+        requests[i].sock = XSOCK_INVALID;
+        requests[i].body = NULL;
+    }
     for (;;) {
         /* 告别信 / 心跳超时 → 页面已关闭：自动清理本次运行并退出 */
         if (xatomic_load32(&g_srv.bye_requested) == 1) {
             status_set("idle", NULL);
             cleanup_run_state();
             puts("CLEANUP page closed, cleaned and exited"); fflush(stdout);
-            return 0;
+            break;
         }
         {
             time_t ls = (time_t)xatomic_load32(&g_srv.last_seen);
@@ -2446,65 +2547,58 @@ int web_serve(int port, const char *autostart_root_utf8)
                     status_set("idle", NULL);
                     cleanup_run_state();
                     puts("CLEANUP heartbeat lost, cleaned and exited"); fflush(stdout);
-                    return 0;
-                }
-            }
-            last_seen_snapshot = ls;
-        }
-        (void)last_seen_snapshot;
-
-        /* accept 带超时（xnet_pending 内部消化 nfds/timeval/EINTR 平台差异）。300ms：
-         * 停机（关窗/告别信）要靠下一轮循环才走得到，超时越短关窗到退出的尾巴越短。 */
-        if (!xnet_pending(ls, 300)) continue; /* 超时/中断：回到检查 */
-        xsock cs = accept(ls, NULL, NULL);
-        if (cs == XSOCK_INVALID) continue;
-        xnet_set_io_timeout(cs, 30000);
-        uint64_t req_t0 = xtick_ms();   /* 本请求的绝对期限起点（REQUEST_DEADLINE_MS） */
-
-        char hdr[MAX_HEADER + 1];
-        size_t hgot = 0, hlen = 0, clen = 0;
-        int okreq = -1;
-        char *body = NULL;
-        for (;;) {
-            if (xtick_ms() - req_t0 > REQUEST_DEADLINE_MS) break;   /* 滴灌喂不进 deadline */
-            if (hgot >= MAX_HEADER) break;
-            int r = req_recv_within(cs, hdr + hgot, (size_t)(MAX_HEADER - hgot), req_t0);
-            if (r <= 0) break;
-            hgot += (size_t)r;
-            hdr[hgot] = 0;
-            char *end = strstr(hdr, "\r\n\r\n");
-            if (end) {
-                hlen = (size_t)(end - hdr) + 4;
-                /* Content-Length 只在头部块内找：body 里出现同样字样不算声明 */
-                char hsave = hdr[hlen];
-                hdr[hlen] = 0;
-                const char *cl = strstr(hdr, "Content-Length:");
-                if (!cl) cl = strstr(hdr, "content-length:");
-                if (cl) clen = (size_t)strtoull(cl + 15, NULL, 10);
-                hdr[hlen] = hsave;
-                if (clen > MAX_BODY) break;
-                body = (char *)malloc(clen + 1);
-                if (!body) break;
-                size_t have = hgot - hlen;
-                if (have > clen) have = clen;
-                memcpy(body, hdr + hlen, have);
-                while (have < clen) {
-                    /* 正文同样受这条绝对期限管：慢速喂体（每几百毫秒 1 字节）拖不住主循环 */
-                    int r2 = req_recv_within(cs, body + have, (size_t)(clen - have), req_t0);
-                    if (r2 <= 0) break;
-                    have += (size_t)r2;
-                }
-                if (have != clen) {
-                    /* 短读（对端半截就断/超时）：宁可回 400，也绝不把未初始化的堆尾巴当 JSON 解析 */
-                    free(body);
-                    body = NULL;
                     break;
                 }
-                body[clen] = 0;
-                okreq = 0;
-                break;
             }
         }
+
+        unsigned char ready[REQUEST_SLOTS + 1];
+        xsock sockets[REQUEST_SLOTS + 1];
+        uint64_t now = xtick_ms();
+        HttpRead *done = NULL, *slot = NULL;
+        sockets[0] = ls;
+        for (size_t i = 0; i < REQUEST_SLOTS; i++) {
+            HttpRead *r = &requests[i];
+            if (r->sock != XSOCK_INVALID && now - r->started >= REQUEST_DEADLINE_MS)
+                request_close(r);
+            if (r->sock != XSOCK_INVALID && r->status && !done) done = r;
+            sockets[i + 1] = r->sock;
+        }
+        if (!done && xnet_read_ready(sockets, ready, REQUEST_SLOTS + 1, 300)) {
+            HttpRead *oldest = NULL;
+            for (size_t i = 0; i < REQUEST_SLOTS; i++) {
+                HttpRead *r = &requests[i];
+                if (r->sock == XSOCK_INVALID) {
+                    if (!slot) slot = r;
+                    continue;
+                }
+                if (ready[i + 1]) r->status = request_read(r);
+                if (r->status) {
+                    if (!done) done = r;
+                } else if (!oldest || r->started < oldest->started) {
+                    oldest = r;
+                }
+            }
+            if (ready[0] && (slot || oldest)) {
+                xsock client = accept(ls, NULL, NULL);
+                if (client != XSOCK_INVALID) {
+                    if (!slot) { slot = oldest; request_close(slot); }
+                    slot->sock = client;
+                    slot->started = xtick_ms();
+                    slot->header_used = slot->length = slot->used = 0;
+                    slot->status = 0;
+                    xnet_set_io_timeout(client, 30);
+                }
+            }
+        }
+        if (!done) continue;
+
+        xsock cs = done->sock;
+        char *hdr = done->header;
+        char *body = done->body;
+        int okreq = done->status == 1 ? 0 : -1;
+        done->sock = XSOCK_INVALID;
+        done->body = NULL;
         if (okreq == 0) {
             /* 读阶段把超时压到"剩余期限"了；接下来是发响应（SO_SNDTIMEO 同一个值），
              * 恢复常值，别让一份大报告在期限尾巴上被几毫秒的超时连坐。 */
@@ -2527,7 +2621,7 @@ int web_serve(int port, const char *autostart_root_utf8)
                 }
                 /* 闸门二：全部请求（含静态资源）必须带 token —— 没有令牌连 app.js/style.css 都拿不到，
                  * 别人无法通过网页链接白拿界面代码 */
-                if (!token_ok(hdr, query, path)) {
+                if (!token_ok(hdr, query, is_get ? path : NULL)) {
                     if (!strcmp(path, "/")) {
                         static const char *DENY =
                             "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
@@ -2540,6 +2634,14 @@ int web_serve(int port, const char *autostart_root_utf8)
                     } else {
                         send_json(cs, 403, "{\"error\":\"bad or missing token\"}");
                     }
+                    free(body);
+                    xsock_close(cs);
+                    continue;
+                }
+
+                if ((is_post || (is_get && !strcmp(path, "/api/open"))) &&
+                    !local_action_ok(hdr, (unsigned)real_port)) {
+                    send_json(cs, 403, "{\"error\":\"request origin not allowed\"}");
                     free(body);
                     xsock_close(cs);
                     continue;
@@ -2755,7 +2857,7 @@ int web_serve(int port, const char *autostart_root_utf8)
                         sb_add(&out, "{\"code\":\"inrecycle\",\"error\":\"这是回收站里的内容，不能在页面里再删一次\"}");
                         send_json_sb(cs, 400, &out);
                         free(realp);
-                    } else if (!purge_green_check(realp ? realp : pathj)) {
+                    } else if (realp && !purge_green_check(realp)) {
                         /* 白名单在服务端算（扫描树 + 规则层出身闸，P1-5）——前端藏按钮只是礼貌，
                          * 真正的闸门必须在这儿，否则任何拿到令牌的人都能提一个任意路径来永久删。 */
                         sb_add(&out, "{\"code\":\"notgreen\",\"error\":\"只有绿灯（可再生的缓存/临时文件）才开放永久删除；这一项不属于绿灯，请走「移到回收站」。\"}");
@@ -2810,19 +2912,21 @@ int web_serve(int port, const char *autostart_root_utf8)
                     send_json_sb(cs, 200, &out);
                 } else if (!strcmp(path, "/api/open") && is_get) {
                     char *pdec = query_param(query, "path");
+                    char *real = NULL;
                     SB out; out.buf = NULL; out.len = out.cap = 0;
                     if (!pdec || !pdec[0]) {
                         sb_add(&out, "{\"error\":\"missing path\"}");
                         send_json_sb(cs, 400, &out);
-                    } else if (strcmp(g_srv.phase, "ready") != 0 || g_srv.nscanners == 0 || !under_scanned_root(pdec, 0)) {
+                    } else if (strcmp(g_srv.phase, "ready") != 0 || !delete_gate_ok(pdec, &real) || !real) {
                         sb_add(&out, "{\"error\":\"path not allowed\"}");
                         send_json_sb(cs, 400, &out);
                     } else {
                         /* 目录直接打开；文件在管理器里定位选中（平台语义在 xlaunch_path 里） */
-                        if (xlaunch_path(pdec)) { sb_add(&out, "{\"ok\":1}"); send_json_sb(cs, 200, &out); }
+                        if (xlaunch_path(real)) { sb_add(&out, "{\"ok\":1}"); send_json_sb(cs, 200, &out); }
                         else { sb_add(&out, "{\"error\":\"open failed\"}"); send_json_sb(cs, 500, &out); }
                     }
                     free(pdec);
+                    free(real);
                 } else if (is_get) {
                     char cookie_hdr[160];
                     cookie_hdr[0] = 0;
@@ -2840,4 +2944,7 @@ int web_serve(int port, const char *autostart_root_utf8)
         free(body);
         xsock_close(cs);
     }
+    for (size_t i = 0; i < REQUEST_SLOTS; i++) request_close(&requests[i]);
+    xsock_close(ls);
+    return 0;
 }

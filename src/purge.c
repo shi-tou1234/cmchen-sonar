@@ -18,6 +18,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 static void set_msg(char *msg, size_t n, const char *text)
 {
@@ -27,14 +30,23 @@ static void set_msg(char *msg, size_t n, const char *text)
 /* 递归删。返回 1=这棵子树已经彻底没了；0=有东西没删掉（多半被占用） */
 static int purge_walk(const char *full, uint64_t *files, uint64_t *bytes, int depth)
 {
+#ifndef _WIN32
+    (void)depth;
+    /* xposix_open_parent temporarily separates components in this buffer. */
+    char *path = strdup(full);
+    if (!path) return 0;
+    const char *leaf;
+    int parent = xposix_open_parent(path, &leaf);
+    int ok = parent >= 0 && xposix_remove_tree(parent, leaf, files, bytes);
+    if (parent >= 0) close(parent);
+    free(path);
+    return ok;
+#else
     if (depth > 96) return 0;
     uint64_t sz = 0;
     int is_dir = 0, is_link = 0;
     int status = xstat_status(full, &sz, &is_dir, &is_link);
     if (status <= 0) return status == 0;
-#ifndef _WIN32
-    if (!is_link) xset_writable(full);
-#endif
     if (!is_dir || is_link) {
         /* 链接当叶子删：只摘链接本身，一步都不进目标。
          * 为什么必须拦住：junction / 目录符号链接在 xstat 眼里同样是"目录"，顺着它递归就会把
@@ -48,11 +60,7 @@ static int purge_walk(const char *full, uint64_t *files, uint64_t *bytes, int de
         return ok;
     }
     int ok = 1;
-#ifdef _WIN32
     XDir *d = xdir_open_guarded(full);
-#else
-    XDir *d = xdir_open(full);
-#endif
     if (d) {
         XDirEnt e;
         int rc;
@@ -82,6 +90,7 @@ static int purge_walk(const char *full, uint64_t *files, uint64_t *bytes, int de
     }
     if (ok) ok = xrmdir(full);
     return ok;
+#endif
 }
 
 int ds_purge_ex(const char *path_utf8, uint64_t *files, uint64_t *bytes, char *msg, size_t msgsz)
@@ -94,7 +103,11 @@ int ds_purge_ex(const char *path_utf8, uint64_t *files, uint64_t *bytes, char *m
     if (!full) { set_msg(msg, msgsz, "路径写法不合法。"); return DS_TRASH_BADPATH; }
     /* 去尾分隔符（"D:\x\" → "D:\x"；根本身下面的检查会拒） */
     size_t fl = strlen(full);
-    while (fl > 1 && (full[fl - 1] == '\\' || full[fl - 1] == '/')) {
+    while (fl > 1 && (full[fl - 1] == '/'
+#ifdef _WIN32
+                      || full[fl - 1] == '\\'
+#endif
+    )) {
         if (fl == 3 && full[1] == ':') break;   /* Windows 盘根保留 "D:\" 形状给下面拒 */
         full[--fl] = 0;
     }

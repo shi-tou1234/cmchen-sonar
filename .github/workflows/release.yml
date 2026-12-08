@@ -45,6 +45,7 @@ jobs:
           python3 tests/test_dedup_check.py build/rt_dup.json
           $BIN --assets-info | tail -1
           python3 tests/test_plan_check.py "$BIN"
+          python3 tests/test_posix_cleanup.py "$BIN"
           bash tools/accept_web.sh
           echo "RELEASE VERIFY PASS"
 

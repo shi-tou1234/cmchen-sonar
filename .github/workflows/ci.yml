@@ -144,6 +144,7 @@ jobs:
           python3 tests/test_tiers_check.py build/rt_tiers.json
           $BIN --dup-json tests/fixture_data/fixture build/rt_dup.json >/dev/null
           python3 tests/test_dedup_check.py build/rt_dup.json
+          python3 tests/test_posix_cleanup.py "$BIN"
           $BIN --assets-info | tail -1
           bash tools/accept_web.sh
           echo "SAN ACCEPT PASS"

@@ -47,6 +47,14 @@ void  xdir_close(XDir *d);
 #ifdef _WIN32
 /* 永久删除枚举：拒绝重解析点，并在枚举句柄关闭前禁止重命名或替换该目录。 */
 XDir *xdir_open_guarded(const char *u8path);
+#else
+struct stat;
+/* Opens every parent component without following symlinks. path is a mutable
+ * absolute path; *leaf points into it. The caller owns the returned fd. */
+int xposix_open_parent(char *path, const char **leaf);
+int xposix_same_entry(int parent, const char *name, const struct stat *expected);
+int xposix_remove_tree(int parent, const char *name, uint64_t *files, uint64_t *bytes);
+int xposix_remove_entry(int parent, const char *name, int directory);
 #endif
 
 /* 卷序列号（Windows=卷序列号；POSIX=根目录 st_dev）。拿不到返回 0。 */
@@ -216,6 +224,8 @@ typedef int xsock;
 int xnet_init(void);            /* WSAStartup / SIGPIPE 忽略；进程内一次，幂等 */
 /* 等 ls 可 accept：1=就绪 0=超时。nfds、timeval、EINTR 重试都在实现里消化。 */
 int xnet_pending(xsock ls, int ms);
+/* Wait for readable sockets, including hangups. ready has one byte per socket. */
+int xnet_read_ready(const xsock *socks, unsigned char *ready, size_t count, int ms);
 int xnet_set_io_timeout(xsock s, int ms);            /* 收/发超时（DWORD vs timeval 分支） */
 int xnet_send(xsock s, const void *buf, size_t len); /* POSIX 带 MSG_NOSIGNAL；>0=字节数 <=0=断 */
 int xnet_recv(xsock s, void *buf, size_t len);       /* EINTR 重试；<=0=断/超时 */

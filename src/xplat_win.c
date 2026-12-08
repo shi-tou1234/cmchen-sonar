@@ -437,17 +437,29 @@ int xrmdir(const char *u8)
  * junction 会把链接目标整个删掉，那是"删到别处"的事故。 */
 static int wipe_tree_w(const wchar_t *dir)
 {
+    /* Keep each directory (including the root) open without delete sharing
+     * while resolving children by name. Never open a reparse target. */
+    HANDLE guard = CreateFileW(dir, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                               FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (guard == INVALID_HANDLE_VALUE) return 0;
+    FILE_ATTRIBUTE_TAG_INFO info;
+    if (!GetFileInformationByHandleEx(guard, FileAttributeTagInfo, &info, sizeof info) ||
+        !(info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        (info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        CloseHandle(guard);
+        return 0;
+    }
     wchar_t pat[1200];
     int pn = _snwprintf(pat, 1200, L"%s\\*", dir);
-    if (pn < 0) return 0;
+    if (pn < 0 || pn >= 1200) { CloseHandle(guard); return 0; }
     pat[1199] = 0;
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW(pat, &fd);
     if (h == INVALID_HANDLE_VALUE) {
-        /* 空目录（没有子项时 FindFirst 直接失败）和被占用都会走到这里，都交给 RemoveDirectoryW 定夺 */
-        if (RemoveDirectoryW(dir)) return 1;
-        SetFileAttributesW(dir, FILE_ATTRIBUTE_NORMAL);
-        return RemoveDirectoryW(dir) ? 1 : 0;
+        DWORD err = GetLastError();
+        CloseHandle(guard);
+        return err == ERROR_FILE_NOT_FOUND && RemoveDirectoryW(dir);
     }
     int all = 1;
     do {
@@ -471,12 +483,11 @@ static int wipe_tree_w(const wchar_t *dir)
         }
         if (!ok) all = 0;
     } while (FindNextFileW(h, &fd));
+    if (GetLastError() != ERROR_NO_MORE_FILES) all = 0;
     FindClose(h);
-    if (!RemoveDirectoryW(dir)) {
-        SetFileAttributesW(dir, FILE_ATTRIBUTE_NORMAL);
-        if (!RemoveDirectoryW(dir)) all = 0;
-    }
-    return all;
+    CloseHandle(guard);
+    /* Do not perform path-based attribute writes after releasing the guard. */
+    return all && RemoveDirectoryW(dir);
 }
 
 /* 见 xplat.h：自管目录整体清理用。 */
@@ -484,8 +495,11 @@ int xwipe_tree(const char *u8)
 {
     wchar_t *w = fs_to_extended(u8);
     if (!w) return 0;
-    int ok = 1;   /* 路径本来就不存在 = 已经干净，算成功 */
-    if (GetFileAttributesW(w) != INVALID_FILE_ATTRIBUTES) ok = wipe_tree_w(w);
+    DWORD attrs = GetFileAttributesW(w);
+    DWORD err = attrs == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_SUCCESS;
+    int ok = attrs == INVALID_FILE_ATTRIBUTES
+           ? (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND)
+           : wipe_tree_w(w);
     free(w);
     return ok;
 }
@@ -819,6 +833,18 @@ int xnet_pending(xsock ls, int ms)
     tv.tv_usec = (ms % 1000) * 1000;
     int sr = select(0, &rf, NULL, NULL, &tv);   /* Windows 忽略 nfds */
     return sr > 0;
+}
+
+int xnet_read_ready(const xsock *socks, unsigned char *ready, size_t count, int ms)
+{
+    if (!count || count > FD_SETSIZE) return 0;
+    fd_set set;
+    FD_ZERO(&set);
+    for (size_t i = 0; i < count; ++i) if (socks[i] != XSOCK_INVALID) FD_SET(socks[i], &set);
+    struct timeval timeout = { ms / 1000, (ms % 1000) * 1000 };
+    if (select(0, &set, NULL, NULL, &timeout) <= 0) return 0;
+    for (size_t i = 0; i < count; ++i) ready[i] = FD_ISSET(socks[i], &set) != 0;
+    return 1;
 }
 
 int xnet_set_io_timeout(xsock s, int ms)

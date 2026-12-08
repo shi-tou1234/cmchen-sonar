@@ -195,9 +195,9 @@ for p in sorted(pathlib.Path("src").glob("*.c")):
     if p.name not in BIZ_OK and (
             re.search(r"(?<![A-Za-z_])xunlink\s*\(", t) or re.search(r"(?<![A-Za-z_])xrmdir\s*\(", t)):
         bad.append((p.name, "xdelete-call"))
-    # xremove_quiet（自管目录痕迹清理）只许 appwin.c（Windows 宿主启动前清 WebView2 痕迹）调用，
-    # 不许扩散成业务删除的旁路
-    if p.name not in {"appwin.c"} and re.search(r"(?<![A-Za-z_])xremove_quiet\s*\(", t):
+    # Only WebView housekeeping and the failed atomic cache publish may use it.
+    quiet_calls = re.findall(r"(?<![A-Za-z_])xremove_quiet\s*\(([^)]*)\)", t)
+    if p.name != "appwin.c" and quiet_calls and not (p.name == "dedup.c" and quiet_calls == ["tmp"]):
         bad.append((p.name, "xremove-call"))
     # xwipe_tree（自管目录整体清理：退出/启动时清空 %LOCALAPPDATA%\cmchen-sonar）
     # v2.4.0 注：可选的重复查找指纹缓存放旁路 cmchen-sonar-cache，刻意避开这棵自清范围。
@@ -207,9 +207,11 @@ for p in sorted(pathlib.Path("src").glob("*.c")):
 assert not bad, bad
 PYEOF
 then ok purge_confined; else bad purge_confined; fi
-# 2026-10-05 审查补：删掉 trash.c 或掏空它的 shell 调用，旧判据照样绿——现在三查：
-# 文件在 + 真走 SHFileOperationW(FOF_ALLOWUNDO) 回收站路线 + 不许出现原始删除 API
-if [ -f src/trash.c ] && grep -q "FOF_ALLOWUNDO" src/trash.c && grep -q "SHFileOperationW" src/trash.c    && ! grep -qE "DeleteFileW|RemoveDirectoryW" src/trash.c; then
+# Windows 的回收实现要求 Shell 回收标志及真实操作，并拒绝 Shell 的永久删除回退。
+if [ -f src/trash.c ] && grep -q "FOFX_RECYCLEONDELETE" src/trash.c &&
+   grep -q "IFileOperation_PerformOperations" src/trash.c &&
+   grep -q "COPYENGINE_E_RECYCLE_FORCE_NUKE" src/trash.c &&
+   ! grep -qE "DeleteFileW|RemoveDirectoryW" src/trash.c; then
   ok trash_only_recycles; else bad trash_only_recycles; fi
 
 say "T9 web accept"

@@ -112,10 +112,10 @@ static int extract_loader(wchar_t *out_path, size_t out_cch)
     if (n > 0 && n < MAX_PATH) {
         wchar_t *slash = wcsrchr(exe, L'\\');
         if (slash) {
-            wcscpy(slash + 1, L"WebView2Loader.dll");
-            if (GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES) {
-                wcsncpy(out_path, exe, out_cch - 1);
-                out_path[out_cch - 1] = 0;
+            slash[1] = L'\0';
+            if (wcscat_checked(exe, MAX_PATH, L"WebView2Loader.dll") == 0 &&
+                wcslen(exe) < out_cch && GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES) {
+                wcscpy(out_path, exe);
                 return 0;
             }
         }
@@ -131,8 +131,12 @@ static int extract_loader(wchar_t *out_path, size_t out_cch)
     const wchar_t *dsfx[] = { L"\\cmchen-sonar", NULL };
     if (appdata_sonar_dir(dir, MAX_PATH * 2, dsfx) != 0) return -1;   /* 变量缺失/过长：宁可让上层回退，也别拼接越界 */
     CreateDirectoryW(dir, NULL);
+    DWORD attrs = GetFileAttributesW(dir);
+    if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY) ||
+        (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return -1;
     wchar_t path[MAX_PATH * 2];
-    _snwprintf(path, MAX_PATH * 2, L"%s\\WebView2Loader.dll", dir);
+    wcscpy(path, dir);
+    if (wcscat_checked(path, MAX_PATH * 2, L"\\WebView2Loader.dll") != 0) return -1;
     /* 已存在且大小一致就不重写（避免每次启动都动文件） */
     WIN32_FILE_ATTRIBUTE_DATA fad;
     if (GetFileAttributesExW(path, GetFileExInfoStandard, &fad) &&

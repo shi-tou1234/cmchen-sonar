@@ -33,6 +33,7 @@ typedef struct {
     size_t path_cap, low_cap, root_name_off;
     int done, root;
     char *abspath;   /* 根绝对路径（UTF-8，反斜杠风格，去尾部分隔符） */
+    char *real_root; /* 扫描开始时解析的实际根，供清理授权使用。 */
     uint64_t files, dirs, denied, truncated;
     uint64_t bytes_seen;   /* 已见文件大小之和，扫描进度用 */
     const char *err;
@@ -265,16 +266,27 @@ Scanner *scan_begin(const char *root_path_utf8, int collect_fingerprints)
     if (!rp) { s->err = "abspath fail"; s->done = 1; return (Scanner *)s; }
     /* 根节点名 = 末段 */
     size_t l = strlen(rp);
-    while (l > 1 && (rp[l - 1] == '/' || rp[l - 1] == '\\')) rp[--l] = 0;
+    while (l > 1 && rp[l - 1] == '/') rp[--l] = 0;
+#ifdef _WIN32
+    while (l > 3 && (rp[l - 1] == '/' || rp[l - 1] == '\\')) rp[--l] = 0;
+#endif
     char *base = rp + l;
-    while (base > rp && base[-1] != '/' && base[-1] != '\\') base--;
+    while (base > rp && base[-1] != '/'
+#ifdef _WIN32
+           && base[-1] != '\\'
+#endif
+    ) base--;
     s->root_name_off = (size_t)(base - rp);
     int root = new_node(s, -1, base, strlen(base), 1);
     s->root = root;
     if (root < 0) { s->err = "OOM"; s->done = 1; free(rp); return (Scanner *)s; }
     /* 根在 new_node 时 is_dir；dirs 计数：push_dir 成功或 denied 都算 1 个目录节点 */
     s->dirs = 1;
-    for (size_t k = 0; rp[k]; k++) if (rp[k] == '\\') rp[k] = '/'; /* 统一内部风格 */
+    s->real_root = xrealpath_utf8(rp);
+#ifdef _WIN32
+    for (size_t k = 0; rp[k]; k++) if (rp[k] == '\\') rp[k] = '/';
+    for (char *p = s->real_root; p && *p; p++) if (*p == '\\') *p = '/';
+#endif
     s->abspath = rp; /* 所有权入 s */
     if (collect_fingerprints) xvol_serial(rp, &s->vol_serial);
     if (!reserve_path(&s->path, &s->path_cap, l + 1)) {
@@ -491,6 +503,7 @@ const Node *scan_node(const Scanner *hs, int i)
 }
 int scan_root(const Scanner *hs) { return ((const ScanImpl *)hs)->root; }
 const char *scan_abspath(const Scanner *hs) { return ((const ScanImpl *)hs)->abspath; }
+const char *scan_real_root(const Scanner *hs) { return ((const ScanImpl *)hs)->real_root; }
 
 /* 打一个节点的头部（直到 "children": [ 为止） */
 static void dump_head(FILE *f, const ScanImpl *s, int node)
@@ -688,7 +701,7 @@ void scan_free(Scanner *hs)
     scan_release_fingerprints(hs);
     for (int i = 0; i < s->page_count; i++) free(s->pages[i].nodes);
     for (int i = 0; i < s->name_count; i++) free(s->names[i]);
-    free(s->stack); free(s->pages); free(s->names); free(s->abspath);
+    free(s->stack); free(s->pages); free(s->names); free(s->abspath); free(s->real_root);
     free(s->path); free(s->low); free(s);
 }
 
