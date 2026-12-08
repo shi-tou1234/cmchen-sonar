@@ -16,6 +16,28 @@
 #include "webcrypt.h"
 #include "appwin.h"
 
+#ifndef _WIN32
+/* CLI paths may go through a standard alias such as macOS /tmp. Resolve the
+ * parent chosen by the operator, preserving the target leaf itself. */
+static char *trash_cli_path(const char *path)
+{
+    char *absolute = xpath_abs(path);
+    if (!absolute) return NULL;
+    char *slash = strrchr(absolute, '/');
+    char *parent = NULL, *resolved = NULL;
+    if (slash && slash[1]) {
+        *slash = 0;
+        parent = xrealpath_utf8(slash == absolute ? "/" : absolute);
+        *slash = '/';
+        if (parent) resolved = fs_path_join(parent, slash + 1);
+    }
+    free(parent);
+    if (!resolved) return absolute;
+    free(absolute);
+    return resolved;
+}
+#endif
+
 /* FNV-1a 32 位指纹：内嵌资源自检用（与 tools/asset_manifest.json 里的值一致） */
 static unsigned fnv1a32(const unsigned char *d, size_t n)
 {
@@ -146,7 +168,13 @@ int main(int argc, char **argv)
         }
     } else if (a.argc >= 3 && strcmp(a.argv[1], "--trash") == 0) {
         char msg[300];
+#ifdef _WIN32
         int r = ds_trash_ex(a.argv[2], msg, sizeof msg);
+#else
+        char *path = trash_cli_path(a.argv[2]);
+        int r = ds_trash_ex(path ? path : a.argv[2], msg, sizeof msg);
+        free(path);
+#endif
         if (r == DS_TRASH_OK) { printf("TRASHED %s\n", a.argv[2]); rc = 0; }
         else { printf("TRASH_FAIL code=%s %s\n", ds_trash_code_name(r), msg); rc = 3; }
     } else if (a.argc >= 2 && strcmp(a.argv[1], "--assets-info") == 0) {

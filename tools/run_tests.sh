@@ -488,9 +488,12 @@ src = lambda n: (root / "src" / n).read_text(encoding="utf-8", errors="replace")
 # ① wcscat：注释里的守卫承诺必须是真的——裸 wcscat 调用一个都不许有
 appwin = src("appwin.c")
 assert appwin.count("wcscat(") == 0, "appwin.c 出现裸 wcscat 调用（拼接越界风险回来了）"
-# ② 去重缓存"随树自剪"：dup_run_all 入口必须清上一轮的账
+# ② 去重运行缓存应在正常结束及取消时释放。
 dd = src("dedup.c")
-assert "dcache_reset_run();" in dd and "g_dc_run_n = 0;" in dd, "去重缓存没有按承诺自剪"
+run = dd.split("int dup_run_all(", 1)[1].split("/* 单盘包装", 1)[0]
+success, cancelled = run.split("\nabort:", 1)
+assert "dcache_release();" in success and "dcache_release();" in cancelled
+assert "g_dc_run_cap = g_dc_run_n = 0;" in dd, "去重缓存没有清空运行计数"
 # ③ 引导码一次性：?t= 首次导航后必须作废
 assert "g_bootstrap_spent" in src("webserver.c"), "引导码一次性不见了"
 # ④ 删除授权必须解析真实路径（junction 闸门两平台都在）
