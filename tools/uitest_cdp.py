@@ -215,7 +215,7 @@ SCAN_JS = r"""
     speedSample(0, 1000, 500, 2000), speedSample(500, 2000, 400, 3000), speedSample(null, null, 100, 100),
   ] : null;
   const etaOK = out.eta && out.eta[0] === "约 100 B/s · 还剩 5 秒" && out.eta[1] === "" && out.eta[2] === ""
-    && out.eta[3] === "约 2.0 MB/s · 还剩 5 秒";
+    && out.eta[3] === "约 2.0 MiB/s · 还剩 5 秒";
   const spdOK = out.speed && out.speed[0] === 500 && out.speed[1] === -1 && out.speed[2] === -1;
   if (!etaOK || !spdOK) out.fail = "速度/剩余时间的计算不对：" + JSON.stringify({ eta: out.eta, speed: out.speed });
   else if (!document.querySelector("#prog-eta")) out.fail = "扫描舞台上没有剩余时间的位置（#prog-eta）";
