@@ -12,7 +12,7 @@
 
   function human(n) {
     if (!isFinite(n) || n <= 0) return "0 B";
-    const u = ["B", "KB", "MB", "GB", "TB"];
+    const u = ["B", "KiB", "MiB", "GiB", "TiB"];
     let i = 0;
     while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
     return (i === 0 ? n : n.toFixed(n >= 100 ? 0 : 1)) + " " + u[i];
@@ -36,11 +36,11 @@
     return `约 ${speedLine(speedBps)} · 还剩 ${t}`;
   }
 
-  /* 速度段的格式化（etaText 与 speedText 共用一个口径，两条路的"约 X MB/s"长得一样） */
+  /* 速度段的格式化（etaText 与 speedText 共用一个口径，两条路的"约 X MiB/s"长得一样） */
   function speedLine(speedBps) {
     if (!(speedBps > 0)) return "";
-    return speedBps >= 1048576 ? (speedBps / 1048576).toFixed(1) + " MB/s"
-      : speedBps >= 1024 ? Math.round(speedBps / 1024) + " KB/s"
+    return speedBps >= 1048576 ? (speedBps / 1048576).toFixed(1) + " MiB/s"
+      : speedBps >= 1024 ? Math.round(speedBps / 1024) + " KiB/s"
         : Math.max(1, Math.round(speedBps)) + " B/s";
   }
 

@@ -174,15 +174,15 @@ ok("eta_known_cases",
    pure.etaText(500, 1000, 100) === "约 100 B/s · 还剩 5 秒" &&
    pure.etaText(0, 1000, 0) === "" &&
    pure.etaText(1000, 1000, 100) === "" &&
-   pure.etaText(0, 10485760, 2097152) === "约 2.0 MB/s · 还剩 5 秒",
+   pure.etaText(0, 10485760, 2097152) === "约 2.0 MiB/s · 还剩 5 秒",
    JSON.stringify([pure.etaText(500, 1000, 100), pure.etaText(0, 10485760, 2097152)]));
 ok("speed_known_cases",
    pure.speedSample(0, 1000, 500, 2000) === 500 &&
    pure.speedSample(500, 2000, 400, 3000) === -1 &&   // 字节倒退 → 没有
    pure.speedSample(null, null, 100, 100) === -1,     // 样本不足 → 没有
    "speedSample 的退化输入没返回 -1");
-ok("human_units", pure.human(0) === "0 B" && pure.human(1536) === "1.5 KB" &&
-   pure.human(1048576) === "1.0 MB", [pure.human(0), pure.human(1536), pure.human(1048576)].join("/"));
+ok("human_units", pure.human(0) === "0 B" && pure.human(1536) === "1.5 KiB" &&
+   pure.human(1048576) === "1.0 MiB", [pure.human(0), pure.human(1536), pure.human(1048576)].join("/"));
 // 结语：不许把绿灯和重复文件相加（会重叠虚报）；两样都没有就说"干净"
 const concl = pure.ovConclusion(100, 0, 0, 50);
 ok("conclusion_no_sum", concl.indexOf("150") < 0 && concl.indexOf("重叠") >= 0, concl);

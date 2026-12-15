@@ -8,7 +8,7 @@
 /* 页脚印上界面版本：出问题时看一眼就知道是不是旧页面 */
 (() => {
   const el = document.getElementById("build-id");
-  if (el) el.textContent = "界面 v" + UI_VERSION + "（内嵌在程序里，无外部依赖）";
+  if (el) el.textContent = "界面 v" + UI_VERSION + "（界面资源已内嵌）";
 })();
 
 let lastScan = null;   /* {mode, root} 供重扫 */
@@ -301,7 +301,7 @@ const TUT_STEPS = [
     "<p>我是 <b>cmchen Sonar</b>，你的磁盘管家。只会干三件事：</p>" +
     "<ol><li>告诉你<b>硬盘被什么吃掉了</b>；</li>" +
     "<li>把「能不能删」标成 <b>🟢🟡🔴 三盏灯</b>；</li>" +
-    "<li>删除<b>永远先进回收站</b>，手滑了还能捞回来。</li></ol>" +
+    "<li>删除<b>默认移入回收站</b>。只有绿灯项可以选择永久删除，确认前请核对路径。</li></ol>" +
     "<p>扫描全程<b>只看不动</b>，绝不会弄坏你的文件。</p>" },
   { ico: "🚀", title: "用法就三步", html:
     "<ol><li>点下面的 <b>「快速扫描」</b>（最快）或「全盘扫描」（最全）；</li>" +
