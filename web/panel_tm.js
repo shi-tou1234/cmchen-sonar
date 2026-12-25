@@ -26,9 +26,31 @@ async function renderTreemap(rep) {
   await tmDraw(tmRoots[0] || "");
 }
 
-function tmTip(ev, it, d) {
-  const tip = $("tm-tip");
-  const wrap = tip.parentElement.getBoundingClientRect();
+let tmRequest = 0, tmTipFrame = 0, tmTipItem = null, tmPointer = null;
+
+function tmHideTip() {
+  cancelAnimationFrame(tmTipFrame);
+  tmTipFrame = 0;
+  tmTipItem = tmPointer = null;
+  $("tm-tip").classList.add("hidden");
+}
+
+/* 同一格内移动只改位置，鼠标事件再密也只在下一帧读一次布局。 */
+function tmTip(ev, it) {
+  tmPointer = { clientX: ev.clientX, clientY: ev.clientY, it };
+  if (tmTipFrame) return;
+  tmTipFrame = requestAnimationFrame(() => {
+    tmTipFrame = 0;
+    const tip = $("tm-tip");
+    if (tmTipItem !== tmPointer.it) {
+      tmTipItem = tmPointer.it;
+      tmTipContent(tip, tmTipItem);
+    }
+    tmTipPosition(tip, tmPointer);
+  });
+}
+
+function tmTipContent(tip, it) {
   const pct = (it.size / tmTotal * 100).toFixed(1);
   const TIER_TXT = { green: "可自动清理", yellow: "需人工判断", red: "谨慎清理" };
   const what = it.agg ? "其余项合在一起（点开看这一层的清单）"
@@ -40,6 +62,10 @@ function tmTip(ev, it, d) {
           : it.tier === "red" ? "🔴 谨慎清理" : "其他文件";
   tip.innerHTML = `<b>${esc(it.name)}</b><span>${human(it.size)} · 占这一层 ${pct}%</span><span>${what}</span>`;
   tip.classList.remove("hidden");
+}
+
+function tmTipPosition(tip, ev) {
+  const wrap = tip.parentElement.getBoundingClientRect();
   const w = tip.offsetWidth, h = tip.offsetHeight;
   let x = ev.clientX - wrap.left + 14, y = ev.clientY - wrap.top + 14;
   if (x + w > wrap.width - 4) x = Math.max(4, wrap.width - w - 4);
@@ -62,12 +88,18 @@ function tmZoom(g, it, done) {
   g.classList.add("hot");
   g.style.transformOrigin = "500px 300px";
   g.style.transform = `translate(${(-(cx - 500) * k).toFixed(1)}px, ${(-(cy - 300) * k).toFixed(1)}px) scale(${k.toFixed(3)})`;
-  setTimeout(() => { done(); }, 300);
+  const request = ++tmRequest;
+  setTimeout(() => { if (request === tmRequest) done(); }, 300);
 }
 
 async function tmDraw(path, opt) {
+  // 连点不同根目录或面包屑时，以最后一次选择为准。
+  const request = ++tmRequest;
   const [r, t] = await api("/api/treemap?path=" + encodeURIComponent(path));
+  if (request !== tmRequest) return;
+  tmHideTip();
   const svg = $("tm-svg");
+  svg.classList.remove("tm-hot");
   svg.classList.remove("tm-zoom");   /* 新内容到了（或失败了）才解除放大态，见 tmZoom 注释 */
   if (!r.ok) {
     const msg = (() => { try { return JSON.parse(t).error; } catch (e) { return "打不开"; } })();
@@ -152,11 +184,11 @@ async function tmDraw(path, opt) {
       };
       g.onclick = act;
       g.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); act(); } };
-      const hotOn = (ev) => { svg.classList.add("tm-hot"); g.classList.add("hot"); tmTip(ev, it, d); };
+      const hotOn = (ev) => { svg.classList.add("tm-hot"); g.classList.add("hot"); tmTip(ev, it); };
       const hotOff = () => {
         g.classList.remove("hot");
         svg.classList.remove("tm-hot");
-        $("tm-tip").classList.add("hidden");
+        tmHideTip();
       };
       g.onmouseenter = g.onmousemove = hotOn;
       g.onmouseleave = g.onblur = hotOff;
